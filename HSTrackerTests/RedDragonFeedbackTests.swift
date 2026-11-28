@@ -370,8 +370,13 @@ class RedDragonFeedbackTests: HSTrackerTests {
                 }
                 let a = Self.analyze(b)
                 let det = a.result.lethalLines.filter { !RDLineWalker.dependsOnDraw($0.actions, root: a.live.state) }
-                base = a.analysis.verdict == .lethal && !det.isEmpty
-                    ? (det.map { (a.live.state, $0) }, b.snapshot.turn) : nil
+                // Xcode 27.2's type checker gives up on this as one ternary expression.
+                if a.analysis.verdict == .lethal && !det.isEmpty {
+                    let candidates: [(root: RDState, line: RedDragonLine)] = det.map { (root: a.live.state, line: $0) }
+                    base = (candidates, b.snapshot.turn)
+                } else {
+                    base = nil
+                }
             }
         }
         XCTAssertGreaterThan(followed, 20, "10-05 五局里斩杀线中途照线打的局面")
