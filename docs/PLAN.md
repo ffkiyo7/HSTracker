@@ -30,11 +30,15 @@
 | 包 1 卡牌数据跟国服 build：`cards-version.txt` 255130 → 255790（国服客户端 11-17 `Power.log` 的 `BuildNumber`，hsdata 有此 tag） | 分支 `claude/project-thread-hcje7g` |
 | 包 2 修 extraInfo 丢失（W3f）：`DynamicEntity` 存下 `extraInfo` 并参与 `==`（`ICardExtraInfo.isEqual(to:)`）/ `hash`（只放类型），带附加信息的同名卡按附加信息分行；`Entity.copy()` 深拷贝 `extraInfo`（原来自己赋给自己）；`sortCardList` 后缀比较 `$0` 对 `$0` 改成 `$0` 对 `$1`；`Card.copy()` 带上 `extraInfo`（分区面板的牌库行和 `annotateCards` 都从副本出行，不带就又丢了）。新增 `CardExtraInfoTests` | 分支 `claude/project-thread-emyo0v` |
 | 包 3 HDT 构筑修复移植（W3a–c）：恩佐斯（`NzothDreamsEnd`）改继承 `ResurrectionCard`，悬浮显示我方已死亡的亡语随从、去重（HDT `ff1e3ea`）；克苏恩能力计数器用过能力后只显示已用的能力 token，按 Wrath / Domain / Glare / Servants 排（`ba5eb9e`）；对手锻造时 DECK_ACTION 下 POWER block 揭示的抉择选项标为隐藏，不再泄露 Gloomstone Guardian（`9564545`）。新增 `HdtPortTests` | 分支 `claude/project-thread-ggvweq` |
+| 包 4 日志侧兜底 W2b：`GameInfoHandler`（改为外部传入 game）解析 DebugPrintGame 的 `GameType=` / `FormatType=`，存 `Game` 单独字段，HearthMirror 值为 unknown 时才读；战棋、佣兵、菜单里不兜底；在 GameState 的 CREATE_GAME 清空，`reset()` 不清 | `0004b330` |
+| 包 4 日志侧兜底 W2c：没有 MatchInfo 时按手牌认双方（带 cardId 的控制者是我方，不带的是对手），只在构筑类对局、非已知观战时判，排队动作执行前判定；MatchInfo 后到时比对，不一致记 warning、以它为准 | `60266030` |
+| Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 
 ## 构建 / 测试记录
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 11-28 | 包 4 日志侧兜底（W2b / W2c）：Debug clean build（DerivedData 被清过）；`LogFallbackTests`；全套 HSTrackerTests | build 通过；单跑 10 条全过（207 秒，其中 15 个 fixture 16 局不预设编号回放：编号全对、setup 排队动作执行前已确定、整局牌区和预设编号回放一致）；全套 493 条 487 过 / 4 跳过 / 2 失败：签名（自编译包预期内）、`LogFallbackTests` 回放比对误报（`CREATED_BY_` 卡号里 base64 JSON 的键序每次运行不同，已改成排序后比较，单跑复验通过），800 秒；实机放包 5 |
 | 11-21 | 包 3 HDT 移植（head `9ee86368`）：Debug 增量 build；`HdtPortTests`；全套 HSTrackerTests | build 通过（22 秒）；单跑 9 条全过；全套 483 条 478 过 / 4 跳过 / 1 失败（签名，自编译包预期内），594 秒；三张卡实机未看（放第一轮） |
 | 11-21 | 包 2 extraInfo（PR #13，head `e7af7288`）：Debug 增量 build；`CardExtraInfoTests` + `CardZoneGroupsTests`；全套 HSTrackerTests | build 通过（43 秒）；单跑 60 条全过（新增 7 条）；全套 474 条 469 过 / 4 跳过 / 1 失败（签名，自编译包预期内），618 秒；伊辛迪奥斯后缀实机未看（放第一轮） |
 | 11-21 | 包 1：Debug 增量 build（`cards-version.txt` 255790）、`DatabaseTests` | build 通过，34 秒；`downloaded-frameworks/cards/255790/` 三个 XML 齐全（70.5 / 15.8 / 19.6 MB），无 `.partial`；CardDefsCompiler 36390 实体，101.1 → 50.6 MB；DatabaseTests 7 条全过；实机抽查留到第一轮 |

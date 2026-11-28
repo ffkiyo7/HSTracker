@@ -144,10 +144,23 @@ class LogFallbackTests: HSTrackerTests {
         var zones = ""
     }
 
+    /// A CREATED_BY_ id is base64 JSON whose key order changes from run to run.
+    private static func stableCardId(_ cardId: String) -> String {
+        let prefix = "CREATED_BY_"
+        guard cardId.hasPrefix(prefix),
+              let data = Data(base64Encoded: String(cardId.dropFirst(prefix.count))),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let sorted = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let json = String(data: sorted, encoding: .utf8) else {
+            return cardId
+        }
+        return prefix + json
+    }
+
     private static func zones(_ game: Game) -> String {
         func describe(_ player: Player) -> String {
             return player.playerEntities.sorted { $0.id < $1.id }
-                .map { "\($0.id):\($0.cardId):\($0[.zone])" }.joined(separator: ",")
+                .map { "\($0.id):\(stableCardId($0.cardId)):\($0[.zone])" }.joined(separator: ",")
         }
         return "player[\(describe(game.player))] opponent[\(describe(game.opponent))]"
     }
