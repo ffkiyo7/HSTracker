@@ -11,6 +11,17 @@ import XCTest
 
 class LogFallbackTests: HSTrackerTests {
 
+    override func setUp() {
+        super.setUp()
+        // The parser and the counters reach through `AppDelegate.instance().coreManager`, which
+        // the host app only wires up once it has finished launching.
+        let launched = Date().addingTimeInterval(30)
+        while AppDelegate.instance().coreManager == nil && Date() < launched {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertNotNil(AppDelegate.instance().coreManager, "the test host app never finished launching")
+    }
+
     private func makeGame() -> Game {
         let game = Game(hearthstoneRunState: HearthstoneRunState(isRunning: false, isActive: false))
         game.isInMenu = false
@@ -108,5 +119,153 @@ class LogFallbackTests: HSTrackerTests {
             XCTAssertFalse(game.isBattlegroundsMatch(), gameType)
             XCTAssertFalse(game.isMercenariesMatch(), gameType)
         }
+    }
+
+    // MARK: - W2c
+
+    /// Every fixture with DebugPrintGame, and the real local player id of each game in it.
+    private static let fixtures: [(name: String, playerIds: [Int])] = [
+        ("2026-10-01-g2-bounce-overflow", [1]), ("2026-10-01-g3-lost", [1]),
+        ("2026-10-01-g4-second", [2]), ("2026-10-01-g5-first", [1]),
+        ("2026-10-05-g1-first", [1]), ("2026-10-05-g2-dance-lost", [2]),
+        ("2026-10-05-g4-dance-won", [2]), ("2026-10-05-g6-first", [1]),
+        ("2026-10-05-g7-rewind", [2]), ("2026-10-13-g12-chain", [1]),
+        ("2026-10-14-g7-mage-won", [1]), ("2026-10-15-g2-mage-lost", [2]),
+        ("2026-09-14-standard", [1]), ("2026-09-19-bug-t10", [2]),
+        // Game 2: both sides show a BattleTag.
+        ("2026-09-20-bug-t11", [2, 2])
+    ]
+
+    private struct GameResult {
+        var playerId = -1
+        var opponentId = -1
+        /// Player ids as they stood when the first creation-tag actions ran.
+        var idsAtSetup: (Int, Int)?
+        var zones = ""
+    }
+
+    private static func zones(_ game: Game) -> String {
+        func describe(_ player: Player) -> String {
+            return player.playerEntities.sorted { $0.id < $1.id }
+                .map { "\($0.id):\($0.cardId):\($0[.zone])" }.joined(separator: ",")
+        }
+        return "player[\(describe(game.player))] opponent[\(describe(game.opponent))]"
+    }
+
+    /// Replays a fixture the way LogReaderManager routes it. `presetPlayerId` stands in for
+    /// HearthMirror's MatchInfo; nil leaves the ids to Power.log.
+    private func replay(_ fixture: String, presetPlayerId: [Int]? = nil) -> [GameResult] {
+        guard let url = Bundle(for: LogFallbackTests.self).url(forResource: fixture, withExtension: "log"),
+              let content = try? String(contentsOf: url, encoding: .utf8) else {
+            XCTFail("fixture \(fixture) is missing from the test bundle")
+            return []
+        }
+        let game = Game(hearthstoneRunState: HearthstoneRunState(isRunning: false, isActive: false))
+        let parser = PowerGameStateParser(with: game)
+        let gameInfo = GameInfoHandler(with: game)
+        var results: [GameResult] = []
+        for raw in content.split(separator: "\n", omittingEmptySubsequences: true) {
+            let logLine = LogLine(namespace: .power, line: String(raw))
+            if logLine.content.hasPrefix("GameState.") {
+                if logLine.content.hasPrefix("GameState.DebugPrintGame")
+                    || logLine.content.hasPrefix(GameInfoHandler.createGamePrefix) {
+                    gameInfo.handle(logLine: logLine)
+                }
+                continue
+            }
+            guard logLine.content.hasPrefix("PowerTaskList.DebugPrintPower") else { continue }
+            if logLine.content.contains("CREATE_GAME") {
+                if !results.isEmpty {
+                    results[results.count - 1].zones = Self.zones(game)
+                }
+                if !results.isEmpty {
+                    // Online the loading screen's Gameplay.Start resets the game in between.
+                    game.reset(updateUI: false)
+                }
+                results.append(GameResult())
+                // Online the loading screen's Gameplay scene calls gameStart (and reads HearthMirror).
+                game.isInMenu = false
+                game.gameEnded = false
+            }
+            if let preset = presetPlayerId, !results.isEmpty, game.player.id != preset[results.count - 1] {
+                game.player.id = preset[results.count - 1]
+                game.opponent.id = preset[results.count - 1] % 2 + 1
+            }
+            let wasSetUp = game.setupDone
+            parser.handle(logLine: logLine)
+            if !results.isEmpty {
+                if !wasSetUp && game.setupDone {
+                    results[results.count - 1].idsAtSetup = (game.player.id, game.opponent.id)
+                }
+                if game.determinedPlayers() {
+                    results[results.count - 1].playerId = game.player.id
+                    results[results.count - 1].opponentId = game.opponent.id
+                }
+            }
+        }
+        if !results.isEmpty {
+            results[results.count - 1].zones = Self.zones(game)
+        }
+        return results
+    }
+
+    /// The ids Power.log gives match every game, are there before setup's queued actions run,
+    /// and the cards end up where they would with HearthMirror's ids from the start.
+    func testPlayersFromLogMatchEveryFixture() {
+        for fixture in Self.fixtures {
+            let results = replay(fixture.name)
+            XCTAssertEqual(results.count, fixture.playerIds.count, fixture.name)
+            for (i, (result, playerId)) in zip(results, fixture.playerIds).enumerated() {
+                let label = "\(fixture.name) game \(i + 1)"
+                XCTAssertEqual(result.playerId, playerId, label)
+                XCTAssertEqual(result.opponentId, playerId % 2 + 1, label)
+                XCTAssertEqual(result.idsAtSetup?.0, playerId, "\(label): ids known before setup's queued actions")
+                XCTAssertEqual(result.idsAtSetup?.1, playerId % 2 + 1, label)
+            }
+
+            let preset = replay(fixture.name, presetPlayerId: fixture.playerIds)
+            XCTAssertEqual(results.count, preset.count, fixture.name)
+            for (i, (a, b)) in zip(results, preset).enumerated() where a.zones != b.zones {
+                let left = a.zones.components(separatedBy: CharacterSet(charactersIn: ",[]"))
+                let right = b.zones.components(separatedBy: CharacterSet(charactersIn: ",[]"))
+                XCTFail("\(fixture.name) game \(i + 1): log only \(left.filter { !right.contains($0) }), "
+                    + "preset only \(right.filter { !left.contains($0) })")
+            }
+            XCTAssertFalse(results.first?.zones.isEmpty ?? true, fixture.name)
+        }
+    }
+
+    func testNoPlayersFromLogWithoutGameType() {
+        let game = makeGame()
+        let hand = Entity(id: 10)
+        hand.cardId = "CS2_029"
+        hand[.zone] = Zone.hand.rawValue
+        hand[.controller] = 2
+        game.entities[hand.id] = hand
+
+        game.determinePlayersFromLog()
+        XCTAssertFalse(game.determinedPlayers(), "no game type: could be Battlegrounds")
+
+        game.set(logGameType: .gt_battlegrounds)
+        game.determinePlayersFromLog()
+        XCTAssertFalse(game.determinedPlayers())
+
+        game.set(logGameType: .gt_ranked)
+        game.determinePlayersFromLog()
+        XCTAssertEqual(game.player.id, 2)
+        XCTAssertEqual(game.opponent.id, 1)
+    }
+
+    func testOpponentHandAloneGivesPlayers() {
+        let game = makeGame()
+        game.set(logGameType: .gt_casual)
+        let hidden = Entity(id: 10)
+        hidden[.zone] = Zone.hand.rawValue
+        hidden[.controller] = 1
+        game.entities[hidden.id] = hidden
+
+        game.determinePlayersFromLog()
+        XCTAssertEqual(game.player.id, 2)
+        XCTAssertEqual(game.opponent.id, 1)
     }
 }

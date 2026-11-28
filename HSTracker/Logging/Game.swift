@@ -239,6 +239,50 @@ class Game: NSObject, PowerEventHandler {
 	func determinedPlayers() -> Bool {
         return player.id > 0 && opponent.id > 0
 	}
+
+    // Fork (W2c): set when Power.log, not HearthMirror's MatchInfo, gave the player ids.
+    private var playersDeterminedFromLog = false
+
+    /// Fork (W2c): HearthMirror has given no MatchInfo yet - tell the two sides apart from the
+    /// hand alone: a card in hand with a card id is ours, one without is the opponent's. The
+    /// "named player is me" rule is not used: both sides can show a BattleTag.
+    func determinePlayersFromLog() {
+        guard !determinedPlayers(), _spectator != true, isTraditionalHearthstoneMatch else { return }
+        var known = Set<Int>()
+        var hidden = Set<Int>()
+        for entity in entities.values where entity.isInHand {
+            let controller = entity[.controller]
+            guard controller == 1 || controller == 2 else { continue }
+            if entity.hasCardId {
+                known.insert(controller)
+            } else {
+                hidden.insert(controller)
+            }
+        }
+        let localId: Int
+        if known.count == 1, let id = known.first {
+            localId = id
+        } else if hidden.count == 1, let id = hidden.first {
+            // Both sides have a card we can see (a revealed card of theirs): go by the hidden ones.
+            localId = id % 2 + 1
+        } else {
+            return
+        }
+        player.id = localId
+        opponent.id = localId % 2 + 1
+        playersDeterminedFromLog = true
+        logger.info("Player ids from Power.log: player \(player.id), opponent \(opponent.id)")
+    }
+
+    /// Fork (W2c): HearthMirror's MatchInfo always wins; say so when the log had it otherwise.
+    private func checkLogDeterminedPlayers(localPlayerId: Int, opposingPlayerId: Int) {
+        guard playersDeterminedFromLog else { return }
+        playersDeterminedFromLog = false
+        if player.id != localPlayerId || opponent.id != opposingPlayerId {
+            logger.warning("Player ids from Power.log (player \(player.id), opponent \(opponent.id)) "
+                + "differ from HearthMirror (player \(localPlayerId), opponent \(opposingPlayerId)), using HearthMirror's")
+        }
+    }
 	
 	private let guiRefresh = OverlayRefreshScheduler()
 	private var guiUpdateResets = false
@@ -1461,6 +1505,8 @@ class Game: NSObject, PowerEventHandler {
                 + " matchInfo: \(matchInfo)")            
             self.player.name = matchInfo.localPlayer.name
             self.opponent.name = matchInfo.opposingPlayer.name
+            checkLogDeterminedPlayers(localPlayerId: matchInfo.localPlayer.playerId,
+                                      opposingPlayerId: matchInfo.opposingPlayer.playerId)
             self.player.id = matchInfo.localPlayer.playerId
             self.opponent.id = matchInfo.opposingPlayer.playerId
             self._currentGameType = matchInfo.gameType
@@ -1789,6 +1835,7 @@ class Game: NSObject, PowerEventHandler {
         choicesByTaskList.removeAll()
 
         player.reset()
+        playersDeterminedFromLog = false
         if let currentdeck = self.currentDeck {
             player.originalClass = currentdeck.playerClass
             player.currentClass = player.originalClass
@@ -2009,6 +2056,8 @@ class Game: NSObject, PowerEventHandler {
         player.name = pname
         let oname = getName(player: matchInfo.opposingPlayer)
         opponent.name = oname
+        checkLogDeterminedPlayers(localPlayerId: matchInfo.localPlayer.playerId,
+                                  opposingPlayerId: matchInfo.opposingPlayer.playerId)
         player.id = matchInfo.localPlayer.playerId
         opponent.id = matchInfo.opposingPlayer.playerId
         logger.info("\(pname) [PlayerId=\(player.id)] vs \(oname) [PlayerId=\(opponent.id)]")

@@ -45,6 +45,9 @@ protocol PowerEventHandler: AnyObject {
 	var currentEntityZone: Zone { get set }
 	
 	func determinedPlayers() -> Bool
+
+    /// Fork (W2c): player ids from Power.log while HearthMirror has given none.
+    func determinePlayersFromLog()
 	
 	var wasInProgress: Bool { get set }
 	
