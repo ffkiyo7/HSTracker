@@ -1208,7 +1208,8 @@ class Game: NSObject, PowerEventHandler {
         return _currentGameMode
     }
 
-    private var _currentGameType: GameType = .gt_unknown
+    // Fork: not private so tests can stand in for HearthMirror's value.
+    var _currentGameType: GameType = .gt_unknown
     private var _gameTypeDuosCorrectionCheckCompleted = false
     var currentGameType: GameType {
         if _currentGameType != .gt_unknown {
@@ -1220,7 +1221,41 @@ class Game: NSObject, PowerEventHandler {
             }
             return _currentGameType
         }
-        return .gt_unknown
+        return logFallbackGameType
+    }
+
+    // Fork (W2b): GameType= / FormatType= from Power.log's DebugPrintGame, read only while
+    // HearthMirror has no value. Kept apart from _currentGameType / _currentFormatType and
+    // cleared by GameState's CREATE_GAME (GameInfoHandler), never by reset().
+    private var logGameType: GameType = .gt_unknown
+    private var logFormatType: FormatType = .ft_unknown
+
+    func set(logGameType: GameType) {
+        self.logGameType = logGameType
+    }
+
+    func set(logFormatType: FormatType) {
+        self.logFormatType = logFormatType
+    }
+
+    func clearLogGameInfo() {
+        logGameType = .gt_unknown
+        logFormatType = .ft_unknown
+    }
+
+    /// Constructed-side only: Battlegrounds and Mercenaries are left to HearthMirror. Not in the
+    /// menu either, where the last game's value would still be around until the next CREATE_GAME.
+    private var logFallbackGameType: GameType {
+        guard !isInMenu else { return .gt_unknown }
+        let mode = GameMode(gameType: logGameType)
+        if mode == .battlegrounds || mode == .mercenaries {
+            return .gt_unknown
+        }
+        return logGameType
+    }
+
+    private var logFallbackFormatType: FormatType {
+        return isInMenu ? .ft_unknown : logFormatType
     }
     
     /// <summary>
@@ -1556,15 +1591,16 @@ class Game: NSObject, PowerEventHandler {
         return opponent.hero?[.health] ?? 0
     }
 
-    private var _currentFormatType = FormatType.ft_unknown
+    // Fork: not private so tests can stand in for HearthMirror's value.
+    var _currentFormatType = FormatType.ft_unknown
     var currentFormatType: FormatType {
         if _currentFormatType == .ft_unknown, let ft = FormatType(rawValue: MirrorHelper.getFormat() ?? 0) {
             _currentFormatType =  ft
         }
-        return _currentFormatType
+        return _currentFormatType != .ft_unknown ? _currentFormatType : logFallbackFormatType
     }
     var currentFormat: Format {
-        return Format(formatType: _currentFormatType) 
+        return Format(formatType: _currentFormatType != .ft_unknown ? _currentFormatType : logFallbackFormatType)
     }
     
     var lastPlagueDrawn = Stack<String>()

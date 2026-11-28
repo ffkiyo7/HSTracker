@@ -418,6 +418,7 @@
 		B8DD0F00000000000000B009 /* CardZoneGroupsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */; };
 		B8DD0F00000000000002B001 /* CardExtraInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */; };
 		B8DD0F00000000000003B001 /* HdtPortTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000003A001 /* HdtPortTests.swift */; };
+		B8DD0F00000000000004B001 /* LogFallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000004A001 /* LogFallbackTests.swift */; };
 		B8DD0F00000000000000B00A /* ZoneGroupsReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */; };
 		B8DD0F00000000000000B00C /* TrackerMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A00C /* TrackerMetricsTests.swift */; };
 		B8DD0F00000000000000B00B /* 2026-09-14-standard.log in Resources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A00B /* 2026-09-14-standard.log */; };
@@ -2163,6 +2164,7 @@
 		B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardZoneGroupsTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardExtraInfoTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000003A001 /* HdtPortTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HdtPortTests.swift; sourceTree = "<group>"; };
+		B8DD0F00000000000004A001 /* LogFallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFallbackTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneGroupsReplayTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000000A00C /* TrackerMetricsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerMetricsTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000000A00B /* 2026-09-14-standard.log */ = {isa = PBXFileReference; lastKnownFileType = text; name = "2026-09-14-standard.log"; path = "Fixtures/ZoneReplay/2026-09-14-standard.log"; sourceTree = "<group>"; };
@@ -4565,6 +4567,7 @@
 				B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */,
 				B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */,
 				B8DD0F00000000000003A001 /* HdtPortTests.swift */,
+				B8DD0F00000000000004A001 /* LogFallbackTests.swift */,
 				B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */,
 				B8DD0F00000000000000A00C /* TrackerMetricsTests.swift */,
 				B8DD0F00000000000000A00B /* 2026-09-14-standard.log */,
@@ -9421,6 +9424,7 @@
 				B8DD0F00000000000000B009 /* CardZoneGroupsTests.swift in Sources */,
 				B8DD0F00000000000002B001 /* CardExtraInfoTests.swift in Sources */,
 				B8DD0F00000000000003B001 /* HdtPortTests.swift in Sources */,
+				B8DD0F00000000000004B001 /* LogFallbackTests.swift in Sources */,
 				B8DD0F00000000000000B00A /* ZoneGroupsReplayTests.swift in Sources */,
 				B8DD0F00000000000000B00C /* TrackerMetricsTests.swift in Sources */,
 				B8DD0F00000000000000B007 /* RedDragonTests.swift in Sources */,

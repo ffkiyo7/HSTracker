@@ -107,7 +107,7 @@ final class LogReaderManager {
         loadingScreen = LogReader(info: LogReaderInfo(name: .loadingScreen,
                                                       startsWithFilters: ["LoadingScreen.OnSceneLoaded", "Gameplay", "LoadingScreen.OnScenePreUnload", "MulliganManager.HandleGameStart"]),
                                   logPath: logPath)
-        gameInfoHandler = GameInfoHandler()
+        gameInfoHandler = GameInfoHandler(with: coreManager.game)
     }
 
     func start() {
@@ -251,7 +251,8 @@ final class LogReaderManager {
                 } else {
                     self.choicesHandler.flush()
                 }
-                if line.content.hasPrefix("GameState.DebugPrintGame") {
+                if line.content.hasPrefix("GameState.DebugPrintGame")
+                    || line.content.hasPrefix(GameInfoHandler.createGamePrefix) {
                     gameInfoHandler.handle(logLine: line)
                 }
             } else if line.content.hasPrefix("PowerProcessor.EndCurrentTaskList") {

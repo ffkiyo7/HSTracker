@@ -8,7 +8,7 @@
 
 import Foundation
 
-enum GameType: Int {
+enum GameType: Int, CaseIterable {
     case gt_unknown = 0,
     gt_vs_ai = 1,
     gt_vs_friend = 2,
@@ -40,4 +40,13 @@ enum GameType: Int {
     gt_battlegrounds_duo_friendly = 39,
     gt_battlegrounds_duo_ai_vs_ai = 40,
     gt_underground_arena = 42
+}
+
+extension GameType {
+    /// Fork: the `GameType=` value of Power.log's `GameState.DebugPrintGame()`, e.g. `GT_RANKED`.
+    init?(rawString: String) {
+        let string = rawString.lowercased()
+        guard let value = GameType.allCases.first(where: { "\($0)" == string }) else { return nil }
+        self = value
+    }
 }

@@ -8,10 +8,19 @@
 
 import Foundation
 
-enum FormatType: Int {
+enum FormatType: Int, CaseIterable {
     case ft_unknown = 0,
     ft_wild = 1,
     ft_standard = 2,
     ft_classic = 3,
     ft_twist = 4
+}
+
+extension FormatType {
+    /// Fork: the `FormatType=` value of Power.log's `GameState.DebugPrintGame()`, e.g. `FT_WILD`.
+    init?(rawString: String) {
+        let string = rawString.lowercased()
+        guard let value = FormatType.allCases.first(where: { "\($0)" == string }) else { return nil }
+        self = value
+    }
 }
