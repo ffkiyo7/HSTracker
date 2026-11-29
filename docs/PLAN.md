@@ -32,6 +32,7 @@
 | 包 3 HDT 构筑修复移植（W3a–c）：恩佐斯（`NzothDreamsEnd`）改继承 `ResurrectionCard`，悬浮显示我方已死亡的亡语随从、去重（HDT `ff1e3ea`）；克苏恩能力计数器用过能力后只显示已用的能力 token，按 Wrath / Domain / Glare / Servants 排（`ba5eb9e`）；对手锻造时 DECK_ACTION 下 POWER block 揭示的抉择选项标为隐藏，不再泄露 Gloomstone Guardian（`9564545`）。新增 `HdtPortTests` | 分支 `claude/project-thread-ggvweq` |
 | 包 4 日志侧兜底 W2b：`GameInfoHandler`（改为外部传入 game）解析 DebugPrintGame 的 `GameType=` / `FormatType=`，存 `Game` 单独字段，HearthMirror 值为 unknown 时才读；战棋、佣兵、菜单里不兜底；在 GameState 的 CREATE_GAME 清空，`reset()` 不清 | `0004b330` |
 | 包 4 日志侧兜底 W2c：没有 MatchInfo 时按手牌认双方（带 cardId 的控制者是我方，不带的是对手），只在构筑类对局、非已知观战时判，排队动作执行前判定；MatchInfo 后到时比对，不一致记 warning、以它为准 | `60266030` |
+| 包 6 组装牌悬浮（W3e，按 D3）：新增 `AssembledHalves`（移植 HDT 525e118，卡条不加后缀、不移植 980f635），`EntityInfo.extraInfo` 没有存储值时从 `CRAFTABLE_*_HALF_DBID` 现取（值为 1 是选择阶段，返回 nil；0 是保留自己那一半），`Entity.copy()` 只复制存储值；卡条身份（`TrackerCardRowID` / `RowKey` / `AnimatedCardList`）带两半 dbfId，同名同后缀按两半排序；悬浮在随从卡图描述框上用代码画底板、写两半拼起来的文本（中文不加空格），任一半取不到时退回原图；关联卡网格改用效果那一半。新增 `AssembledHalvesTests` | `78886aa2` / `442b6eb9` / `c5ad04f0` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 
 ## 构建 / 测试记录
