@@ -571,6 +571,7 @@ class PowerGameStateParser: LogEventParser {
                 }
                 
                 set(currentEntity: entityId)
+                determinePlayersFromLogIfNeeded()
                 if eventHandler.determinedPlayers() {
                     tagChangeHandler.invokeQueuedActions(eventHandler: eventHandler)
                 }
@@ -1788,6 +1789,9 @@ class PowerGameStateParser: LogEventParser {
 
         if eventHandler.isInMenu { return }
 
+        if !creationTag {
+            determinePlayersFromLogIfNeeded()
+        }
         if !creationTag && eventHandler.determinedPlayers() {
             tagChangeHandler.invokeQueuedActions(eventHandler: eventHandler)
         }
@@ -1796,6 +1800,13 @@ class PowerGameStateParser: LogEventParser {
         }
     }
     
+    /// Fork (W2c): before queued creation-tag actions run, so they see the player ids.
+    private func determinePlayersFromLogIfNeeded() {
+        if !eventHandler.determinedPlayers() {
+            eventHandler.determinePlayersFromLog()
+        }
+    }
+
     private func handleCopiedCard(eventHandler: PowerEventHandler, entity: Entity) {
         let copiesOfCard = eventHandler.opponent.playerEntities.filter { e in e.info.copyOfCardId == String(entity.id) }
 
