@@ -426,4 +426,11 @@ class LogFallbackTests: HSTrackerTests {
         spin(0.4)
         XCTAssertTrue(results.isEmpty)
     }
+
+#if DEBUG
+    func testSimulateMirrorFailureKeyIsDebugOnly() {
+        // Compiles only where the switch exists; the Release check is a build of that configuration.
+        XCTAssertEqual(MirrorHelper.simulateFailureKey, "fork.debug.simulateMirrorFailure")
+    }
+#endif
 }
