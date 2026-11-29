@@ -26,7 +26,14 @@ extension Array where Element == Card {
             return sorted {
                 if $0.cost == $1.cost {
                     if $0.name == $1.name {
-                        return $0.extraInfo?.cardNameSuffix ?? "" < $1.extraInfo?.cardNameSuffix ?? ""
+                        let suffix0 = $0.extraInfo?.cardNameSuffix ?? "", suffix1 = $1.extraInfo?.cardNameSuffix ?? ""
+                        if suffix0 == suffix1 {
+                            // Assembled copies carry no suffix; their halves keep the order stable.
+                            let halves0 = $0.extraInfo as? AssembledHalves, halves1 = $1.extraInfo as? AssembledHalves
+                            return (halves0?.firstHalfDbfId ?? -1, halves0?.secondHalfDbfId ?? -1)
+                                < (halves1?.firstHalfDbfId ?? -1, halves1?.secondHalfDbfId ?? -1)
+                        }
+                        return suffix0 < suffix1
                     }
                     return $0.name < $1.name
                 }
