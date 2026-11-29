@@ -217,6 +217,30 @@ class AssembledHalvesTests: HSTrackerTests {
                      "a half without the separator")
     }
 
+    // MARK: - Hover
+
+    func testHoverShowsTheAssembledTextOfAMinion() {
+        waitForCard(target)
+        guard let card = Cards.any(byId: target) else { return XCTFail("no \(target)") }
+        XCTAssertNil(TrackerRowCardPreview.request(for: card).assembledText, "not assembled: the render as it is")
+
+        card.extraInfo = AssembledHalves(0, dbfId(eyemaul))
+        let request = TrackerRowCardPreview.request(for: card)
+        XCTAssertEqual(request.cardId, target, "the base card's render")
+        XCTAssertEqual(request.assembledText, AssembledHalves(0, dbfId(eyemaul)).assembledText(card))
+        XCTAssertFalse(request.assembledText?.isEmpty ?? true)
+
+        card.type = .spell
+        XCTAssertNil(TrackerRowCardPreview.request(for: card).assembledText, "the plate is laid out for minions")
+    }
+
+    func testHoverFallsBackToTheRenderWithoutBothHalves() {
+        waitForCard(target)
+        guard let card = Cards.any(byId: target) else { return XCTFail("no \(target)") }
+        card.extraInfo = AssembledHalves(0, 999_999_999)
+        XCTAssertNil(TrackerRowCardPreview.request(for: card).assembledText)
+    }
+
     // MARK: - Rows
 
     private func makeGame() -> Game {

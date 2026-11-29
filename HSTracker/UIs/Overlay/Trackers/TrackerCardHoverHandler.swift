@@ -169,11 +169,19 @@ class TrackerCardHoverHandler: NSObject, ObservableObject, TrackerRowHoverTarget
 enum TrackerRowCardPreview {
     /// `Card.UpdateTooltip` sets `ShowTriple = BaconCard`, so a constructed deck's
     /// card gets no golden companion image.
+    ///
+    /// Package 6 (D3): an assembled minion shows its own text over the base card's description
+    /// box. Minions only, as in HDT 525e118: the plate is laid out for a minion render, and every
+    /// card that can be assembled in 37.0 assembles a minion. Without the text of both halves the
+    /// render is shown as it is.
     static func request(for card: Card) -> CardTooltipRequest {
-        CardTooltipRequest(cardId: card.id,
-                           showTriple: card.baconCard,
-                           baconTriple: card.baconTriple,
-                           placement: .right)
+        let halves = card.type == .minion ? card.extraInfo as? AssembledHalves : nil
+        return CardTooltipRequest(cardId: card.id,
+                                  showTriple: card.baconCard,
+                                  baconTriple: card.baconTriple,
+                                  assembledText: halves?.assembledText(card),
+                                  hasRaceBanner: card.race != .invalid && card.race != .blank,
+                                  placement: .right)
     }
 
     /// SetTooltip clamps the tooltip to the overlay window's own

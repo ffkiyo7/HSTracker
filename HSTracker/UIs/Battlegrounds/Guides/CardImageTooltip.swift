@@ -35,6 +35,11 @@ struct CardTooltipRequest: Equatable {
     var baconTriple = false
     // CardTooltipViewModel.Text, drawn over the top of the card image.
     var text: String?
+    // Package 6 (D3): an assembled minion's own text, drawn over the description box of the
+    // base card's render. Nil shows the render as it is.
+    var assembledText: String?
+    // Whether that render has a minion type banner, which the assembled text leaves showing.
+    var hasRaceBanner = false
     var placement: CardTooltipPlacement = .right
     // ToolTipService.HorizontalOffset / VerticalOffset. HDT applies each one
     // away from the target, so the sign does not depend on which side the
@@ -188,6 +193,95 @@ private struct CardTooltipCaption: View {
     }
 }
 
+// Package 6 (D3): HDT 525e118's overlay in CardTooltip.xaml. An assembled minion's render shows
+// the base card, so its actual text is drawn over the description box: an opaque parchment-coloured
+// plate (HDT uses a texture; D3 draws it in code) cut away where the attack and health gems and the
+// minion type banner overlap the box, and the text shrunk until it fits. Laid out in the pixels of
+// a 512x776 minion render, scaled to the slot - the tooltip's slot has the same aspect ratio.
+final class AssembledCardTextView: NSView {
+    var text: String?
+    var hasRaceBanner = false
+
+    override var isFlipped: Bool { true }
+
+    private static let renderSize = CGSize(width: 512, height: 776)
+    private static let box = NSRect(x: 96, y: 465.6, width: 326, height: 182.5)
+    // CardTooltip.xaml's clip figures, relative to the box.
+    private static let outline = points([
+        (0, 0), (326, 0), (326, 120.45), (312.96, 133.23), (301.55, 155.13), (295.03, 182.5),
+        (34.23, 182.5), (27.71, 162.43), (16.3, 142.35), (0, 129.58)
+    ])
+    private static let outlineWithBanner = points([
+        (0, 0), (326, 0), (326, 120.45), (312.96, 133.23), (301.55, 155.13), (295.03, 182.5),
+        (262.4, 182.5), (266, 176.4), (257, 157.4), (62, 157.4), (52, 176.4), (55.6, 182.5),
+        (34.23, 182.5), (27.71, 162.43), (16.3, 142.35), (0, 129.58)
+    ])
+
+    private static func points(_ raw: [(CGFloat, CGFloat)]) -> [CGPoint] {
+        raw.map { CGPoint(x: $0.0, y: $0.1) }
+    }
+    // The text's Viewbox margins inside the box, keeping clear of the gems.
+    private static let textInsets = NSEdgeInsets(top: 16, left: 13, bottom: 29.3, right: 13)
+    private static let fontSize: CGFloat = 28
+    private static let lineHeight: CGFloat = 34
+    private static let plateColor = NSColor(calibratedRed: 0.91, green: 0.85, blue: 0.73, alpha: 1)
+    private static let textColor = NSColor(calibratedRed: 0x1E / 255.0, green: 0x17 / 255.0,
+                                           blue: 0x10 / 255.0, alpha: 1)
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let text, !text.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+        let sx = bounds.width / Self.renderSize.width
+        let sy = bounds.height / Self.renderSize.height
+        func point(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: (Self.box.minX + p.x) * sx, y: (Self.box.minY + p.y) * sy)
+        }
+
+        let plate = NSBezierPath()
+        let figure = hasRaceBanner ? Self.outlineWithBanner : Self.outline
+        plate.move(to: point(figure[0]))
+        figure.dropFirst().forEach { plate.line(to: point($0)) }
+        plate.close()
+        Self.plateColor.setFill()
+        plate.fill()
+
+        let insets = Self.textInsets
+        let area = NSRect(x: (Self.box.minX + insets.left) * sx,
+                          y: (Self.box.minY + insets.top) * sy,
+                          width: (Self.box.width - insets.left - insets.right) * sx,
+                          height: (Self.box.height - insets.top - insets.bottom) * sy)
+        // The Viewbox's StretchDirection="DownOnly": start at the printed size, shrink to fit.
+        var size = Self.fontSize * sy
+        var string = Self.attributed(text, size: size)
+        var used = Self.measure(string, width: area.width)
+        while used.height > area.height && size > 4 {
+            size *= 0.95
+            string = Self.attributed(text, size: size)
+            used = Self.measure(string, width: area.width)
+        }
+        let textRect = NSRect(x: area.minX, y: area.midY - used.height / 2,
+                              width: area.width, height: used.height)
+        string.draw(with: textRect, options: [.usesLineFragmentOrigin])
+    }
+
+    private static func measure(_ string: NSAttributedString, width: CGFloat) -> CGSize {
+        string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                            options: [.usesLineFragmentOrigin]).size
+    }
+
+    private static func attributed(_ text: String, size: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let line = size * lineHeight / fontSize
+        paragraph.minimumLineHeight = line
+        paragraph.maximumLineHeight = line
+        return NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: .medium),
+            .foregroundColor: textColor,
+            .paragraphStyle: paragraph
+        ])
+    }
+}
+
 // Mirrors HDT's CardTooltip.xaml: base card shown immediately, golden card shown
 // 0.8s later ALONGSIDE the base (matching StoryboardShowDelayed BeginTime="0:0:0.8").
 // Both cards are visible simultaneously; golden disappears if the card is no longer hovered.
@@ -198,6 +292,7 @@ class CardTooltipPanel: NSPanel {
     private let primaryImageView = NSImageView()
     private let goldenImageView = NSImageView()
     private let captionView = NSHostingView(rootView: CardTooltipCaption(text: "", fontSize: 16))
+    private let assembledTextView = AssembledCardTextView()
     private(set) var currentCardId: String?
     // What the panel is currently *for*, as opposed to what it is currently rendering: set the
     // moment a show is asked for, where currentCardId waits out the show delay. Hovers arrive
@@ -225,6 +320,9 @@ class CardTooltipPanel: NSPanel {
     private var effectivePlacement: CardTooltipPlacement = .right
     // CardTooltipViewModel.Text for the hover currently being served.
     private var currentText: String?
+    // CardTooltipRequest.assembledText / hasRaceBanner for the same hover.
+    private var currentAssembledText: String?
+    private var currentHasRaceBanner = false
     // ToolTipService.HorizontalOffset / VerticalOffset for the same hover.
     private var horizontalOffset: CGFloat = 0
     private var verticalOffset: CGFloat = 0
@@ -271,6 +369,9 @@ class CardTooltipPanel: NSPanel {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         container.addSubview(goldenImageView)
         container.addSubview(primaryImageView)
+        assembledTextView.frame = .zero
+        assembledTextView.isHidden = true
+        container.addSubview(assembledTextView)
         // Last, so it draws over the art the way the XAML's Grid stacks it.
         container.addSubview(captionView)
         contentView = container
@@ -315,6 +416,8 @@ class CardTooltipPanel: NSPanel {
         horizontalOffset = request.horizontalOffset
         verticalOffset = request.verticalOffset
         currentText = request.text
+        currentAssembledText = request.assembledText
+        currentHasRaceBanner = request.hasRaceBanner
         currentAnchor = anchor
         currentBounds = bounds
         currentSource = source
@@ -327,6 +430,8 @@ class CardTooltipPanel: NSPanel {
             // Same card, possibly a different line: a marker keeps its card id
             // while the source it names changes underneath it.
             layOutCaption(in: primaryImageView.frame)
+            // Likewise two rows of one card assembled differently.
+            layOutAssembledText(in: primaryImageView.frame)
             return
         }
 
@@ -397,6 +502,7 @@ class CardTooltipPanel: NSPanel {
                 self.goldenImageView.frame = .zero
             }
             self.layOutCaption(in: self.primaryImageView.frame)
+            self.layOutAssembledText(in: self.primaryImageView.frame)
 
             func showPrimary(_ img: NSImage?) {
                 self.primaryImageView.image = img
@@ -544,6 +650,26 @@ class CardTooltipPanel: NSPanel {
         captionView.frame = .zero
     }
 
+    // Covers the base card's description box with the assembled text. The view takes the whole
+    // card slot and draws in the render's own pixels, so it never changes the panel's size.
+    private func layOutAssembledText(in slot: NSRect) {
+        guard let text = currentAssembledText, !text.isEmpty, slot.width > 0 else {
+            clearAssembledText()
+            return
+        }
+        assembledTextView.text = text
+        assembledTextView.hasRaceBanner = currentHasRaceBanner
+        assembledTextView.frame = slot
+        assembledTextView.isHidden = false
+        assembledTextView.needsDisplay = true
+    }
+
+    private func clearAssembledText() {
+        assembledTextView.isHidden = true
+        assembledTextView.frame = .zero
+        assembledTextView.text = nil
+    }
+
     // OutlinedTextBlock.MeasureOverride's shrink-to-fit: whole-point steps down
     // from the declared size, stopping at the first one that fits.
     private static func captionFontSize(fitting text: String, within width: CGFloat) -> CGFloat {
@@ -571,6 +697,8 @@ class CardTooltipPanel: NSPanel {
         currentCardId = nil
         requestedCardId = nil
         currentText = nil
+        currentAssembledText = nil
+        currentHasRaceBanner = false
         let w = Self.tooltipWidth
         let h = Self.tooltipHeight
         primaryImageView.image = nil
@@ -578,6 +706,7 @@ class CardTooltipPanel: NSPanel {
         goldenImageView.frame = .zero
         primaryImageView.frame = NSRect(x: 0, y: 0, width: w, height: h)
         clearCaption()
+        clearAssembledText()
         orderOut(nil)
     }
 
