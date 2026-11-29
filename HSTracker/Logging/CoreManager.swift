@@ -43,6 +43,13 @@ final class CoreManager: NSObject {
     /// closed does not start a reader afterwards.
     private var trackingGeneration = 0
 
+    /// Asks HearthMirror for the log session directory and falls back to the
+    /// newest session directory under the game's Logs folder when it keeps
+    /// failing or never answers (fork W2a).
+    private lazy var logSessionDirResolver = LogSessionDirResolver(
+        readDir: { MirrorHelper.getLogSessionDir() },
+        fallbackDir: { CoreManager.fallbackLogSessionDir() })
+
     /// The Hearthstone process the Rosetta warning was last shown for, so a
     /// later startTracking() for the same game does not show it again.
     private var rosettaWarningPid: pid_t?
@@ -313,24 +320,22 @@ final class CoreManager: NSObject {
         // that is still launching. On the main thread that froze the app for a
         // minute or more (Sentry HSTRACKER-MN, HSTRACKER-MB, HSTRACKER-1PX), so
         // the log directory is read off it and the rest picks up back on main.
-        DispatchQueue.global(qos: .userInitiated).async {
-            let logPath = MirrorHelper.getLogSessionDir()
-            DispatchQueue.main.async {
-                self.finishStartTracking(generation: generation, logPath: logPath)
-            }
+        // The resolver does that read and its retries, and hands back exactly
+        // one non-empty path per attempt, on main.
+        logSessionDirResolver.resolve { logPath, fromFallback in
+            self.finishStartTracking(generation: generation, logPath: logPath, fromFallback: fromFallback)
         }
     }
 
-    private func finishStartTracking(generation: Int, logPath: String) {
+    private func finishStartTracking(generation: Int, logPath: String, fromFallback: Bool) {
         // stopTracking() may have run while the mirror was being read.
         guard generation == trackingGeneration else {
             logger.info("Start Tracking was cancelled, not starting log readers")
             trackingStartPending = false
             return
         }
-        guard !logPath.isEmpty else {
-            retryStartTracking(generation: generation)
-            return
+        if fromFallback {
+            logger.warning("Log session directory from fallback (HearthMirror gave none): \(logPath)")
         }
         logger.info("Starting log reader with path \(logPath)")
         // Never leave the previous manager running: two of them would
@@ -386,6 +391,7 @@ final class CoreManager: NSObject {
         logger.info("Stop Tracking")
         trackingGeneration += 1
         trackingStartPending = false
+        logSessionDirResolver.cancel()
 		logReaderManager.stop(eraseLogFile: !CoreManager.isHearthstoneRunning())
         SceneHandler.reset()
         Watchers.stop()
@@ -586,6 +592,45 @@ final class CoreManager: NSObject {
     var configPath: String {
         return NSString(string: "~/Library/Preferences/Blizzard/Hearthstone/log.config")
             .expandingTildeInPath
+    }
+
+    /// The session directory the running game is writing to, read from the
+    /// folder names alone: the newest `Hearthstone_YYYY_MM_DD_HH_MM_SS` under
+    /// `logsDir` that is not older than the game's launch. Nil while there is
+    /// none (the game has not created it yet) or the launch date is unknown,
+    /// so an older session's folder is never picked.
+    static func fallbackLogSessionDir(logsDir: String, launchDate: Date?,
+                                      tolerance: TimeInterval = 5,
+                                      timeZone: TimeZone = .current) -> String? {
+        guard let launchDate,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: logsDir) else {
+            return nil
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "'Hearthstone_'yyyy_MM_dd_HH_mm_ss"
+        var newest: (date: Date, path: String)?
+        for name in names {
+            guard let date = formatter.date(from: name),
+                  date >= launchDate.addingTimeInterval(-tolerance) else {
+                continue
+            }
+            let path = (logsDir as NSString).appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            if date > newest?.date ?? .distantPast {
+                newest = (date, path)
+            }
+        }
+        return newest?.path
+    }
+
+    private static func fallbackLogSessionDir() -> String? {
+        let logsDir = (Settings.hearthstonePath as NSString).appendingPathComponent("Logs")
+        return fallbackLogSessionDir(logsDir: logsDir, launchDate: hearthstoneApp?.launchDate)
     }
 
     private static func isHearthstoneRunning() -> Bool {
@@ -945,5 +990,118 @@ final class CoreManager: NSObject {
             return MirrorHelper.getEditedDeck()?.id.int64Value
         }
         return nil
+    }
+}
+
+/// Gets the log session directory for one startTracking() attempt (fork W2a).
+///
+/// HearthMirror is asked first, off the main thread, again every
+/// `retryInterval` while it answers with nothing. Once it has failed
+/// `failureLimit` times, or `timeout` has passed since the attempt started
+/// without a path - `HearthMirror(pid:blocking:)` can block for good, and being
+/// closed source it cannot be given a timeout itself - the folder-name
+/// fallback is tried every `retryInterval` on main until it finds one.
+///
+/// Whichever comes first is handed to the completion, once. A HearthMirror
+/// answer that arrives after the fallback won is dropped: silently when it is
+/// the same directory, with a warning when it is not. Everything but the
+/// HearthMirror read itself runs on main.
+final class LogSessionDirResolver {
+    private let readDir: () -> String
+    private let fallbackDir: () -> String?
+    private let failureLimit: Int
+    private let timeout: TimeInterval
+    private let retryInterval: TimeInterval
+
+    /// Bumped by every resolve() and cancel(), so the reads, retries and
+    /// fallback ticks of an earlier attempt find out they are stale.
+    private var attempt = 0
+    private var startedAt = Date()
+    private var failures = 0
+    private var resolvedPath: String?
+    private var resolvedFromFallback = false
+    private var completion: ((String, Bool) -> Void)?
+
+    init(readDir: @escaping () -> String, fallbackDir: @escaping () -> String?,
+         failureLimit: Int = 5, timeout: TimeInterval = 15, retryInterval: TimeInterval = 1) {
+        self.readDir = readDir
+        self.fallbackDir = fallbackDir
+        self.failureLimit = failureLimit
+        self.timeout = timeout
+        self.retryInterval = retryInterval
+    }
+
+    /// Main thread only. Starts a new attempt and drops any earlier one.
+    func resolve(completion: @escaping (_ logPath: String, _ fromFallback: Bool) -> Void) {
+        attempt += 1
+        startedAt = Date()
+        failures = 0
+        resolvedPath = nil
+        resolvedFromFallback = false
+        self.completion = completion
+        read(attempt: attempt)
+        scheduleFallbackCheck(attempt: attempt)
+    }
+
+    /// Main thread only.
+    func cancel() {
+        attempt += 1
+        completion = nil
+    }
+
+    private func read(attempt: Int) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let logPath = self.readDir()
+            DispatchQueue.main.async {
+                self.mirrorAnswered(attempt: attempt, logPath: logPath)
+            }
+        }
+    }
+
+    private func mirrorAnswered(attempt: Int, logPath: String) {
+        guard attempt == self.attempt else {
+            return
+        }
+        if let resolvedPath {
+            if resolvedFromFallback && !logPath.isEmpty
+                && (logPath as NSString).standardizingPath != (resolvedPath as NSString).standardizingPath {
+                logger.warning("HearthMirror log session directory \(logPath) arrived after the fallback "
+                               + "had started the readers with \(resolvedPath); keeping the fallback's")
+            }
+            return
+        }
+        guard !logPath.isEmpty else {
+            failures += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + retryInterval) {
+                guard attempt == self.attempt, self.resolvedPath == nil else {
+                    return
+                }
+                self.read(attempt: attempt)
+            }
+            return
+        }
+        finish(logPath: logPath, fromFallback: false)
+    }
+
+    private func scheduleFallbackCheck(attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryInterval) {
+            guard attempt == self.attempt, self.resolvedPath == nil else {
+                return
+            }
+            if self.failures >= self.failureLimit || Date().timeIntervalSince(self.startedAt) >= self.timeout,
+               let logPath = self.fallbackDir() {
+                self.finish(logPath: logPath, fromFallback: true)
+                return
+            }
+            self.scheduleFallbackCheck(attempt: attempt)
+        }
+    }
+
+    private func finish(logPath: String, fromFallback: Bool) {
+        resolvedPath = logPath
+        resolvedFromFallback = fromFallback
+        let completion = self.completion
+        self.completion = nil
+        completion?(logPath, fromFallback)
     }
 }

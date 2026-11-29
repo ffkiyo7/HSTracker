@@ -3,6 +3,7 @@
 //  HSTracker
 //
 //  Package 4: what Power.log alone tells about a game when HearthMirror has nothing (W2b, W2c).
+//  Package 5: where the log session directory comes from when HearthMirror gives none (W2a).
 //
 
 import XCTest
@@ -280,5 +281,149 @@ class LogFallbackTests: HSTrackerTests {
         game.determinePlayersFromLog()
         XCTAssertEqual(game.player.id, 2)
         XCTAssertEqual(game.opponent.id, 1)
+    }
+
+    // MARK: - Log session directory fallback (W2a)
+
+    private func makeLogsDir(_ entries: [String], files: [String] = []) throws -> String {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LogFallbackTests-\(UUID().uuidString)", isDirectory: true)
+        for name in entries {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(name),
+                                                    withIntermediateDirectories: true)
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in files {
+            FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: Data())
+        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir.path
+    }
+
+    private let utc = TimeZone(identifier: "UTC")!
+    // 2026-11-29 17:09:19 UTC
+    private let launch = Date(timeIntervalSince1970: 1_795_972_159)
+
+    func testFallbackDirPicksNewestSessionSinceLaunch() throws {
+        let logs = try makeLogsDir(["Hearthstone_2026_11_28_20_00_00",   // an earlier session
+                                    "Hearthstone_2026_11_29_17_09_21",
+                                    "Hearthstone_2026_11_29_17_12_00",
+                                    "Hearthstone_2026_11_29_17_09_17"],  // within the tolerance
+                                   files: ["Hearthstone_2026_11_29_18_00_00"])  // not a directory
+        let picked = CoreManager.fallbackLogSessionDir(logsDir: logs, launchDate: launch, timeZone: utc)
+        XCTAssertEqual(picked, (logs as NSString).appendingPathComponent("Hearthstone_2026_11_29_17_12_00"))
+    }
+
+    func testFallbackDirIgnoresSessionsOlderThanLaunch() throws {
+        let logs = try makeLogsDir(["Hearthstone_2026_11_28_20_00_00", "Hearthstone_2026_11_29_17_09_00"])
+        XCTAssertNil(CoreManager.fallbackLogSessionDir(logsDir: logs, launchDate: launch, timeZone: utc))
+    }
+
+    func testFallbackDirIgnoresNamesItCannotParse() throws {
+        let logs = try makeLogsDir(["Hearthstone_latest", "Hearthstone_2026_11_29_17_12", "Hearthstone_2026_13_29_17_12_00",
+                                    "Hearthstone_2026_11_29_17_12_00_copy", "BattleNet_2026_11_29_17_12_00"])
+        XCTAssertNil(CoreManager.fallbackLogSessionDir(logsDir: logs, launchDate: launch, timeZone: utc))
+    }
+
+    func testFallbackDirNeedsLaunchDateAndFolder() throws {
+        let logs = try makeLogsDir(["Hearthstone_2026_11_29_17_12_00"])
+        XCTAssertNil(CoreManager.fallbackLogSessionDir(logsDir: logs, launchDate: nil, timeZone: utc))
+        XCTAssertNil(CoreManager.fallbackLogSessionDir(logsDir: logs + "/missing", launchDate: launch, timeZone: utc))
+    }
+
+    /// Runs the main run loop for `seconds`, so the resolver's main-queue work gets to run.
+    private func spin(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func testResolverFallsBackWhenHearthMirrorNeverAnswersAndDropsTheLateAnswer() {
+        let release = DispatchSemaphore(value: 0)
+        let resolver = LogSessionDirResolver(readDir: {
+            release.wait()   // HearthMirror(pid:blocking:) stuck
+            return "/Logs/Hearthstone_from_mirror"
+        }, fallbackDir: { "/Logs/Hearthstone_from_fallback" },
+           failureLimit: 5, timeout: 0.5, retryInterval: 0.05)
+
+        var results: [(String, Bool)] = []
+        let started = Date()
+        let resolved = expectation(description: "resolved")
+        resolver.resolve { path, fromFallback in
+            results.append((path, fromFallback))
+            resolved.fulfill()
+        }
+        wait(for: [resolved], timeout: 5)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.5, "fell back before the timeout")
+        XCTAssertEqual(results.first?.0, "/Logs/Hearthstone_from_fallback")
+        XCTAssertEqual(results.first?.1, true)
+
+        release.signal()   // the stuck call finally returns
+        spin(0.5)
+        XCTAssertEqual(results.count, 1, "the late HearthMirror answer started the readers a second time")
+    }
+
+    func testResolverFallsBackAfterRepeatedEmptyAnswers() {
+        var reads = 0
+        let lock = NSLock()
+        let resolver = LogSessionDirResolver(readDir: {
+            lock.lock(); reads += 1; lock.unlock()
+            return ""
+        }, fallbackDir: { "/Logs/Hearthstone_from_fallback" },
+           failureLimit: 3, timeout: 60, retryInterval: 0.05)
+
+        var results: [(String, Bool)] = []
+        let resolved = expectation(description: "resolved")
+        resolver.resolve { path, fromFallback in
+            results.append((path, fromFallback))
+            resolved.fulfill()
+        }
+        wait(for: [resolved], timeout: 5)
+        XCTAssertEqual(results.first?.1, true)
+        lock.lock(); let readsAtFallback = reads; lock.unlock()
+        XCTAssertGreaterThanOrEqual(readsAtFallback, 3)
+
+        spin(0.3)
+        lock.lock(); let readsLater = reads; lock.unlock()
+        XCTAssertEqual(readsLater, readsAtFallback, "kept asking HearthMirror after the fallback won")
+        XCTAssertEqual(results.count, 1)
+    }
+
+    func testResolverKeepsWaitingWhileTheFallbackFindsNothing() {
+        var fallbackDir: String?
+        let resolver = LogSessionDirResolver(readDir: { "" }, fallbackDir: { fallbackDir },
+                                             failureLimit: 1, timeout: 60, retryInterval: 0.05)
+        var results: [(String, Bool)] = []
+        resolver.resolve { path, fromFallback in results.append((path, fromFallback)) }
+        spin(0.4)
+        XCTAssertTrue(results.isEmpty)
+
+        fallbackDir = "/Logs/Hearthstone_created_late"
+        spin(0.4)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results.first?.0, "/Logs/Hearthstone_created_late")
+        resolver.cancel()
+    }
+
+    func testResolverUsesHearthMirrorWhenItAnswers() {
+        var fallbackAsked = false
+        let resolver = LogSessionDirResolver(readDir: { "/Logs/Hearthstone_from_mirror" },
+                                             fallbackDir: { fallbackAsked = true; return "/Logs/other" },
+                                             failureLimit: 5, timeout: 0.2, retryInterval: 0.05)
+        var results: [(String, Bool)] = []
+        resolver.resolve { path, fromFallback in results.append((path, fromFallback)) }
+        spin(0.5)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertEqual(results.first?.0, "/Logs/Hearthstone_from_mirror")
+        XCTAssertEqual(results.first?.1, false)
+        XCTAssertFalse(fallbackAsked)
+    }
+
+    func testResolverCancelDropsTheAttempt() {
+        let resolver = LogSessionDirResolver(readDir: { "" }, fallbackDir: { "/Logs/Hearthstone_from_fallback" },
+                                             failureLimit: 1, timeout: 0.1, retryInterval: 0.05)
+        var results: [(String, Bool)] = []
+        resolver.resolve { path, fromFallback in results.append((path, fromFallback)) }
+        resolver.cancel()
+        spin(0.4)
+        XCTAssertTrue(results.isEmpty)
     }
 }
