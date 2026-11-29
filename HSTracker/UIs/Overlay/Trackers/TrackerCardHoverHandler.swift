@@ -95,12 +95,14 @@ class TrackerCardHoverHandler: NSObject, ObservableObject, TrackerRowHoverTarget
         if showSideboardTooltip(card: card, anchor: anchor) {
             return
         }
+        // Assembled cards take their related cards from their effect half (HDT 525e118 Card.cs).
+        let relatedCardId = (card.extraInfo as? AssembledHalves)?.effectCardId(card.id) ?? card.id
         if playerType == .opponent {
             if Settings.showOpponentRelatedCards {
-                setRelatedCardsTooltip(game.opponent, card.id, anchor)
+                setRelatedCardsTooltip(game.opponent, relatedCardId, anchor)
             }
         } else if Settings.showPlayerRelatedCards {
-            setRelatedCardsTooltip(game.player, card.id, anchor)
+            setRelatedCardsTooltip(game.player, relatedCardId, anchor)
         }
     }
 
