@@ -39,6 +39,7 @@
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 11-29 | 包 6 组装牌悬浮（head `7e56705e`）：Debug 增量 build；`AssembledHalvesTests` + `CardExtraInfoTests`；全套 HSTrackerTests | build 通过；单跑 36 条全过（新增 29 条）；全套 522 条 517 过 / 4 跳过 / 1 失败（签名，自编译包预期内），789 秒；实机放第三轮 |
 | 11-28 | 包 4 日志侧兜底（W2b / W2c）：Debug clean build（DerivedData 被清过）；`LogFallbackTests`；全套 HSTrackerTests | build 通过；单跑 10 条全过（207 秒，其中 15 个 fixture 16 局不预设编号回放：编号全对、setup 排队动作执行前已确定、整局牌区和预设编号回放一致）；全套 493 条 487 过 / 4 跳过 / 2 失败：签名（自编译包预期内）、`LogFallbackTests` 回放比对误报（`CREATED_BY_` 卡号里 base64 JSON 的键序每次运行不同，已改成排序后比较，单跑复验通过），800 秒；实机放包 5 |
 | 11-21 | 包 3 HDT 移植（head `9ee86368`）：Debug 增量 build；`HdtPortTests`；全套 HSTrackerTests | build 通过（22 秒）；单跑 9 条全过；全套 483 条 478 过 / 4 跳过 / 1 失败（签名，自编译包预期内），594 秒；三张卡实机未看（放第一轮） |
 | 11-21 | 包 2 extraInfo（PR #13，head `e7af7288`）：Debug 增量 build；`CardExtraInfoTests` + `CardZoneGroupsTests`；全套 HSTrackerTests | build 通过（43 秒）；单跑 60 条全过（新增 7 条）；全套 474 条 469 过 / 4 跳过 / 1 失败（签名，自编译包预期内），618 秒；伊辛迪奥斯后缀实机未看（放第一轮） |
