@@ -21,3 +21,15 @@ extension ICardExtraInfo {
         return self == other
     }
 }
+
+/// Equal when both are nil, or both hold the same type and value.
+func cardExtraInfoEqual(_ lhs: (any ICardExtraInfo)?, _ rhs: (any ICardExtraInfo)?) -> Bool {
+    switch (lhs, rhs) {
+    case (nil, nil):
+        return true
+    case let (lhs?, rhs?):
+        return lhs.isEqual(to: rhs)
+    default:
+        return false
+    }
+}
