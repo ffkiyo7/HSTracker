@@ -32,12 +32,15 @@
 | 包 3 HDT 构筑修复移植（W3a–c）：恩佐斯（`NzothDreamsEnd`）改继承 `ResurrectionCard`，悬浮显示我方已死亡的亡语随从、去重（HDT `ff1e3ea`）；克苏恩能力计数器用过能力后只显示已用的能力 token，按 Wrath / Domain / Glare / Servants 排（`ba5eb9e`）；对手锻造时 DECK_ACTION 下 POWER block 揭示的抉择选项标为隐藏，不再泄露 Gloomstone Guardian（`9564545`）。新增 `HdtPortTests` | 分支 `claude/project-thread-ggvweq` |
 | 包 4 日志侧兜底 W2b：`GameInfoHandler`（改为外部传入 game）解析 DebugPrintGame 的 `GameType=` / `FormatType=`，存 `Game` 单独字段，HearthMirror 值为 unknown 时才读；战棋、佣兵、菜单里不兜底；在 GameState 的 CREATE_GAME 清空，`reset()` 不清 | `0004b330` |
 | 包 4 日志侧兜底 W2c：没有 MatchInfo 时按手牌认双方（带 cardId 的控制者是我方，不带的是对手），只在构筑类对局、非已知观战时判，排队动作执行前判定；MatchInfo 后到时比对，不一致记 warning、以它为准 | `60266030` |
+| 包 5 启动侧兜底 W2a：新增 `LogSessionDirResolver`（在 `CoreManager.swift`）：HearthMirror 连续 5 次给空目录，或开读 15 秒没返回，就按 `<hearthstonePath>/Logs` 下目录名选不早于游戏启动（容差 5 秒）的最新会话目录，没有就每秒再看；每次 startTracking 只交出一个路径，兜底后迟到的 HearthMirror 回调丢掉（路径不同记 warning）；`stopTracking` 取消；`launchDate` 拿不到不兜底 | `56f28d7e` |
+| 包 5 Debug 开关 W2d：`#if DEBUG` 下 UserDefaults `fork.debug.simulateMirrorFailure` 打开后 `MirrorHelper` 不连游戏、所有读取返回 nil / 空串 / 默认值 | `b25b80f0` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 
 ## 构建 / 测试记录
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 11-29 | 包 5 启动侧兜底（W2a / W2d，head `b25b80f0`）：Debug 增量 build；`LogFallbackTests`；全套 HSTrackerTests；Release build | Debug build 通过（29 秒）；单跑 20 条全过（新增 10 条，205 秒）；全套 503 条 498 过 / 4 跳过 / 1 失败（签名，自编译包预期内），794 秒；Release build 通过（225 秒），Release 包里搜不到 `simulateMirrorFailure`，Debug 的 `HSTracker.debug.dylib` 里有；第二轮实机待做 |
 | 11-28 | 包 4 日志侧兜底（W2b / W2c）：Debug clean build（DerivedData 被清过）；`LogFallbackTests`；全套 HSTrackerTests | build 通过；单跑 10 条全过（207 秒，其中 15 个 fixture 16 局不预设编号回放：编号全对、setup 排队动作执行前已确定、整局牌区和预设编号回放一致）；全套 493 条 487 过 / 4 跳过 / 2 失败：签名（自编译包预期内）、`LogFallbackTests` 回放比对误报（`CREATED_BY_` 卡号里 base64 JSON 的键序每次运行不同，已改成排序后比较，单跑复验通过），800 秒；实机放包 5 |
 | 11-21 | 包 3 HDT 移植（head `9ee86368`）：Debug 增量 build；`HdtPortTests`；全套 HSTrackerTests | build 通过（22 秒）；单跑 9 条全过；全套 483 条 478 过 / 4 跳过 / 1 失败（签名，自编译包预期内），594 秒；三张卡实机未看（放第一轮） |
 | 11-21 | 包 2 extraInfo（PR #13，head `e7af7288`）：Debug 增量 build；`CardExtraInfoTests` + `CardZoneGroupsTests`；全套 HSTrackerTests | build 通过（43 秒）；单跑 60 条全过（新增 7 条）；全套 474 条 469 过 / 4 跳过 / 1 失败（签名，自编译包预期内），618 秒；伊辛迪奥斯后缀实机未看（放第一轮） |
