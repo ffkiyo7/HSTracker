@@ -41,11 +41,26 @@ final class SessionRecapWindowController: NSWindowController, NSWindowDelegate {
         }
         let controller = SessionRecapWindowController(summary: summary, onClose: onClose)
         retained = controller
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // Hearthstone quitting from fullscreen tears its Space down right after
+        // this call: a window put up now lands where it cannot be seen and the
+        // activation is lost again (11-30: active +0.2 s, Space switched
+        // +0.22 s, inactive +0.3 s). Put it up once that has settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + presentDelay) {
+            guard retained === controller, let window = controller.window else {
+                return
+            }
+            controller.showWindow(nil)
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                logger.info("Session recap: on screen (visible: \(window.isVisible), "
+                    + "active space: \(window.isOnActiveSpace), app active: \(NSApp.isActive))")
+            }
+        }
         return true
     }
+
+    private static let presentDelay = 1.0
 
     /// Hearthstone is back: a recap left open from the last session stays on
     /// screen, but the quit it carried belonged to that session, so closing it
@@ -69,6 +84,9 @@ final class SessionRecapWindowController: NSWindowController, NSWindowDelegate {
         window.title = SessionRecapWindowController.title(for: summary)
         window.delegate = self
         window.isReleasedWhenClosed = false
+        // Follows HSTracker to whichever Space is active when it is activated,
+        // instead of staying on the one it was first ordered in on.
+        window.collectionBehavior = [.moveToActiveSpace]
         window.backgroundColor = NSColor(red: 0x23 / 255, green: 0x27 / 255, blue: 0x2A / 255, alpha: 1)
         let hosting = NSHostingController(rootView: SessionRecapView(
             summary: summary,

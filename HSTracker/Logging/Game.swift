@@ -665,7 +665,11 @@ class Game: NSObject, PowerEventHandler {
     func updateRootOverlay() {
         DispatchQueue.main.async { [self] in
             guard let win = windowManager.rootOverlay else { return }
-            if isGameInForeground {
+            // isGameInForeground counts HSTracker itself being active, which the
+            // session recap makes it right as Hearthstone quits: without the
+            // running check the canvas (and whatever it last showed, such as the
+            // hub's experience counter) stays up on the desktop.
+            if isRunning && isGameInForeground {
                 let frame = SizeHelper.overHearthstoneFrame()
                 let isFullscreen = SizeHelper.hearthstoneWindow.isFullscreen()
                 let fullscreenChanged = rootOverlayLastFullscreenState != nil && rootOverlayLastFullscreenState != isFullscreen
