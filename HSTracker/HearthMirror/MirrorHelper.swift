@@ -33,7 +33,27 @@ struct MirrorHelper {
     // exited does not publish a mirror for the dead process.
     private static var generation = 0
     
+#if DEBUG
+    /// Debug builds only: `-fork.debug.simulateMirrorFailure YES` (or the same
+    /// UserDefaults key) makes every read below come back empty, as if
+    /// HearthMirror had stopped working, without ever attaching to the game.
+    /// Read once, at the first mirror access.
+    static let simulateFailureKey = "fork.debug.simulateMirrorFailure"
+    private static let simulateFailure: Bool = {
+        let on = UserDefaults.standard.bool(forKey: simulateFailureKey)
+        if on {
+            logger.warning("\(simulateFailureKey) is on: every HearthMirror read returns nothing")
+        }
+        return on
+    }()
+#endif
+    
     private static var mirror: HearthMirror? {
+#if DEBUG
+        if simulateFailure {
+            return nil
+        }
+#endif
         stateLock.lock()
         defer { stateLock.unlock() }
         return MirrorHelper._mirror
@@ -50,6 +70,11 @@ struct MirrorHelper {
     // with no mirror (every getter already copes with nil, since the game may
     // not be running), background callers still wait for it as before.
     private static func ensureMirror() {
+#if DEBUG
+        if simulateFailure {
+            return
+        }
+#endif
         stateLock.lock()
         let ready = MirrorHelper._mirror != nil
         let pending = initPending
