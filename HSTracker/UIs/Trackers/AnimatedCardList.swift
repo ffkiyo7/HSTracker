@@ -103,7 +103,7 @@ class AnimatedCardList: NSView {
                         existing.update(highlight: highlight)
                     } else if existing.card?.isCreated != card.isCreated {
                         existing.update(highlight: false)
-                    } else if existing.card?.extraInfo?.cardNameSuffix != card.extraInfo?.cardNameSuffix {
+                    } else if !cardExtraInfoEqual(existing.card?.extraInfo, card.extraInfo) {
                         existing.card?.extraInfo = card.extraInfo?.copy() as? (any ICardExtraInfo)
                         existing.update(highlight: true)
                     }
@@ -182,6 +182,7 @@ class AnimatedCardList: NSView {
 
     fileprivate func areEqualForList(_ c1: Card, _ c2: Card) -> Bool {
         let ei = (c1.extraInfo as? IncindiusCounter) == (c2.extraInfo as? IncindiusCounter)
+            && (c1.extraInfo as? AssembledHalves) == (c2.extraInfo as? AssembledHalves)
         return c1.id == c2.id && c1.jousted == c2.jousted && c1.isCreated == c2.isCreated
         && (!Settings.highlightDiscarded || c1.wasDiscarded == c2.wasDiscarded) && c1.deckListIndex == c2.deckListIndex && ei
     }

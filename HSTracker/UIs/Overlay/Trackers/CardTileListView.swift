@@ -91,6 +91,8 @@ struct RowKey: Hashable {
     let deckListIndex: Int
     let incindiusTurn: Int
     let incindiusCounter: Int
+    let assembledFirstHalfDbfId: Int?
+    let assembledSecondHalfDbfId: Int?
 
     init(_ card: Card) {
         id = card.id
@@ -102,5 +104,8 @@ struct RowKey: Hashable {
         let incindius = card.extraInfo as? IncindiusCounter
         incindiusTurn = incindius?.turnPlayed ?? -1
         incindiusCounter = incindius?.counter ?? -1
+        let halves = card.extraInfo as? AssembledHalves
+        assembledFirstHalfDbfId = halves?.firstHalfDbfId
+        assembledSecondHalfDbfId = halves?.secondHalfDbfId
     }
 }

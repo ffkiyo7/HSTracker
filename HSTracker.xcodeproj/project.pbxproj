@@ -417,6 +417,7 @@
 		43C1C9F71E96CCE9008C20B1 /* AlgorithmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF1B5891E81426D007DCBF2 /* AlgorithmTests.swift */; };
 		B8DD0F00000000000000B009 /* CardZoneGroupsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */; };
 		B8DD0F00000000000002B001 /* CardExtraInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */; };
+		B8DD0F06000000000006B002 /* AssembledHalvesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F06000000000006A002 /* AssembledHalvesTests.swift */; };
 		B8DD0F00000000000003B001 /* HdtPortTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000003A001 /* HdtPortTests.swift */; };
 		B8DD0F00000000000004B001 /* LogFallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000004A001 /* LogFallbackTests.swift */; };
 		B8DD0F00000000000000B00A /* ZoneGroupsReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */; };
@@ -864,6 +865,7 @@
 		B81B2385B870F5E1B9F5F3BF /* ManaSpentOnMinionsThisGameCounter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AD2841920C84B5213DCD75 /* ManaSpentOnMinionsThisGameCounter.swift */; };
 		B81B3D632D10CDE900DC9EB0 /* ICardExtraInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81B3D622D10CDE900DC9EB0 /* ICardExtraInfo.swift */; };
 		B81B3D652D10CE1300DC9EB0 /* IncidiusCounter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81B3D642D10CE1300DC9EB0 /* IncidiusCounter.swift */; };
+		B8DD0F06000000000006B001 /* AssembledHalves.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8DD0F06000000000006A001 /* AssembledHalves.swift */; };
 		B81B3D892D4094E900DC9EB0 /* ChattyMacaw.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81B3D882D4094E900DC9EB0 /* ChattyMacaw.swift */; };
 		B81B3D8B2D4098CE00DC9EB0 /* RaDen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81B3D8A2D4098CE00DC9EB0 /* RaDen.swift */; };
 		B81B3D8D2D4099B000DC9EB0 /* TramHeist.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81B3D8C2D4099B000DC9EB0 /* TramHeist.swift */; };
@@ -2163,6 +2165,7 @@
 		1CF1B5891E81426D007DCBF2 /* AlgorithmTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AlgorithmTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardZoneGroupsTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardExtraInfoTests.swift; sourceTree = "<group>"; };
+		B8DD0F06000000000006A002 /* AssembledHalvesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssembledHalvesTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000003A001 /* HdtPortTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HdtPortTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000004A001 /* LogFallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFallbackTests.swift; sourceTree = "<group>"; };
 		B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneGroupsReplayTests.swift; sourceTree = "<group>"; };
@@ -2930,6 +2933,7 @@
 		B81A1D31B93D3B3614576149 /* YshaarjTitanBane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YshaarjTitanBane.swift; sourceTree = "<group>"; };
 		B81B3D622D10CDE900DC9EB0 /* ICardExtraInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICardExtraInfo.swift; sourceTree = "<group>"; };
 		B81B3D642D10CE1300DC9EB0 /* IncidiusCounter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncidiusCounter.swift; sourceTree = "<group>"; };
+		B8DD0F06000000000006A001 /* AssembledHalves.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssembledHalves.swift; sourceTree = "<group>"; };
 		B81B3D882D4094E900DC9EB0 /* ChattyMacaw.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChattyMacaw.swift; sourceTree = "<group>"; };
 		B81B3D8A2D4098CE00DC9EB0 /* RaDen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaDen.swift; sourceTree = "<group>"; };
 		B81B3D8C2D4099B000DC9EB0 /* TramHeist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TramHeist.swift; sourceTree = "<group>"; };
@@ -4566,6 +4570,7 @@
 				B8DD0F00000000000000A02A /* 2026-10-05-g6-first.log */,
 				B8DD0F00000000000000A009 /* CardZoneGroupsTests.swift */,
 				B8DD0F00000000000002A001 /* CardExtraInfoTests.swift */,
+				B8DD0F06000000000006A002 /* AssembledHalvesTests.swift */,
 				B8DD0F00000000000003A001 /* HdtPortTests.swift */,
 				B8DD0F00000000000004A001 /* LogFallbackTests.swift */,
 				B8DD0F00000000000000A00A /* ZoneGroupsReplayTests.swift */,
@@ -5132,6 +5137,7 @@
 		B81B3D612D10CDD400DC9EB0 /* CardExtraInfo */ = {
 			isa = PBXGroup;
 			children = (
+				B8DD0F06000000000006A001 /* AssembledHalves.swift */,
 				B81B3D622D10CDE900DC9EB0 /* ICardExtraInfo.swift */,
 				B81B3D642D10CE1300DC9EB0 /* IncidiusCounter.swift */,
 			);
@@ -9091,6 +9097,7 @@
 				B8CF8A2BA2B22829EE5011A7 /* SeteshEnchantment.swift in Sources */,
 				B81849272BF4D7C900F4EEE2 /* ConstructedMulliganOverlayMessageViewModel.swift in Sources */,
 				B81B3D652D10CE1300DC9EB0 /* IncidiusCounter.swift in Sources */,
+				B8DD0F06000000000006B001 /* AssembledHalves.swift in Sources */,
 				B8B78FA22C93C49A00DD33EC /* EffectDuration.swift in Sources */,
 				433554391D5FABD600277B27 /* HSReplayPreferences.swift in Sources */,
 				439C7EBC1C777F8900D29859 /* PlayState.swift in Sources */,
@@ -9423,6 +9430,7 @@
 				43C1C9F71E96CCE9008C20B1 /* AlgorithmTests.swift in Sources */,
 				B8DD0F00000000000000B009 /* CardZoneGroupsTests.swift in Sources */,
 				B8DD0F00000000000002B001 /* CardExtraInfoTests.swift in Sources */,
+				B8DD0F06000000000006B002 /* AssembledHalvesTests.swift in Sources */,
 				B8DD0F00000000000003B001 /* HdtPortTests.swift in Sources */,
 				B8DD0F00000000000004B001 /* LogFallbackTests.swift in Sources */,
 				B8DD0F00000000000000B00A /* ZoneGroupsReplayTests.swift in Sources */,

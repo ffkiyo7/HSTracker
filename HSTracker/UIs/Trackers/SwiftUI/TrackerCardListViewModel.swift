@@ -19,6 +19,9 @@ struct TrackerCardRowID: Hashable {
     let hasIncindius: Bool
     let incindiusTurn: Int
     let incindiusCounter: Int
+    /// An assembled copy is its own row (D3): the dbf ids of its halves, nil when not assembled.
+    var assembledFirstHalfDbfId: Int?
+    var assembledSecondHalfDbfId: Int?
     /// 2.7: copies of one card in the played section are split by where they
     /// ended up, so the status is part of which row this is.
     var zoneStatus: CardZoneStatus = .none
@@ -28,6 +31,7 @@ struct TrackerCardRowID: Hashable {
 
     static func matchingAnimatedCardList(_ card: Card) -> TrackerCardRowID {
         let incindius = card.extraInfo as? IncindiusCounter
+        let halves = card.extraInfo as? AssembledHalves
         return TrackerCardRowID(
             cardId: card.id,
             jousted: card.jousted,
@@ -37,6 +41,8 @@ struct TrackerCardRowID: Hashable {
             hasIncindius: incindius != nil,
             incindiusTurn: incindius?.turnPlayed ?? 0,
             incindiusCounter: incindius?.counter ?? 0,
+            assembledFirstHalfDbfId: halves?.firstHalfDbfId,
+            assembledSecondHalfDbfId: halves?.secondHalfDbfId,
             zoneStatus: card.zoneStatus
         )
     }
@@ -55,7 +61,7 @@ struct TrackerCardRow: Identifiable, Equatable {
             && lhs.card.name == rhs.card.name
             && lhs.card.highlightDraw == rhs.card.highlightDraw
             && lhs.card.highlightInHand == rhs.card.highlightInHand
-            && lhs.card.extraInfo?.cardNameSuffix == rhs.card.extraInfo?.cardNameSuffix
+            && cardExtraInfoEqual(lhs.card.extraInfo, rhs.card.extraInfo)
     }
 
     private static func highlightsEqual(_ a: HighlightColor, _ b: HighlightColor) -> Bool {

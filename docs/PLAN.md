@@ -34,12 +34,14 @@
 | 包 4 日志侧兜底 W2c：没有 MatchInfo 时按手牌认双方（带 cardId 的控制者是我方，不带的是对手），只在构筑类对局、非已知观战时判，排队动作执行前判定；MatchInfo 后到时比对，不一致记 warning、以它为准 | `60266030` |
 | 包 5 启动侧兜底 W2a：新增 `LogSessionDirResolver`（在 `CoreManager.swift`）：HearthMirror 连续 5 次给空目录，或开读 15 秒没返回，就按 `<hearthstonePath>/Logs` 下目录名选不早于游戏启动（容差 5 秒）的最新会话目录，没有就每秒再看；每次 startTracking 只交出一个路径，兜底后迟到的 HearthMirror 回调丢掉（路径不同记 warning）；`stopTracking` 取消；`launchDate` 拿不到不兜底 | `56f28d7e` |
 | 包 5 Debug 开关 W2d：`#if DEBUG` 下 UserDefaults `fork.debug.simulateMirrorFailure` 打开后 `MirrorHelper` 不连游戏、所有读取返回 nil / 空串 / 默认值 | `b25b80f0` |
+| 包 6 组装牌悬浮（W3e，按 D3）：新增 `AssembledHalves`（移植 HDT 525e118，卡条不加后缀、不移植 980f635），`EntityInfo.extraInfo` 没有存储值时从 `CRAFTABLE_*_HALF_DBID` 现取（值为 1 是选择阶段，返回 nil；0 是保留自己那一半），`Entity.copy()` 只复制存储值；卡条身份（`TrackerCardRowID` / `RowKey` / `AnimatedCardList`）带两半 dbfId，同名同后缀按两半排序；悬浮在随从卡图描述框上用代码画底板、写两半拼起来的文本（中文不加空格），任一半取不到时退回原图；关联卡网格改用效果那一半。新增 `AssembledHalvesTests` | `78886aa2` / `442b6eb9` / `c5ad04f0` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 
 ## 构建 / 测试记录
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 11-29 | 包 6 组装牌悬浮（head `7e56705e`）：Debug 增量 build；`AssembledHalvesTests` + `CardExtraInfoTests`；全套 HSTrackerTests | build 通过；单跑 36 条全过（新增 29 条）；全套 522 条 517 过 / 4 跳过 / 1 失败（签名，自编译包预期内），789 秒；实机放第三轮 |
 | 11-29 | 包 5 启动侧兜底（W2a / W2d，head `b25b80f0`）：Debug 增量 build；`LogFallbackTests`；全套 HSTrackerTests；Release build | Debug build 通过（29 秒）；单跑 20 条全过（新增 10 条，205 秒）；全套 503 条 498 过 / 4 跳过 / 1 失败（签名，自编译包预期内），794 秒；Release build 通过（225 秒），Release 包里搜不到 `simulateMirrorFailure`，Debug 的 `HSTracker.debug.dylib` 里有；第二轮实机待做 |
 | 11-28 | 包 4 日志侧兜底（W2b / W2c）：Debug clean build（DerivedData 被清过）；`LogFallbackTests`；全套 HSTrackerTests | build 通过；单跑 10 条全过（207 秒，其中 15 个 fixture 16 局不预设编号回放：编号全对、setup 排队动作执行前已确定、整局牌区和预设编号回放一致）；全套 493 条 487 过 / 4 跳过 / 2 失败：签名（自编译包预期内）、`LogFallbackTests` 回放比对误报（`CREATED_BY_` 卡号里 base64 JSON 的键序每次运行不同，已改成排序后比较，单跑复验通过），800 秒；实机放包 5 |
 | 11-21 | 包 3 HDT 移植（head `9ee86368`）：Debug 增量 build；`HdtPortTests`；全套 HSTrackerTests | build 通过（22 秒）；单跑 9 条全过；全套 483 条 478 过 / 4 跳过 / 1 失败（签名，自编译包预期内），594 秒；三张卡实机未看（放第一轮） |

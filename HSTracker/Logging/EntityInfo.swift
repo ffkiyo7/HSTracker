@@ -48,7 +48,13 @@ class EntityInfo {
     // the board entry order overlay.
     var boardOrder: Int?
     var inGraveyardAtStartOfGame = false
-    var extraInfo: (any ICardExtraInfo)?
+    /// What was set on the entity (Incindius), without the halves `extraInfo` falls back to.
+    private(set) var storedExtraInfo: (any ICardExtraInfo)?
+    // Assembled cards are told apart by their halves, read from the tags so they are never stale.
+    var extraInfo: (any ICardExtraInfo)? {
+        get { storedExtraInfo ?? AssembledHalves.fromEntity(_entity) }
+        set { storedExtraInfo = newValue }
+    }
     var forged = false
     var shatterCombined = false
     var prepared = 0
