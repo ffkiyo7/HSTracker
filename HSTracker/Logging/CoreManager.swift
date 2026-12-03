@@ -906,7 +906,10 @@ final class CoreManager: NSObject {
                             return nil // Cannot be imported here (will need to happen in the context of a game with a deck id)
                         }
                         logger.info("Found selected Mirror deck : \(selectedDeck.name) \(selectedDeck.id) \(selectedDeck.cards.count)")
-                        
+                        if selectedDeck.cards.isEmpty {
+                            fillFromDecksLog(selectedDeck, deckId: deckId)
+                        }
+
                         if let deck = RealmHelper.checkAndUpdateDeck(deckId: deckId, selectedDeck: selectedDeck) {
                             return deck
                         }
@@ -939,6 +942,48 @@ final class CoreManager: NSObject {
 		return nil
 	}
     
+    /// HearthMirror can name the selected deck yet hand back no cards (seen on 37.2,
+    /// for every deck). The game's Decks.log still has its deckstring - from
+    /// "Deck Contents Received" at login and from every edit and queue - so the
+    /// cards and sideboards are filled from the last one written for this deck.
+    private static func fillFromDecksLog(_ mirrorDeck: MirrorDeck, deckId: Int64) {
+        guard let logPath = AppDelegate.instance().coreManager.logReaderManager?.logPath, !logPath.isEmpty,
+              let log = try? String(contentsOfFile: (logPath as NSString).appendingPathComponent("Decks.log"), encoding: .utf8),
+              let deckString = decksLogDeckString(deckId: deckId, log: log),
+              let deck = DeckSerializer.deserializeDeckString(deckString: deckString), !deck.cards.isEmpty else {
+            logger.warning("Mirror deck \(deckId) has no cards and Decks.log has none for it either")
+            return
+        }
+        func mirrorCard(_ card: Card) -> MirrorCard {
+            let result = MirrorCard()
+            result.cardId = card.id
+            result.count = NSNumber(value: card.count)
+            result.premium = 0
+            result.trial = 0
+            return result
+        }
+        mirrorDeck.cards = deck.cards.map(mirrorCard)
+        mirrorDeck.sideboards = deck.getSideboards().mapValues { $0.map(mirrorCard) }
+        logger.warning("Mirror deck \(deckId) has no cards, using its Decks.log deckstring: "
+                       + "\(deck.cards.reduce(0) { $0 + $1.count }) cards, \(mirrorDeck.sideboards.count) sideboards")
+    }
+
+    /// The deckstring on the line after the last "# Deck ID: <deckId>" in Decks.log,
+    /// whose lines look like "I 23:39:44.2178080 # Deck ID: 9600700190".
+    static func decksLogDeckString(deckId: Int64, log: String) -> String? {
+        var result: String?
+        var afterId = false
+        for line in log.components(separatedBy: .newlines) {
+            let parts = line.split(separator: " ", maxSplits: 2)
+            let content = parts.count == 3 ? parts[2].trimmingCharacters(in: .whitespaces) : ""
+            if afterId && !content.isEmpty && !content.hasPrefix("#") {
+                result = content
+            }
+            afterId = content == "# Deck ID: \(deckId)"
+        }
+        return result
+    }
+
     func autoSelectTemplateDeckByDeckId(deckId: Int) -> Deck? {
         if let selectedDeck = fromTemplateDeck(deckId: deckId) {
             game.set(activeDeck: selectedDeck, autoDetected: true)
