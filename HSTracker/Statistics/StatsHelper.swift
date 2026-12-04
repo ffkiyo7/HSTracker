@@ -46,7 +46,8 @@ class StatsHelper {
     static let lg = LadderGrid()
     
     static func getStatsUITableData(deck: Deck,
-                                    mode: GameMode = GameMode.ranked, season: Int) -> [StatsTableRow] {
+                                    mode: GameMode = GameMode.ranked, format: Format? = nil,
+                                    season: Int) -> [StatsTableRow] {
         var tableData = [StatsTableRow]()
         
         for againstClass in [CardClass.neutral] + Cards.classes {
@@ -62,7 +63,7 @@ class StatsHelper {
                                   comment: "").capitalized
             
             let record = getDeckRecord(deck: deck, againstClass: againstClass,
-                                       mode: mode, season: season)
+                                       mode: mode, format: format, season: season)
             dataRow.record = getDeckRecordString(record: record)
             dataRow.winRate = getDeckWinRateString(record: record)
             dataRow.winRateNumber = getDeckWinRate(record: record)
@@ -249,8 +250,12 @@ class StatsHelper {
         return records
     }
 
+    /// `format` narrows ranked and casual games to one format (fork); nil
+    /// counts every format. `GameStats.format` is nil outside ranked and
+    /// casual, so a format leaves only those two modes' games.
     static func getDeckRecord(deck: Deck, againstClass: CardClass = .neutral,
-                              mode: GameMode = .ranked, season: Int = 0) -> StatsDeckRecord {
+                              mode: GameMode = .ranked, format: Format? = nil,
+                              season: Int = 0) -> StatsDeckRecord {
         // Walk the game list once instead of copying it into an array and
         // filtering it five times. Decks with a long history make the copy and
         // the extra passes dominate, and this is called for every deck when the
@@ -261,6 +266,9 @@ class StatsHelper {
 
         for stat in deck.gameStats {
             if mode != .all && stat.gameMode != mode {
+                continue
+            }
+            if let format, stat.format != format {
                 continue
             }
             if season > 0 && stat.season != season {

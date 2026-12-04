@@ -18,16 +18,40 @@ class StatsTab: NSViewController {
     
     var statsTableItems = [StatsTableRow]()
     
-    let modePickerItems: [GameMode] = [.all, .ranked, .casual, .brawl, .arena, .friendly, .practice]
+    // Fork: ranked and casual are also offered per format, each right after
+    // the mode's all-formats entry.
+    let modePickerItems: [(mode: GameMode, format: Format?)] = {
+        let formats: [Format] = [.standard, .wild, .classic, .twist]
+        var items: [(mode: GameMode, format: Format?)] = [(.all, nil)]
+        for mode in [GameMode.ranked, .casual] {
+            items.append((mode: mode, format: nil))
+            for format in formats {
+                items.append((mode: mode, format: format))
+            }
+        }
+        for mode in [GameMode.brawl, .arena, .friendly, .practice] {
+            items.append((mode: mode, format: nil))
+        }
+        return items
+    }()
+
+    private var rankedItemIndex: Int {
+        return modePickerItems.firstIndex { $0.mode == .ranked && $0.format == nil }!
+    }
+
+    private static func title(of item: (mode: GameMode, format: Format?)) -> String {
+        guard let format = item.format else { return item.mode.userFacingName }
+        return "\(item.mode.userFacingName) · \(String.localizedString("DeckType_\(format.rawValue)", comment: ""))"
+    }
     var observer: NSObjectProtocol?
     
     override func viewDidLoad() {
         super.viewDidLoad()
     
-        for mode in modePickerItems {
-            modePicker.addItem(withTitle: mode.userFacingName)
+        for item in modePickerItems {
+            modePicker.addItem(withTitle: StatsTab.title(of: item))
         }
-        modePicker.selectItem(at: modePickerItems.firstIndex(of: .ranked)!)
+        modePicker.selectItem(at: rankedItemIndex)
         
         seasonPicker.addItem(withTitle: String.localizedString("all_seasons", comment: ""))
         if let deck = self.deck {
@@ -86,7 +110,7 @@ class StatsTab: NSViewController {
         if let deck = self.deck, !deck.isInvalidated {
             var index = modePicker.indexOfSelectedItem
             if index == -1 { // In case somehow nothing is selected
-                modePicker.selectItem(at: modePickerItems.firstIndex(of: .ranked)!)
+                modePicker.selectItem(at: rankedItemIndex)
                 index = modePicker.indexOfSelectedItem
             }
             var season = seasonPicker.indexOfSelectedItem
@@ -98,9 +122,11 @@ class StatsTab: NSViewController {
                 season = seasonPicker.selectedTag()
             }
             
+            let item = modePickerItems[index]
             DispatchQueue.main.async {
                 self.statsTableItems = StatsHelper.getStatsUITableData(deck: deck,
-                                                        mode: self.modePickerItems[index],
+                                                        mode: item.mode,
+                                                        format: item.format,
                                                         season: season)
                 self.sortStatsTable()
                 self.statsTable.reloadData()
