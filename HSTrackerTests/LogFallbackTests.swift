@@ -427,6 +427,26 @@ class LogFallbackTests: HSTrackerTests {
         XCTAssertTrue(results.isEmpty)
     }
 
+    func testDecksLogDeckStringTakesTheLastOneForTheDeck() {
+        let log = """
+        I 23:39:44.2178080 Deck Contents Received:
+        I 23:39:44.2178080 ### 自定义 死亡骑士3
+        I 23:39:44.2178080 # Deck ID: 9600700190
+        I 23:39:44.2178080 AAEBAf7gBgAAAAA=
+        I 23:39:44.2178080 ### 20 暗
+        I 23:39:44.2178080 # Deck ID: 9598866811
+        I 23:39:44.2178080 AAEBAYfhBgAAAAA=
+        I 23:39:56.4390650 Finding Game With Deck:
+        I 23:39:56.4390650 ### 自定义 死亡骑士3
+        I 23:39:56.4390650 # Deck ID: 9600700190
+        I 23:39:56.4390650 AAEBAf7gBij6DsMWAAA=
+        I 23:40:00.0000000 Finished Editing Deck:
+        """
+        XCTAssertEqual(CoreManager.decksLogDeckString(deckId: 9600700190, log: log), "AAEBAf7gBij6DsMWAAA=")
+        XCTAssertEqual(CoreManager.decksLogDeckString(deckId: 9598866811, log: log), "AAEBAYfhBgAAAAA=")
+        XCTAssertNil(CoreManager.decksLogDeckString(deckId: 1, log: log))
+    }
+
 #if DEBUG
     func testSimulateMirrorFailureKeyIsDebugOnly() {
         // Compiles only where the switch exists; the Release check is a build of that configuration.
