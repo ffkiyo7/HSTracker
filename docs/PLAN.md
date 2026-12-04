@@ -43,6 +43,7 @@
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 12-04 | 卡组胜率按模式分开（PR #21，head `3314f5fa`）：Debug 增量 build；`StatsTests` | build 通过（约 28 秒）；单跑 9 条全过（新增 3 条）；没跑全套；实机待做（标准天梯打一局看记牌器战绩只算标准天梯、回菜单仍是该模式、统计窗口切赛制项） |
 | 11-30 | 炉石退出后的浮层和小结窗（`90a8d2aa`）：Debug 增量 build | 通过（46 秒），两个改动文件无新 warning；没有覆盖这两处的单元测试，没跑测试；实机待做（全屏打一局构筑、回 hub 后退出炉石：小结约 1 秒后在当前桌面弹出、桌面无经验条） |
 | 11-29 | 包 6 组装牌悬浮（head `7e56705e`）：Debug 增量 build；`AssembledHalvesTests` + `CardExtraInfoTests`；全套 HSTrackerTests | build 通过；单跑 36 条全过（新增 29 条）；全套 522 条 517 过 / 4 跳过 / 1 失败（签名，自编译包预期内），789 秒；实机放第三轮 |
 | 11-29 | 包 5 启动侧兜底（W2a / W2d，head `b25b80f0`）：Debug 增量 build；`LogFallbackTests`；全套 HSTrackerTests；Release build | Debug build 通过（29 秒）；单跑 20 条全过（新增 10 条，205 秒）；全套 503 条 498 过 / 4 跳过 / 1 失败（签名，自编译包预期内），794 秒；Release build 通过（225 秒），Release 包里搜不到 `simulateMirrorFailure`，Debug 的 `HSTracker.debug.dylib` 里有；第二轮实机待做 |
