@@ -49,18 +49,40 @@ final class SessionRecapWindowController: NSWindowController, NSWindowDelegate {
             guard retained === controller, let window = controller.window else {
                 return
             }
+            placeOnHearthstoneScreen(window)
             controller.showWindow(nil)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 logger.info("Session recap: on screen (visible: \(window.isVisible), "
-                    + "active space: \(window.isOnActiveSpace), app active: \(NSApp.isActive))")
+                    + "active space: \(window.isOnActiveSpace), app active: \(NSApp.isActive), "
+                    + "occlusion visible: \(window.occlusionState.contains(.visible)), "
+                    + "screen: \(window.screen?.localizedName ?? "none"), frame: \(window.frame))")
             }
         }
         return true
     }
 
     private static let presentDelay = 1.0
+
+    /// `center()` puts the window on whichever display it happens to fall on,
+    /// and with several displays that need not be the one Hearthstone was on
+    /// (12-03: two monitors plus a virtual one; the recap was logged on screen
+    /// and listed in the Dock menu, yet never seen). Centre it where
+    /// Hearthstone's window last was.
+    private static func placeOnHearthstoneScreen(_ window: NSWindow) {
+        let hearthstone = SizeHelper.hearthstoneWindow.frame
+        let center = NSPoint(x: hearthstone.midX, y: hearthstone.midY)
+        guard let screen = NSScreen.screens.first(where: { NSPointInRect(center, $0.frame) })
+                ?? NSScreen.screens.first else {
+            return
+        }
+        let visible = screen.visibleFrame
+        var frame = window.frame
+        frame.size.height = min(frame.height, visible.height * 0.8)
+        frame.origin = NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2)
+        window.setFrame(frame, display: false)
+    }
 
     /// Hearthstone is back: a recap left open from the last session stays on
     /// screen, but the quit it carried belonged to that session, so closing it
