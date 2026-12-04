@@ -36,6 +36,7 @@
 | 包 5 Debug 开关 W2d：`#if DEBUG` 下 UserDefaults `fork.debug.simulateMirrorFailure` 打开后 `MirrorHelper` 不连游戏、所有读取返回 nil / 空串 / 默认值 | `b25b80f0` |
 | 包 6 组装牌悬浮（W3e，按 D3）：新增 `AssembledHalves`（移植 HDT 525e118，卡条不加后缀、不移植 980f635），`EntityInfo.extraInfo` 没有存储值时从 `CRAFTABLE_*_HALF_DBID` 现取（值为 1 是选择阶段，返回 nil；0 是保留自己那一半），`Entity.copy()` 只复制存储值；卡条身份（`TrackerCardRowID` / `RowKey` / `AnimatedCardList`）带两半 dbfId，同名同后缀按两半排序；悬浮在随从卡图描述框上用代码画底板、写两半拼起来的文本（中文不加空格），任一半取不到时退回原图；关联卡网格改用效果那一半。新增 `AssembledHalvesTests` | `78886aa2` / `442b6eb9` / `c5ad04f0` |
 | 炉石退出后的浮层和小结窗：`updateRootOverlay` 显示浮层还要求炉石在运行（上游 `c22de622` 起 HSTracker 自己活动也算前台，小结窗一激活就把 hub 的经验条留在了桌面）；小结窗 1 秒后再显示并激活、设 `moveToActiveSpace`，显示 1 秒后记 `Session recap: on screen` 一行（原来在全屏 Space 收起中途弹出，看不见、激活也丢了） | `90a8d2aa` |
+| 卡组卡条丢失：HearthMirror 能认出选中的卡组但读回 0 张（12-03 晚起所有卡组都是空的，00:31 同一个包、同一炉石 37.2 还正常，原因在闭源库里查不到）。`autoDetectDeckWithMirror` 遇到空卡组时，从本次会话 `Decks.log` 里该卡组 ID 最后一次出现的卡组代码补上卡牌和 sideboard，记 warning「Mirror deck … using its Decks.log deckstring」；之前被存成 0 张的 Realm 卡组由 `checkAndUpdateDeck` 按差异补回 | `42d5868e` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 | 卡组胜率按模式分开（点名需求，只拆显示、不改存储）：`StatsHelper.getDeckRecord` 加 `format` 过滤（`GameStats.format` 只在天梯 / 休闲有值）；新增 `StatsBucket`（在 `DeckRecordLabelCache.swift`）：对局中用当前局的模式（天梯 / 休闲再分赛制，只读缓存值不调 HearthMirror），菜单里或模式未知时用这套卡组最近一局的，没有对局就是全部；记牌器的战绩条和分区段头都按它算，缓存键带上它；统计窗口模式下拉给天梯 / 休闲各加标准 / 狂野 / 经典 / 幻变四项（标题复用 `DeckType_*`，不加 key）；卡组管理器仍是合计。改卡仍算同一套卡组 | 分支 `claude/project-thread-3pn424` |
 
@@ -44,6 +45,7 @@
 | 日期 | 范围 | 结果 |
 |---|---|---|
 | 12-04 | 卡组胜率按模式分开（PR #21，head `3314f5fa`）：Debug 增量 build；`StatsTests` | build 通过（约 28 秒）；单跑 9 条全过（新增 3 条）；没跑全套；实机待做（标准天梯打一局看记牌器战绩只算标准天梯、回菜单仍是该模式、统计窗口切赛制项） |
+| 12-03 | 卡组卡条丢失（Decks.log 兜底）：Debug 增量 build；`LogFallbackTests` | build 通过；单跑 21 条全过（新增 1 条），217 秒；实机待做（排队看卡组卡条、对局里精英牛头人酋长悬浮） |
 | 11-30 | 炉石退出后的浮层和小结窗（`90a8d2aa`）：Debug 增量 build | 通过（46 秒），两个改动文件无新 warning；没有覆盖这两处的单元测试，没跑测试；实机待做（全屏打一局构筑、回 hub 后退出炉石：小结约 1 秒后在当前桌面弹出、桌面无经验条） |
 | 11-29 | 包 6 组装牌悬浮（head `7e56705e`）：Debug 增量 build；`AssembledHalvesTests` + `CardExtraInfoTests`；全套 HSTrackerTests | build 通过；单跑 36 条全过（新增 29 条）；全套 522 条 517 过 / 4 跳过 / 1 失败（签名，自编译包预期内），789 秒；实机放第三轮 |
 | 11-29 | 包 5 启动侧兜底（W2a / W2d，head `b25b80f0`）：Debug 增量 build；`LogFallbackTests`；全套 HSTrackerTests；Release build | Debug build 通过（29 秒）；单跑 20 条全过（新增 10 条，205 秒）；全套 503 条 498 过 / 4 跳过 / 1 失败（签名，自编译包预期内），794 秒；Release build 通过（225 秒），Release 包里搜不到 `simulateMirrorFailure`，Debug 的 `HSTracker.debug.dylib` 里有；第二轮实机待做 |
