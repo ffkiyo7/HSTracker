@@ -37,6 +37,7 @@
 | 包 6 组装牌悬浮（W3e，按 D3）：新增 `AssembledHalves`（移植 HDT 525e118，卡条不加后缀、不移植 980f635），`EntityInfo.extraInfo` 没有存储值时从 `CRAFTABLE_*_HALF_DBID` 现取（值为 1 是选择阶段，返回 nil；0 是保留自己那一半），`Entity.copy()` 只复制存储值；卡条身份（`TrackerCardRowID` / `RowKey` / `AnimatedCardList`）带两半 dbfId，同名同后缀按两半排序；悬浮在随从卡图描述框上用代码画底板、写两半拼起来的文本（中文不加空格），任一半取不到时退回原图；关联卡网格改用效果那一半。新增 `AssembledHalvesTests` | `78886aa2` / `442b6eb9` / `c5ad04f0` |
 | 炉石退出后的浮层和小结窗：`updateRootOverlay` 显示浮层还要求炉石在运行（上游 `c22de622` 起 HSTracker 自己活动也算前台，小结窗一激活就把 hub 的经验条留在了桌面）；小结窗 1 秒后再显示并激活、设 `moveToActiveSpace`，显示 1 秒后记 `Session recap: on screen` 一行（原来在全屏 Space 收起中途弹出，看不见、激活也丢了） | `90a8d2aa` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
+| 卡组胜率按模式分开（点名需求，只拆显示、不改存储）：`StatsHelper.getDeckRecord` 加 `format` 过滤（`GameStats.format` 只在天梯 / 休闲有值）；新增 `StatsBucket`（在 `DeckRecordLabelCache.swift`）：对局中用当前局的模式（天梯 / 休闲再分赛制，只读缓存值不调 HearthMirror），菜单里或模式未知时用这套卡组最近一局的，没有对局就是全部；记牌器的战绩条和分区段头都按它算，缓存键带上它；统计窗口模式下拉给天梯 / 休闲各加标准 / 狂野 / 经典 / 幻变四项（标题复用 `DeckType_*`，不加 key）；卡组管理器仍是合计。改卡仍算同一套卡组 | 分支 `claude/project-thread-3pn424` |
 
 ## 构建 / 测试记录
 

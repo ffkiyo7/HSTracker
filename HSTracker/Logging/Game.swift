@@ -498,7 +498,8 @@ class Game: NSObject, PowerEventHandler {
                 tracker.showGraveyard = Settings.showPlayerGraveyard
                                 
                 if let currentDeck = self.currentDeck {
-                    if let label = DeckRecordLabelCache.shared.label(for: currentDeck.id, gameEnded: self.gameEnded),
+                    if let label = DeckRecordLabelCache.shared.label(for: currentDeck.id, gameEnded: self.gameEnded,
+                                                                 live: StatsBucket.live(game: self)),
                        tracker.recordMessage != label {
                         tracker.recordMessage = label
                     }

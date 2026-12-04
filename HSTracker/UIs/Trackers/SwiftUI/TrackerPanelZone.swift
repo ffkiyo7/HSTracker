@@ -92,6 +92,7 @@ final class TrackerHeaderStats {
     private var generation: Int?
     private var deckId: String?
     private var opponentClass: CardClass?
+    private var live: StatsBucket?
     private var overall: StatsDeckRecord?
     private var matchup: StatsDeckRecord?
 
@@ -111,16 +112,19 @@ final class TrackerHeaderStats {
             return (nil, nil, nil)
         }
         let opponentClass = game.opponent.playerClassId.flatMap { Cards.hero(byId: $0)?.playerClass }
-        if needsRefresh || deckId != currentDeckId || self.opponentClass != opponentClass {
+        let live = StatsBucket.live(game: game)
+        if needsRefresh || deckId != currentDeckId || self.opponentClass != opponentClass || self.live != live {
             if let deck = RealmHelper.getDeck(with: currentDeckId) {
-                overall = StatsHelper.getDeckRecord(deck: deck, againstClass: .neutral, mode: .all)
-                matchup = opponentClass.map { StatsHelper.getDeckRecord(deck: deck, againstClass: $0, mode: .all) }
+                let bucket = StatsBucket.resolve(live: live, deck: deck)
+                overall = bucket.record(of: deck)
+                matchup = opponentClass.map { bucket.record(of: deck, against: $0) }
             } else {
                 overall = nil
                 matchup = nil
             }
             deckId = currentDeckId
             self.opponentClass = opponentClass
+            self.live = live
             needsRefresh = false
         }
         return (overall, opponentClass, matchup)

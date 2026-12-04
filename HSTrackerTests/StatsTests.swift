@@ -89,6 +89,75 @@ class StatsTests: HSTrackerTests {
         XCTAssertEqual(ranked.total, 3)
     }
 
+    private func makeDeck(name: String, in realm: Realm,
+                          games: [(GameResult, GameMode, Format?)]) throws -> Deck {
+        let deck = Deck()
+        deck.name = name
+        for (result, mode, format) in games {
+            let stat = GameStats()
+            stat.statId = generateId()
+            stat.result = result
+            stat.gameMode = mode
+            stat.format = format
+            deck.gameStats.append(stat)
+        }
+        try realm.write {
+            realm.add(deck)
+        }
+        return deck
+    }
+
+    func testGetDeckRecordSplitsRankedAndCasualByFormat() throws {
+        let realm = try Realm()
+        let deck = try makeDeck(name: "Formats", in: realm, games: [
+            (.win, .ranked, .standard), (.loss, .ranked, .standard),
+            (.win, .ranked, .wild), (.win, .ranked, .wild),
+            (.loss, .casual, .standard),
+            (.win, .friendly, nil)
+        ])
+
+        let rankedStandard = StatsHelper.getDeckRecord(deck: deck, mode: .ranked, format: .standard)
+        XCTAssertEqual(rankedStandard.wins, 1)
+        XCTAssertEqual(rankedStandard.losses, 1)
+
+        let rankedWild = StatsHelper.getDeckRecord(deck: deck, mode: .ranked, format: .wild)
+        XCTAssertEqual(rankedWild.wins, 2)
+        XCTAssertEqual(rankedWild.losses, 0)
+
+        // Without a format, ranked still counts every format, as before.
+        XCTAssertEqual(StatsHelper.getDeckRecord(deck: deck, mode: .ranked).total, 4)
+
+        let casualStandard = StatsHelper.getDeckRecord(deck: deck, mode: .casual, format: .standard)
+        XCTAssertEqual(casualStandard.losses, 1)
+        XCTAssertEqual(casualStandard.total, 1)
+
+        // Every mode, one format: only ranked and casual games carry a format.
+        XCTAssertEqual(StatsHelper.getDeckRecord(deck: deck, mode: .all, format: .standard).total, 3)
+    }
+
+    func testStatsBucketKeepsFormatOnlyForRankedAndCasual() {
+        XCTAssertEqual(StatsBucket(mode: .ranked, format: .wild).format, .wild)
+        XCTAssertEqual(StatsBucket(mode: .casual, format: .standard).format, .standard)
+        XCTAssertNil(StatsBucket(mode: .ranked, format: .unknown).format)
+        XCTAssertNil(StatsBucket(mode: .friendly, format: .standard).format)
+        XCTAssertEqual(StatsBucket(mode: .none, format: nil), .all)
+        XCTAssertEqual(StatsBucket(mode: .spectator, format: nil), .all)
+    }
+
+    func testStatsBucketFallsBackToTheDecksLastGame() throws {
+        let realm = try Realm()
+        let deck = try makeDeck(name: "Last", in: realm, games: [
+            (.win, .ranked, .standard), (.loss, .ranked, .wild)
+        ])
+        XCTAssertEqual(StatsBucket.resolve(live: nil, deck: deck), StatsBucket(mode: .ranked, format: .wild))
+
+        let live = StatsBucket(mode: .casual, format: .standard)
+        XCTAssertEqual(StatsBucket.resolve(live: live, deck: deck), live)
+
+        let empty = try makeDeck(name: "Empty", in: realm, games: [])
+        XCTAssertEqual(StatsBucket.resolve(live: nil, deck: empty), .all)
+    }
+
     /// The deck manager reads the records on a background queue, which means
     /// opening a second Realm there. Realm objects cannot cross threads, so
     /// this checks the lookup really does happen on the far side and that only
