@@ -1,6 +1,6 @@
 # HSTracker 个人分支：记录
 
-最后更新 2026-11-21。只记三样：提交记录、构建 / 测试记录、项目细节。10-14 之前的计划、待办、待定项和排查经过
+最后更新 2026-12-04。只记三样：提交记录、构建 / 测试记录、项目细节。10-14 之前的计划、待办、待定项和排查经过
 已整份归档（`docs/archive/plan-2026-10-14.md`、`docs/archive/refork-2026-09.md`、`docs/archive/tasks/`），按「已读、已决定」处理，不再跟进。
 
 `HearthSim/HSTracker` 的个人自用 fork，不回流上游。分支 `dev0923`，基座上游 **3.7.1**（`782c881c`，10-24 合入，分支 `claude/project-thread-y79oo9`；3.7.0 `8d5ff469` 10-15 合入 `b227ef15`；09-23 从 3.6.12 换轨重建）；
@@ -115,3 +115,4 @@
 - 红龙解耦 / mod 化评估（10-15，只评估，没动代码）：`docs/research/red-dragon-mod-eval.md`。结论是让 HSTracker 支持 mod、红龙做成第一个 mod，分三阶段，第一阶段是仓库内解耦。
 - 上游私有化后的独立维护 spec（11-21，只规划，没动代码）：`docs/tasks/maintenance-2026-11/spec.md`，拆成 8 个包，放在同目录 `packages/` 下，按 spec 第 4 节的顺序做。
 - 上游断供后的本地 git（包 0，不进提交）：删掉 `remote.upstream.gh-resolved`、`gh repo set-default ffkiyo7/HSTracker`，`upstream` remote 保留；本地 `master` 快进到 `3.7.1`（`782c881c`），不推送，origin 上的 `master` 不动。
+- 游戏内掉帧复核、重写架构与后端选型评估（12-04，只评估，没动代码）：`docs/research/perf-and-rewrite-eval-2026-12.md`（初版）、`docs/research/perf-and-rewrite-eval-2026-12-v2.md`（事实核对与实测 v2）、`docs/research/perf-and-rewrite-eval-2026-12-review.md`（第 5–6 节架构评审与 Agent 开发前提下的选型建议）。
