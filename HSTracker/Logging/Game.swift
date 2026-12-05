@@ -1244,6 +1244,8 @@ class Game: NSObject, PowerEventHandler {
 	var wasConceded: Bool = false
 
     private var _spectator: Bool?
+    /// Read-only cached spectator flag; safe to read on main without invoking Mirror.
+    var cachedIsSpectator: Bool { _spectator ?? false }
     var spectator: Bool {
         if _spectator == nil {
             _spectator = MirrorHelper.isSpectating()
@@ -5624,6 +5626,46 @@ class Game: NSObject, PowerEventHandler {
             // whenever the currently-hovered card (per the mirror) is the
             // battleground anomaly badge.
             self.windowManager.rootOverlay?.viewModel.battlegroundsAnomalyGuides.updateHoveredCard(cardId: state.cardId)
+
+            if self.isTraditionalHearthstoneMatch && !self.cachedIsSpectator {
+                let windowFrame = SizeHelper.hearthstoneWindow.frame
+                let isFullscreen = SizeHelper.hearthstoneWindow.isFullscreen()
+                let cursorScreen = NSEvent.mouseLocation
+                let windowCenter = NSPoint(x: windowFrame.midX, y: windowFrame.midY)
+                let screen = NSScreen.screens.first(where: { NSPointInRect(windowCenter, $0.frame) })
+                    ?? NSScreen.screens.first(where: { NSPointInRect(cursorScreen, $0.frame) })
+                    ?? NSScreen.screens.first
+                let screenFrame = screen?.frame ?? SizeHelper.hearthstoneWindow.screenRect
+                let backingScaleFactor = screen?.backingScaleFactor ?? 1.0
+                let gameEntity = (self.entities[1]?.name == "GameEntity") ? self.entities[1] : self.gameEntity
+                let step = gameEntity?[.step] ?? 0
+                let isMulliganDone = step >= Step.main_ready.rawValue
+                let boardOverlay = self.windowManager.rootOverlay?.viewModel.boardOverlay
+                let playerBoardCount = boardOverlay?.playerMinions.filter(\.isShown).count ?? 0
+                let opponentBoardCount = boardOverlay?.opponentMinions.filter(\.isShown).count ?? 0
+
+                HoverCalibrationLogger.shared.record(
+                    HoverCalibrationLogger.Sample(
+                        gameId: self.gameId,
+                        build: self.buildNumber,
+                        isFullscreen: isFullscreen,
+                        isGameInForeground: self.isGameInForeground,
+                        isMulliganDone: isMulliganDone,
+                        windowFrame: windowFrame,
+                        windowFrameSource: "ax_cached",
+                        screenFrame: screenFrame,
+                        backingScaleFactor: backingScaleFactor,
+                        cursorScreen: cursorScreen,
+                        cardId: state.cardId,
+                        side: state.side,
+                        isHand: state.isHand,
+                        zonePosition: state.zonePosition,
+                        zoneSize: state.zoneSize,
+                        playerBoardCount: playerBoardCount,
+                        opponentBoardCount: opponentBoardCount
+                    )
+                )
+            }
         }
     }
     

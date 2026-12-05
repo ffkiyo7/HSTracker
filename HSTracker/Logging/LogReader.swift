@@ -18,6 +18,8 @@ final class LogReader {
     var eraseFile = false
 
     var path: String
+    private let logPath: String
+    private let archiver: HearthstoneLogArchiver
     let fileManager = FileManager()
     private var info: LogReaderInfo
     private var logReaderManager: LogReaderManager?
@@ -25,14 +27,22 @@ final class LogReader {
     private var queue: DispatchQueue?
     private var _lines = ConcurrentQueue<LogLine>()
 
-	init(info: LogReaderInfo, logPath: String, removeLogfile: Bool = true) {
+	init(info: LogReaderInfo,
+         logPath: String,
+         removeLogfile: Bool = true,
+         archiver: HearthstoneLogArchiver = .shared) {
         self.info = info
+        self.logPath = logPath
+        self.archiver = archiver
 		
         self.path = "\(logPath)/\(info.name.rawValue).log"
         logger.info("Init reader for \(info.name) at path \(self.path)")
         if fileManager.fileExists(atPath: self.path)
                    && !FileUtils.isFileOpen(byHearthstone: self.path)
 					&& removeLogfile {
+            if !logPath.isEmpty {
+                archiver.archiveSessionSync(logPath: logPath)
+            }
             do {
 				logger.info("Removing log file at \(self.path)")
                 try fileManager.removeItem(atPath: self.path)
@@ -172,6 +182,9 @@ final class LogReader {
         
         // try to truncate log file when stopping
         if fileManager.fileExists(atPath: path) && eraseFile {
+            if !logPath.isEmpty {
+                archiver.archiveSessionSync(logPath: logPath)
+            }
             let file = FileHandle(forWritingAtPath: path)
             if #available(macOS 10.15.4, *) {
                 try? file?.truncate(atOffset: 0)

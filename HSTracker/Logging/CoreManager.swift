@@ -147,6 +147,10 @@ final class CoreManager: NSObject {
     func start() {
         startListeners()
         Watchers.initialize()
+        if !AppDelegate.isRunningTests {
+            let logsDir = (Settings.hearthstonePath as NSString).appendingPathComponent("Logs")
+            HearthstoneLogArchiver.shared.archiveExistingSessionsAsync(logsDir: logsDir)
+        }
         if CoreManager.isHearthstoneRunning() {
             logger.info("Hearthstone is running, starting trackers now.")
             Watchers.experienceWatcher.run()
@@ -471,6 +475,10 @@ final class CoreManager: NSObject {
 
     func handleGameEnd() {
         logReaderManager.ignoredTimeRanges.removeAll()
+        if !AppDelegate.isRunningTests,
+           let logPath = logReaderManager?.logPath, !logPath.isEmpty {
+            HearthstoneLogArchiver.shared.archiveSessionAsync(logPath: logPath)
+        }
     }
 
     var triggers: [NSObjectProtocol] = []
@@ -1148,5 +1156,274 @@ final class LogSessionDirResolver {
         let completion = self.completion
         self.completion = nil
         completion?(logPath, fromFallback)
+    }
+}
+
+/// Incrementally archives Hearthstone's 4 core session logs to
+/// `/Volumes/GM7/hstracker-corpus/raw/<sessionDirName>/` without ever
+/// overwriting a larger archived log with a truncated/smaller file.
+///
+/// All filesystem work is serialized on a single `.utility` queue so pre-delete,
+/// pre-truncate, end-of-game, and startup backfill hooks cannot race on the same
+/// destination files.
+final class HearthstoneLogArchiver {
+    static let coreLogFileNames = [
+        "Power.log",
+        "Decks.log",
+        "LoadingScreen.log",
+        "GameNetLogger.log"
+    ]
+
+    static let defaultVolumeURL = URL(fileURLWithPath: "/Volumes/GM7", isDirectory: true)
+    static let defaultCorpusRoot = URL(fileURLWithPath: "/Volumes/GM7/hstracker-corpus", isDirectory: true)
+    static let defaultDestinationRoot = URL(fileURLWithPath: "/Volumes/GM7/hstracker-corpus/raw", isDirectory: true)
+
+    static let shared = HearthstoneLogArchiver(
+        destinationRoot: defaultDestinationRoot,
+        corpusRoot: defaultCorpusRoot,
+        volumeURL: defaultVolumeURL,
+        requireExternalVolume: true,
+        enabled: !AppDelegate.isRunningTests
+    )
+
+    private let destinationRoot: URL
+    private let corpusRoot: URL?
+    private let volumeURL: URL
+    private let requireExternalVolume: Bool
+    private let enabled: Bool
+    private let queue = DispatchQueue(label: "net.hearthsim.hstracker.logArchiver", qos: .utility)
+
+    init(destinationRoot: URL,
+         corpusRoot: URL? = nil,
+         volumeURL: URL = HearthstoneLogArchiver.defaultVolumeURL,
+         requireExternalVolume: Bool = true,
+         enabled: Bool = true) {
+        self.destinationRoot = destinationRoot
+        self.corpusRoot = corpusRoot
+        self.volumeURL = volumeURL
+        self.requireExternalVolume = requireExternalVolume
+        self.enabled = enabled
+    }
+
+    func archiveSessionSync(logPath: String) {
+        guard enabled, !logPath.isEmpty else {
+            return
+        }
+        queue.sync {
+            self.archiveSessionLocked(logPath: logPath)
+        }
+    }
+
+    func archiveSessionAsync(logPath: String) {
+        guard enabled, !logPath.isEmpty else {
+            return
+        }
+        queue.async { [self] in
+            self.archiveSessionLocked(logPath: logPath)
+        }
+    }
+
+    func archiveExistingSessionsAsync(logsDir: String) {
+        guard enabled, !logsDir.isEmpty else {
+            return
+        }
+        queue.async { [self] in
+            let fileManager = FileManager.default
+            guard self.isDestinationReady(fileManager: fileManager) else {
+                return
+            }
+            guard let entries = try? fileManager.contentsOfDirectory(atPath: logsDir) else {
+                return
+            }
+            for name in entries.sorted() where name.hasPrefix("Hearthstone_") {
+                let sessionPath = (logsDir as NSString).appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fileManager.fileExists(atPath: sessionPath, isDirectory: &isDir), isDir.boolValue else {
+                    continue
+                }
+                self.archiveSessionLocked(logPath: sessionPath)
+            }
+        }
+    }
+
+    func flush() {
+        queue.sync {}
+    }
+
+    private func isDestinationReady(fileManager: FileManager) -> Bool {
+        if requireExternalVolume {
+            guard HoverCalibrationLogger.isMountedIndependentVolume(volumeURL, fileManager: fileManager) else {
+                return false
+            }
+            let rootToCheck = corpusRoot ?? destinationRoot.deletingLastPathComponent()
+            var isCorpusDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: rootToCheck.path, isDirectory: &isCorpusDir), isCorpusDir.boolValue else {
+                return false
+            }
+            return ensureDestinationRoot(fileManager: fileManager)
+        }
+
+        if let corpusRoot {
+            var isCorpusDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: corpusRoot.path, isDirectory: &isCorpusDir), isCorpusDir.boolValue else {
+                return false
+            }
+            return ensureDestinationRoot(fileManager: fileManager)
+        }
+
+        var isDestDir: ObjCBool = false
+        return fileManager.fileExists(atPath: destinationRoot.path, isDirectory: &isDestDir) && isDestDir.boolValue
+    }
+
+    private func ensureDestinationRoot(fileManager: FileManager) -> Bool {
+        var isDestDir: ObjCBool = false
+        if fileManager.fileExists(atPath: destinationRoot.path, isDirectory: &isDestDir) {
+            return isDestDir.boolValue
+        }
+        do {
+            try fileManager.createDirectory(at: destinationRoot, withIntermediateDirectories: false, attributes: nil)
+            return true
+        } catch {
+            logger.warning("HearthstoneLogArchiver: failed to create destination root \(destinationRoot.path): \(error)")
+            return false
+        }
+    }
+
+    private func archiveSessionLocked(logPath: String) {
+        let fileManager = FileManager.default
+        var isSourceDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: logPath, isDirectory: &isSourceDir), isSourceDir.boolValue else {
+            return
+        }
+        let sourceDirURL = URL(fileURLWithPath: logPath, isDirectory: true)
+        let sessionDirName = sourceDirURL.lastPathComponent
+        guard !sessionDirName.isEmpty, sessionDirName != "/", sessionDirName != ".", sessionDirName != ".." else {
+            return
+        }
+        guard isDestinationReady(fileManager: fileManager) else {
+            return
+        }
+
+        let existingFiles = Self.coreLogFileNames.filter {
+            fileManager.fileExists(atPath: sourceDirURL.appendingPathComponent($0).path)
+        }
+        guard !existingFiles.isEmpty else {
+            return
+        }
+
+        let sessionDestURL = destinationRoot.appendingPathComponent(sessionDirName, isDirectory: true)
+        var isSessionDestDir: ObjCBool = false
+        if !fileManager.fileExists(atPath: sessionDestURL.path, isDirectory: &isSessionDestDir) {
+            do {
+                try fileManager.createDirectory(at: sessionDestURL, withIntermediateDirectories: false, attributes: nil)
+            } catch {
+                logger.warning("HearthstoneLogArchiver: failed to create \(sessionDestURL.path): \(error)")
+                return
+            }
+        } else if !isSessionDestDir.boolValue {
+            logger.warning("HearthstoneLogArchiver: destination is not a directory: \(sessionDestURL.path)")
+            return
+        }
+
+        cleanupTemporaryFiles(in: sessionDestURL, fileManager: fileManager)
+
+        for fileName in existingFiles {
+            let srcURL = sourceDirURL.appendingPathComponent(fileName)
+            let dstURL = sessionDestURL.appendingPathComponent(fileName)
+            archiveSingleFile(srcURL: srcURL,
+                              dstURL: dstURL,
+                              sessionDestURL: sessionDestURL,
+                              allowPostTruncate: true,
+                              fileManager: fileManager)
+        }
+    }
+
+    private func cleanupTemporaryFiles(in directory: URL, fileManager: FileManager) {
+        guard let items = try? fileManager.contentsOfDirectory(at: directory,
+                                                               includingPropertiesForKeys: nil,
+                                                               options: []) else {
+            return
+        }
+        for item in items where item.pathExtension == "tmp" {
+            do {
+                try fileManager.removeItem(at: item)
+            } catch {
+                logger.debug("HearthstoneLogArchiver: failed to remove leftover temp file \(item.path): \(error)")
+            }
+        }
+    }
+
+    private func fileMetadata(at url: URL, fileManager: FileManager) -> (size: UInt64, mtime: Date?)? {
+        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path) else {
+            return nil
+        }
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let mtime = attrs[.modificationDate] as? Date
+        return (size, mtime)
+    }
+
+    private func archiveSingleFile(srcURL: URL,
+                                   dstURL: URL,
+                                   sessionDestURL: URL,
+                                   allowPostTruncate: Bool,
+                                   fileManager: FileManager) {
+        guard let srcMeta = fileMetadata(at: srcURL, fileManager: fileManager) else {
+            return
+        }
+
+        if let dstMeta = fileMetadata(at: dstURL, fileManager: fileManager) {
+            if srcMeta.size == dstMeta.size && srcMeta.mtime == dstMeta.mtime {
+                return
+            }
+            if srcMeta.size < dstMeta.size {
+                if allowPostTruncate && srcMeta.size > 0 {
+                    let stem = srcURL.deletingPathExtension().lastPathComponent
+                    let postTruncateURL = sessionDestURL.appendingPathComponent("\(stem).post-truncate.log")
+                    logger.debug("HearthstoneLogArchiver: \(srcURL.lastPathComponent) shrank (\(srcMeta.size) < \(dstMeta.size)); preserving main archive and updating \(postTruncateURL.lastPathComponent)")
+                    archiveSingleFile(srcURL: srcURL,
+                                      dstURL: postTruncateURL,
+                                      sessionDestURL: sessionDestURL,
+                                      allowPostTruncate: false,
+                                      fileManager: fileManager)
+                } else {
+                    logger.debug("HearthstoneLogArchiver: skipping shrink overwrite for \(dstURL.lastPathComponent) (\(srcMeta.size) < \(dstMeta.size))")
+                }
+                return
+            }
+        }
+
+        copyAndReplaceAtomically(srcURL: srcURL,
+                                 dstURL: dstURL,
+                                 srcMtime: srcMeta.mtime,
+                                 fileManager: fileManager)
+    }
+
+    private func copyAndReplaceAtomically(srcURL: URL,
+                                          dstURL: URL,
+                                          srcMtime: Date?,
+                                          fileManager: FileManager) {
+        let tmpName = ".\(dstURL.lastPathComponent).\(UUID().uuidString).tmp"
+        let tmpURL = dstURL.deletingLastPathComponent().appendingPathComponent(tmpName)
+
+        do {
+            try fileManager.copyItem(at: srcURL, to: tmpURL)
+            if let srcMtime {
+                let tmpMtime = fileMetadata(at: tmpURL, fileManager: fileManager)?.mtime
+                if tmpMtime != srcMtime {
+                    try? fileManager.setAttributes([.modificationDate: srcMtime], ofItemAtPath: tmpURL.path)
+                }
+            }
+            if fileManager.fileExists(atPath: dstURL.path) {
+                _ = try fileManager.replaceItemAt(dstURL,
+                                                  withItemAt: tmpURL,
+                                                  backupItemName: nil,
+                                                  options: .usingNewMetadataOnly)
+            } else {
+                try fileManager.moveItem(at: tmpURL, to: dstURL)
+            }
+        } catch {
+            try? fileManager.removeItem(at: tmpURL)
+            logger.warning("HearthstoneLogArchiver: failed to archive \(srcURL.lastPathComponent) to \(dstURL.path): \(error)")
+        }
     }
 }

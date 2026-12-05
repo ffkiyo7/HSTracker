@@ -125,4 +125,40 @@ class DatabaseTests: HSTrackerTests {
         XCTAssertEqual(deck.cards.first?.count, 1, "a count above 30 is still reset")
         XCTAssertFalse(RealmHelper.needsCardCountFix(deck))
     }
+
+    // MARK: - Card database build 258741
+
+    func testBuild258741AddedAndUpdatedCards() {
+        // Added in hsdata 258741 (not present in 255790).
+        guard let added = Cards.any(byId: "BE_EVENT_104") else {
+            XCTFail("BE_EVENT_104 (The First Corrupted) missing from 258741 card database")
+            return
+        }
+        XCTAssertEqual(added.dbfId, 132666)
+        XCTAssertEqual(added.enName, "The First Corrupted")
+        XCTAssertTrue(added.collectible)
+        XCTAssertEqual(added.cost, 3)
+        XCTAssertEqual(added.attack, 2)
+        XCTAssertEqual(added.health, 4)
+        XCTAssertEqual(added.playerClass, .paladin)
+        XCTAssertEqual(added.rarity, .epic)
+        XCTAssertEqual(added.type, .minion)
+        XCTAssertEqual(added.set, .event)
+
+        // Balance-updated in hsdata 258741: Setesh changed from 7-cost 7/7 (255790) to 6-cost 6/6.
+        guard let updated = Cards.any(byId: "BE_557") else {
+            XCTFail("BE_557 (Setesh) missing from 258741 card database")
+            return
+        }
+        XCTAssertEqual(updated.dbfId, 129935)
+        XCTAssertEqual(updated.enName, "Setesh")
+        XCTAssertTrue(updated.collectible)
+        XCTAssertEqual(updated.cost, 6)
+        XCTAssertEqual(updated.attack, 6)
+        XCTAssertEqual(updated.health, 6)
+        XCTAssertEqual(updated.playerClass, .warrior)
+        XCTAssertEqual(updated.rarity, .legendary)
+        XCTAssertEqual(updated.type, .minion)
+        XCTAssertEqual(updated.set, .be)
+    }
 }
