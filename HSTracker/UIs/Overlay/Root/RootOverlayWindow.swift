@@ -9,12 +9,51 @@
 import SwiftUI
 import Combine
 import Foundation
+import QuartzCore
+
+/// Top-layer hosting view for unmasked hover-only overlays (currently
+/// `BattlegroundsDiscoveryGuideTriggerView`). Always returns `nil` from
+/// `hitTest(_:)` so clicks and drags fall through to `maskedContainer` /
+/// `hostingView` underneath.
+final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+/// Transparent content root for `RootOverlayWindow`; forwards layout and
+/// backing-scale changes so the `CAShapeLayer` opacity mask stays aligned with
+/// `maskedContainer.bounds` and `backingScaleFactor`.
+final class RootOverlayContainerView: NSView {
+    var onLayoutOrBackingChange: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayoutOrBackingChange?()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        onLayoutOrBackingChange?()
+    }
+}
 
 class RootOverlayWindow: OverWindowController {
+    var rootContainer: RootOverlayContainerView!
+    var maskedContainer: NSView!
     var hostingView: NSHostingView<RootOverlayView>!
+    var unmaskedHostingView: PassthroughHostingView<RootOverlayUnmaskedView>!
     let viewModel = RootOverlayViewModel()
+    private(set) var alwaysMask: Bool = Settings.overlayAlwaysMask
 
     private var regionSubscription: AnyCancellable?
+    private var maskSubscription: AnyCancellable?
+    private let maskShapeLayer = CAShapeLayer()
+    private var latestMaskedRects: [CGRect] = []
+    private var matchStartUptime: TimeInterval?
+    private var maskMountedSinceUptime: TimeInterval?
+    private var maskMountedAccumulated: TimeInterval = 0
+    private var maskMountCount = 0
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalScrollMonitor: Any?
@@ -22,6 +61,26 @@ class RootOverlayWindow: OverWindowController {
     private var fallbackTimer: Timer?
     private var hoveredTooltip: OverlayTooltip?
     private weak var hoveredView: CardHoverNSView?
+
+    override init(window: NSWindow?) {
+        self.alwaysMask = Settings.overlayAlwaysMask
+        super.init(window: window)
+    }
+
+    init(window: NSWindow?, alwaysMask: Bool) {
+        self.alwaysMask = alwaysMask
+        super.init(window: window)
+    }
+
+    convenience init(windowNibName: NSNib.Name, alwaysMask: Bool) {
+        self.init(windowNibName: windowNibName)
+        self.alwaysMask = alwaysMask
+    }
+
+    required init?(coder: NSCoder) {
+        self.alwaysMask = Settings.overlayAlwaysMask
+        super.init(coder: coder)
+    }
 
     // Fork: unlocking moves the canvas's children, never the window. The
     // unlocked styleMask `WindowManager.show` would give it adds a title bar,
@@ -31,8 +90,40 @@ class RootOverlayWindow: OverWindowController {
 
     override func windowDidLoad() {
         super.windowDidLoad()
-        hostingView = NSHostingView(rootView: RootOverlayView(viewModel: viewModel))
-        window?.contentView = hostingView
+        let initialBounds = window?.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 480, height: 270)
+
+        let container = RootOverlayContainerView(frame: initialBounds)
+        container.autoresizingMask = [.width, .height]
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+        rootContainer = container
+
+        // Non-flipped NSView (y-up) that owns the on-demand CAShapeLayer mask.
+        let masked = NSView(frame: container.bounds)
+        masked.autoresizingMask = [.width, .height]
+        masked.wantsLayer = true
+        maskedContainer = masked
+
+        hostingView = NSHostingView(rootView: RootOverlayView(viewModel: viewModel, alwaysMask: alwaysMask))
+        hostingView.sizingOptions = []
+        hostingView.frame = masked.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        masked.addSubview(hostingView)
+
+        let unmasked = PassthroughHostingView(rootView: RootOverlayUnmaskedView(viewModel: viewModel))
+        unmasked.sizingOptions = []
+        unmasked.frame = container.bounds
+        unmasked.autoresizingMask = [.width, .height]
+        unmaskedHostingView = unmasked
+
+        container.addSubview(masked)
+        container.addSubview(unmasked)
+        container.onLayoutOrBackingChange = { [weak self] in
+            guard let self else { return }
+            self.updateOpacityMaskLayer(rects: self.latestMaskedRects)
+        }
+
+        window?.contentView = container
         window?.isOpaque = false
         window?.backgroundColor = .clear
         // RootOverlay spans the whole Hearthstone client area and stays
@@ -45,7 +136,99 @@ class RootOverlayWindow: OverWindowController {
         // in RootOverlayView) - everywhere else stays click-through down to
         // the pixel, including right up to that child's own edge.
         window?.ignoresMouseEvents = true
+
+        // @Published fires on willSet, so use the closure parameter `rects` directly
+        // (never read `viewModel.opacityMask.maskedRects` inside the sink). Runs
+        // synchronously on the caller's main block with no extra `.receive(on:)`.
+        maskSubscription = viewModel.opacityMask.$maskedRects.sink { [weak self] rects in
+            guard let self else { return }
+            self.latestMaskedRects = rects
+            self.updateOpacityMaskLayer(rects: rects)
+        }
+
         installMouseMonitors()
+    }
+
+    func refreshOpacityMaskLayer() {
+        updateOpacityMaskLayer(rects: latestMaskedRects)
+    }
+
+    func beginMaskDutyCycleSession() {
+        let now = ProcessInfo.processInfo.systemUptime
+        matchStartUptime = now
+        maskMountedAccumulated = 0
+        maskMountCount = 0
+        if maskedContainer?.layer?.mask != nil {
+            maskMountedSinceUptime = now
+            maskMountCount = 1
+        } else {
+            maskMountedSinceUptime = nil
+        }
+    }
+
+    func logAndResetMaskDutyCycle(reason: String = "game_end") {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let since = maskMountedSinceUptime {
+            maskMountedAccumulated += max(0, now - since)
+            maskMountedSinceUptime = (maskedContainer?.layer?.mask != nil) ? now : nil
+        }
+        guard let start = matchStartUptime else { return }
+        let total = max(0, now - start)
+        let dutyPct = total > 0 ? (maskMountedAccumulated / total) * 100.0 : 0.0
+        logger.debug(String(
+            format: "[overlay-mask] duty_cycle reason=%@ always_mask=%@ mounted=%.3fs total=%.3fs ratio=%.2f%% mounts=%d",
+            reason,
+            alwaysMask ? "1" : "0",
+            maskMountedAccumulated,
+            total,
+            dutyPct,
+            maskMountCount
+        ))
+        matchStartUptime = nil
+        maskMountedAccumulated = 0
+        maskMountCount = 0
+    }
+
+    private func updateOpacityMaskLayer(rects: [CGRect]) {
+        guard let maskedContainer, let layer = maskedContainer.layer else { return }
+        let shouldMask = !alwaysMask && !rects.isEmpty && !OverlayOpacityMask.debugShowRegions
+        let wasMasked = (layer.mask != nil)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if shouldMask {
+            let bounds = maskedContainer.bounds
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            maskShapeLayer.frame = bounds
+            maskShapeLayer.contentsScale = scale
+            maskShapeLayer.fillColor = NSColor.black.cgColor
+            maskShapeLayer.fillRule = .nonZero
+            maskShapeLayer.path = OverlayOpacityMask.maskPath(
+                normalizedCuts: rects,
+                bounds: bounds,
+                scale: scale
+            )
+            if layer.mask !== maskShapeLayer {
+                layer.mask = maskShapeLayer
+            }
+        } else if layer.mask != nil {
+            layer.mask = nil
+        }
+        CATransaction.commit()
+
+        recordMaskDutyCycleTransition(wasMasked: wasMasked, isMasked: shouldMask)
+    }
+
+    private func recordMaskDutyCycleTransition(wasMasked: Bool, isMasked: Bool) {
+        guard wasMasked != isMasked else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if isMasked {
+            maskMountedSinceUptime = now
+            maskMountCount += 1
+        } else if let since = maskMountedSinceUptime {
+            maskMountedAccumulated += max(0, now - since)
+            maskMountedSinceUptime = nil
+        }
     }
 
     deinit {
@@ -203,7 +386,13 @@ class RootOverlayWindow: OverWindowController {
     // slides out to. Called before the interactiveRegion guard below so it keeps
     // running while the overlay is fully click-through.
     private func updateFilterRegionHover(at viewPoint: NSPoint) {
-        let hovered = Set(viewModel.hoverRegions.filter { $0.rect.contains(viewPoint) }.map { $0.id })
+        var hovered = Set<String>()
+        for region in viewModel.hoverRegions where region.rect.contains(viewPoint) {
+            hovered.insert(region.id)
+        }
+        for region in viewModel.discoveryGuideHoverRegions where region.rect.contains(viewPoint) {
+            hovered.insert(region.id)
+        }
         if viewModel.hoveredRegionIds != hovered {
             viewModel.hoveredRegionIds = hovered
         }

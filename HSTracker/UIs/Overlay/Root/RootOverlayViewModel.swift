@@ -204,6 +204,13 @@ class RootOverlayViewModel: ObservableObject {
     // only fires once the window has already stopped being click-through.
     @Published var hoverRegions: [HoverRegion] = []
 
+    // Fork: hover regions reported by `RootOverlayUnmaskedView` (currently only
+    // `BattlegroundsDiscoveryGuideTriggerView`), kept out of `@Published` so
+    // reporting from the unmasked top hosting view does not trigger a main
+    // canvas re-evaluation. `RootOverlayWindow.updateFilterRegionHover` queries
+    // both `hoverRegions` and `discoveryGuideHoverRegions`.
+    var discoveryGuideHoverRegions: [HoverRegion] = []
+
     // The ids of the hover regions the cursor is currently inside, written by
     // RootOverlayWindow on every mouse move.
     @Published var hoveredRegionIds: Set<String> = [] {

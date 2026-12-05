@@ -40,6 +40,10 @@ class Game: NSObject, PowerEventHandler {
     internal let windowManager = WindowManager()
 	
     static let housekeepingInterval: TimeInterval = 0.25
+    // Fork: keep 0.25s cadence for updateBoardOverlay(), but stride cross-process
+    // AX window reload() to every 10th tick (2.5s, matching upstream's ~2.5s rate).
+    static let axReloadStride = 10
+    private var housekeepingTick = 0
 	
 	private let turnTimer: TurnTimer
     
@@ -942,14 +946,16 @@ class Game: NSObject, PowerEventHandler {
                 return
             }
             let show = (!self.isMercenariesMatch() && Settings.showFlavorText) || (self.isMercenariesMatch())
-            if !self.isInMenu && show || (self.isMulliganDone() || self.isMercenariesMatch()) && !self.gameEnded && self.isGameInForeground {
-                board.isShown = true
+            let targetShown = (!self.isInMenu && show) || ((self.isMulliganDone() || self.isMercenariesMatch()) && !self.gameEnded && self.isGameInForeground)
+            if board.isShown != targetShown {
+                board.isShown = targetShown
+            }
+            if targetShown {
                 // OverlayWindow.IsGameOver, which collapses every slot
                 // rather than hiding the grids.
                 let isGameOver = self.isInMenu || self.gameEnded
                 board.update(player: self.player, opponent: self.opponent, isGameOver: isGameOver)
             } else {
-                board.isShown = false
                 board.clearAbilities()
             }
             self.updateBoardEntryOrder()
@@ -1245,7 +1251,8 @@ class Game: NSObject, PowerEventHandler {
         return _spectator ?? false
 	}
 
-    private var _currentGameMode: GameMode = .none
+    // Fork: not private so tests can verify inMenu() clears it.
+    var _currentGameMode: GameMode = .none
     var currentGameMode: GameMode {
         if spectator {
             return .spectator
@@ -1769,13 +1776,18 @@ class Game: NSObject, PowerEventHandler {
     /// main - so updateAllTrackers() no longer reloads, and the rect it draws
     /// against can be up to one interval stale.
     private func internalUpdateCheck() {
-        let rect = SizeHelper.hearthstoneWindow.frame
-        // fullscreen-flag flips can leave _frame unchanged but still shift the 50px game-menu offset
-        let wasFullscreen = SizeHelper.hearthstoneWindow.isFullscreen()
-        SizeHelper.hearthstoneWindow.reload()
-        if rect != SizeHelper.hearthstoneWindow.frame || wasFullscreen != SizeHelper.hearthstoneWindow.isFullscreen() {
-            guiRefresh.request()
-            self.updateBattlegroundsOverlays()
+        let shouldReloadWindow = housekeepingTick % Game.axReloadStride == 0
+        housekeepingTick = (housekeepingTick + 1) % Game.axReloadStride
+
+        if shouldReloadWindow {
+            let rect = SizeHelper.hearthstoneWindow.frame
+            // fullscreen-flag flips can leave _frame unchanged but still shift the 50px game-menu offset
+            let wasFullscreen = SizeHelper.hearthstoneWindow.isFullscreen()
+            SizeHelper.hearthstoneWindow.reload()
+            if rect != SizeHelper.hearthstoneWindow.frame || wasFullscreen != SizeHelper.hearthstoneWindow.isFullscreen() {
+                guiRefresh.request()
+                self.updateBattlegroundsOverlays()
+            }
         }
 
         self.updateBoardOverlay()
@@ -1916,13 +1928,31 @@ class Game: NSObject, PowerEventHandler {
         _spectator = MirrorHelper.isSpectating()
     }
     
+    private func runBattlegroundsGameplayWatchers() {
+        Watchers.choicesWatcher.run()
+        Watchers.specialShopChoicesStateWatcher.run()
+        Watchers.mulliganTooltipWatcher.run()
+    }
+
     func cacheGameType() {
+        guard !isInMenu else {
+            return
+        }
         if let currentGameType = MirrorHelper.getGameType(), currentGameType != GameType.gt_unknown.rawValue {
+            guard !isInMenu else {
+                return
+            }
             if !_gameTypeDuosCorrectionCheckCompleted { // Do not let a late mirror overwrite a bg game type already corrected by TryCorrectMisreadSoloGameType.
                 _currentGameType = GameType(rawValue: currentGameType) ?? .gt_unknown
             }
+            if isBattlegroundsMatch() && SceneHandler.scene == .gameplay {
+                runBattlegroundsGameplayWatchers()
+            }
         } else {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) {
+                guard !self.isInMenu else {
+                    return
+                }
                 self.cacheGameType()
             }
         }
@@ -2140,10 +2170,15 @@ class Game: NSObject, PowerEventHandler {
         }
         
         if isBattlegroundsMatch() {
+            runBattlegroundsGameplayWatchers()
             battlegroundsDetails = UploadMetaData.BattlegroundsLobbyDetails()
             DispatchQueue.main.async {
                 self.updateBattlegroundsSessionPanel()
             }
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.windowManager.rootOverlay?.beginMaskDutyCycleSession()
         }
 		
         updateTrackers(reset: true)
@@ -2236,6 +2271,7 @@ class Game: NSObject, PowerEventHandler {
             }
             
             if self.isBattlegroundsMatch() {
+                self.runBattlegroundsGameplayWatchers()
                 if (self.gameEntity?[.step] ?? 0) > Step.begin_mulligan.rawValue {
                     self.isReconnect = true
                     DispatchQueue.main.async {
@@ -2282,6 +2318,9 @@ class Game: NSObject, PowerEventHandler {
         // is re-checked next game rather than carrying stale keyword data forward.
         RelatedCardsManager.clearRelatedCardsSummaryKeywords()
         windowManager.hideGameTrackers()
+        DispatchQueue.main.async { [weak self] in
+            self?.windowManager.rootOverlay?.logAndResetMaskDutyCycle(reason: "game_end")
+        }
         turnTimer.stop()
         updateTrackers(reset: true)
     }
@@ -2295,8 +2334,13 @@ class Game: NSObject, PowerEventHandler {
         turnTimer.stop()
 
         isInMenu = true
+        _currentGameType = .gt_unknown
+        _gameTypeDuosCorrectionCheckCompleted = false
+        _currentGameMode = .none
+        logger.debug("inMenu: cleared cached game type and mode")
         
         DispatchQueue.main.async {
+            self.windowManager.rootOverlay?.logAndResetMaskDutyCycle(reason: "in_menu")
             self.updateMulliganGuidePreLobby()
         }
 

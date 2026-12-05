@@ -87,6 +87,7 @@ class SceneHandler {
             Watchers.choicesWatcher.stop()
             Watchers.specialShopChoicesStateWatcher.stop()
             Watchers.mulliganTooltipWatcher.stop()
+            Watchers.playZoneWatcher.stop()
         }
     }
     
@@ -123,13 +124,15 @@ class SceneHandler {
         } else if to == .gameplay {
             game.updateBattlegroundsSessionVisibility()
             Watchers.bigCardWatcher.run()
-            Watchers.choicesWatcher.run()
-            Watchers.specialShopChoicesStateWatcher.run()
             Watchers.discoverStateWatcher.run()
             Watchers.assembleStateWatcher.run()
             Watchers.baconWatcher.run()
-            Watchers.mulliganTooltipWatcher.run()
             Watchers.playZoneWatcher.run()
+            if from == .bacon {
+                Watchers.choicesWatcher.run()
+                Watchers.specialShopChoicesStateWatcher.run()
+                Watchers.mulliganTooltipWatcher.run()
+            }
         }
         
         if from == .bacon && to == .gameplay {

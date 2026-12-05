@@ -1,6 +1,6 @@
 # HSTracker 个人分支：记录
 
-最后更新 2026-12-04。只记三样：提交记录、构建 / 测试记录、项目细节。10-14 之前的计划、待办、待定项和排查经过
+最后更新 2026-12-05。只记三样：提交记录、构建 / 测试记录、项目细节。10-14 之前的计划、待办、待定项和排查经过
 已整份归档（`docs/archive/plan-2026-10-14.md`、`docs/archive/refork-2026-09.md`、`docs/archive/tasks/`），按「已读、已决定」处理，不再跟进。
 
 `HearthSim/HSTracker` 的个人自用 fork，不回流上游。分支 `dev0923`，基座上游 **3.7.1**（`782c881c`，10-24 合入，分支 `claude/project-thread-y79oo9`；3.7.0 `8d5ff469` 10-15 合入 `b227ef15`；09-23 从 3.6.12 换轨重建）；
@@ -40,11 +40,13 @@
 | 卡组卡条丢失：HearthMirror 能认出选中的卡组但读回 0 张（12-03 晚起所有卡组都是空的，00:31 同一个包、同一炉石 37.2 还正常，原因在闭源库里查不到）。`autoDetectDeckWithMirror` 遇到空卡组时，从本次会话 `Decks.log` 里该卡组 ID 最后一次出现的卡组代码补上卡牌和 sideboard，记 warning「Mirror deck … using its Decks.log deckstring」；之前被存成 0 张的 Realm 卡组由 `checkAndUpdateDeck` 按差异补回 | `42d5868e` |
 | Xcode 27.2（11-21 装）编不过 `RedDragonFeedbackTests.swift:373` 的三元表达式（类型检查放弃），拆成 if / else | `2eaa1605` |
 | 卡组胜率按模式分开（点名需求，只拆显示、不改存储）：`StatsHelper.getDeckRecord` 加 `format` 过滤（`GameStats.format` 只在天梯 / 休闲有值）；新增 `StatsBucket`（在 `DeckRecordLabelCache.swift`）：对局中用当前局的模式（天梯 / 休闲再分赛制，只读缓存值不调 HearthMirror），菜单里或模式未知时用这套卡组最近一局的，没有对局就是全部；记牌器的战绩条和分区段头都按它算，缓存键带上它；统计窗口模式下拉给天梯 / 休闲各加标准 / 狂野 / 经典 / 幻变四项（标题复用 `DeckType_*`，不加 key）；卡组管理器仍是合计。改卡仍算同一套卡组 | 分支 `claude/project-thread-3pn424` |
+| P0 止血包 1（空遮罩摘除全屏 `.mask` + 战棋 Watcher 门控 + 热路径补丁）：`overlay_perf_always_mask` 诊断键（默认 `false`）+ `RootOverlayWindow`/`RootOverlayView` 注入开关；`maskedRects` 为空时不挂全屏 `.mask`，非空时在非翻转 `maskedContainer.layer?.mask` 上按需挂纯几何真减法 `CAShapeLayer`（切口向外像素对齐、同步 `contentsScale`/bounds、零视图身份翻转、记 mask duty cycle debug 日志），`BattlegroundsDiscoveryGuideTriggerView` 拆至顶层 `PassthroughHostingView`（`hitTest` 返 `nil`）与 `RootOverlayUnmaskedView`；离局补停 `playZoneWatcher`，构筑对局不启 3 个战棋专属 Watcher（3 处战棋确认点补启，`cacheGameType()` 加 `!isInMenu` 与 `.gameplay` 门控），`inMenu()` 清理 `_currentGameType`/`_gameTypeDuosCorrectionCheckCompleted`/`_currentGameMode`；`Watcher.watch()` 包 `autoreleasepool` 并打 start/stop debug 日志；`BoardOverlayViewModel` 与 `updateBoardOverlay()` 加同值守卫；AX `reload()` 按 `axReloadStride = 10`（2.5s）分频、`housekeepingInterval` 保持 `0.25s`。新增 13 条单测入 `OverlayCanvasGeometryTests` | `dev0923`（本包提交） |
 
 ## 构建 / 测试记录
 
 | 日期 | 范围 | 结果 |
 |---|---|---|
+| 12-05 | P0 止血包 1（空遮罩摘除全屏 `.mask` + 战棋 Watcher 门控 + 热路径补丁）：Debug 增量 build；`OverlayCanvasGeometryTests` + `TrackerMetricsTests` + `RedDragonOverlayTests` | Debug build 通过（49 秒），改动文件 0 新增 warning，`project.pbxproj` 无变更；定向 3 类 127 条执行 / 126 过 / 1 跳过（红龙 `RD_RENDER_DIR` 按需项）/ 0 失败（46 秒，其中 `OverlayCanvasGeometryTests` 19/19 含新增 13 条、`TrackerMetricsTests` 78/78、`RedDragonOverlayTests` 29 过 1 跳过）；全套测试、Release build 与实机 A/B 验收留包 3 后统一跑 |
 | 12-04 | 卡组胜率按模式分开（PR #21，head `3314f5fa`）：Debug 增量 build；`StatsTests` | build 通过（约 28 秒）；单跑 9 条全过（新增 3 条）；没跑全套；实机待做（标准天梯打一局看记牌器战绩只算标准天梯、回菜单仍是该模式、统计窗口切赛制项） |
 | 12-04 | 小结窗按炉石所在屏居中（`84693a27`，叠在 PR #19 `189a425a` 上编测试包）：Debug / Release 增量 build | 都通过，改动文件无新 warning；没有覆盖窗口位置的单元测试，没跑测试；实机待做（退出炉石后小结在炉石那块屏弹出，看日志 `on screen` 行的 screen / occlusion visible） |
 | 12-03 | 卡组卡条丢失（Decks.log 兜底）：Debug 增量 build；`LogFallbackTests` | build 通过；单跑 21 条全过（新增 1 条），217 秒；实机待做（排队看卡组卡条、对局里精英牛头人酋长悬浮） |
@@ -91,7 +93,7 @@
 | `hide_all_trackers_when_not_in_game` | 控件在 | 控件已撤，声明保留给老 defaults | 改走场景门后无读者 |
 | `show_constructed_session_recap` | — | true | 局末小结 |
 | `keep_power_log` | — | true | `Power.log` 不截断 |
-| `tracker_motion`、`tracker_perf_*` | — | 诊断键，不进设置页 | — |
+| `tracker_motion`、`tracker_perf_*`、`overlay_perf_always_mask` | — | 诊断键，不进设置页 | — |
 | `mod.red-dragon.assist` / `.revealLevel` / `.quizMode`（老键 `red_dragon_*`） | — | false / 0 / false | 红龙 mod，热切换 |
 
 合并还要保住：`NET_VERSION = net8.0`；`MACOSX_DEPLOYMENT_TARGET = 14.0`；`Card.copy()` 补拷 `enText`；

@@ -150,6 +150,113 @@ class OverlayOpacityMask: ObservableObject {
             maskedRectKeys = names
         }
     }
+
+    /// True geometric subtraction of `cuts` from `canvas`, returning pairwise-disjoint
+    /// kept rectangles. Overlapping cuts stay excluded (unlike even-odd fill) with zero
+    /// bitmap allocation. Each cut is sanitized, clipped to `canvas`, and outward-aligned
+    /// to device pixels (`floor` origin, `ceil` max edge) so game content is never drawn
+    /// under half-covered overlay pixels. Returns `[]` when `canvas` is fully covered.
+    static func subtractRects(canvas: CGRect,
+                              cuts: [CGRect],
+                              minStrip: CGFloat = 0.5,
+                              scale: CGFloat = 1.0) -> [CGRect] {
+        guard canvas.origin.x.isFinite, canvas.origin.y.isFinite,
+              canvas.size.width.isFinite, canvas.size.height.isFinite,
+              canvas.size.width > 0, canvas.size.height > 0 else {
+            return []
+        }
+
+        let effectiveScale = (scale.isFinite && scale > 0) ? scale : 1.0
+        let stripThreshold = (minStrip.isFinite && minStrip > 0) ? minStrip : 0
+        var remaining = [canvas]
+
+        for rawCut in cuts {
+            guard !remaining.isEmpty else { break }
+            guard rawCut.origin.x.isFinite, rawCut.origin.y.isFinite,
+                  rawCut.size.width.isFinite, rawCut.size.height.isFinite else {
+                continue
+            }
+            let normalized = CGRect(x: rawCut.origin.x,
+                                    y: rawCut.origin.y,
+                                    width: max(rawCut.size.width, 0),
+                                    height: max(rawCut.size.height, 0))
+            guard normalized.width > 0, normalized.height > 0 else { continue }
+
+            let clipped = normalized.intersection(canvas)
+            guard !clipped.isNull, !clipped.isEmpty, clipped.width > 0, clipped.height > 0 else {
+                continue
+            }
+
+            let alignedMinX = floor(clipped.minX * effectiveScale) / effectiveScale
+            let alignedMinY = floor(clipped.minY * effectiveScale) / effectiveScale
+            let alignedMaxX = ceil(clipped.maxX * effectiveScale) / effectiveScale
+            let alignedMaxY = ceil(clipped.maxY * effectiveScale) / effectiveScale
+            let aligned = CGRect(x: alignedMinX,
+                                 y: alignedMinY,
+                                 width: alignedMaxX - alignedMinX,
+                                 height: alignedMaxY - alignedMinY).intersection(canvas)
+            guard !aligned.isNull, !aligned.isEmpty, aligned.width > 0, aligned.height > 0 else {
+                continue
+            }
+
+            var nextRemaining = [CGRect]()
+            nextRemaining.reserveCapacity(remaining.count + 3)
+
+            for rect in remaining {
+                let inter = rect.intersection(aligned)
+                if inter.isNull || inter.width <= 0 || inter.height <= 0 {
+                    nextRemaining.append(rect)
+                    continue
+                }
+
+                // Split `rect \ inter` into up to 4 pairwise-disjoint sub-rectangles:
+                // full-width top and bottom bands plus side strips clipped to `inter`'s y span.
+                let candidates = [
+                    CGRect(x: rect.minX, y: inter.maxY, width: rect.width, height: rect.maxY - inter.maxY),
+                    CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: inter.minY - rect.minY),
+                    CGRect(x: rect.minX, y: inter.minY, width: inter.minX - rect.minX, height: inter.height),
+                    CGRect(x: inter.maxX, y: inter.minY, width: rect.maxX - inter.maxX, height: inter.height)
+                ]
+                for piece in candidates where piece.width > 0 && piece.height > 0
+                    && piece.width >= stripThreshold && piece.height >= stripThreshold {
+                    nextRemaining.append(piece)
+                }
+            }
+            remaining = nextRemaining
+        }
+
+        return remaining
+    }
+
+    /// Converts normalized y-down cuts (`0...1`) into a single `CGPath` in non-flipped
+    /// `maskedContainer` coordinates (y-up), containing only the kept (visible) areas.
+    static func maskPath(normalizedCuts: [CGRect], bounds: CGRect, scale: CGFloat = 1.0) -> CGPath {
+        let path = CGMutablePath()
+        guard bounds.origin.x.isFinite, bounds.origin.y.isFinite,
+              bounds.size.width.isFinite, bounds.size.height.isFinite,
+              bounds.size.width > 0, bounds.size.height > 0 else {
+            return path
+        }
+
+        let cuts: [CGRect] = normalizedCuts.compactMap { rect in
+            guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+                  rect.size.width.isFinite, rect.size.height.isFinite else {
+                return nil
+            }
+            let width = max(rect.size.width, 0)
+            let height = max(rect.size.height, 0)
+            guard width > 0, height > 0 else { return nil }
+            let x = bounds.minX + rect.minX * bounds.width
+            let y = bounds.minY + bounds.height - (rect.minY + height) * bounds.height
+            return CGRect(x: x, y: y, width: width * bounds.width, height: height * bounds.height)
+        }
+
+        let kept = subtractRects(canvas: bounds, cuts: cuts, scale: scale)
+        for rect in kept {
+            path.addRect(rect)
+        }
+        return path
+    }
 }
 
 // The mask itself: an opaque canvas with every masked region punched out of it.

@@ -84,12 +84,24 @@ final class BoardOverlayViewModel: ObservableObject {
 
         let game = AppDelegate.instance().coreManager.game
         let step = game.gameEntity?[.step] ?? 0
-        isMercenariesMatch = game.isMercenariesMatch()
-        isMainAction = step == Step.main_action.rawValue
+        let nextIsMercenariesMatch = game.isMercenariesMatch()
+        if isMercenariesMatch != nextIsMercenariesMatch {
+            isMercenariesMatch = nextIsMercenariesMatch
+        }
+        let nextIsMainAction = step == Step.main_action.rawValue
             || step == Step.main_post_action.rawValue
             || step == Step.main_pre_action.rawValue
-        mercsToNominate = game.gameEntity?.has(tag: .allow_move_minion) ?? false
-        handCount = isGameOver ? 0 : player.handCount
+        if isMainAction != nextIsMainAction {
+            isMainAction = nextIsMainAction
+        }
+        let nextMercsToNominate = game.gameEntity?.has(tag: .allow_move_minion) ?? false
+        if mercsToNominate != nextMercsToNominate {
+            mercsToNominate = nextMercsToNominate
+        }
+        let nextHandCount = isGameOver ? 0 : player.handCount
+        if handCount != nextHandCount {
+            handCount = nextHandCount
+        }
 
         // HDT's own gate is narrower than the one UpdateBoardPosition uses: no
         // ability icons during MAIN_POST_ACTION.
@@ -109,7 +121,9 @@ final class BoardOverlayViewModel: ObservableObject {
     // HideMercenariesGameOverlay.
     func clearAbilities() {
         for minion in opponentMinions + playerMinions {
-            minion.abilities = []
+            if !minion.abilities.isEmpty {
+                minion.abilities = []
+            }
         }
     }
 

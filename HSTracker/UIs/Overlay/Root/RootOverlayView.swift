@@ -107,6 +107,16 @@ struct RootOverlayView: View {
     static let fourThreeWidth: CGFloat = 1440
 
     @ObservedObject var viewModel: RootOverlayViewModel
+    /// Fork: A/B diagnostic flag injected from `RootOverlayWindow` (defaults to
+    /// `Settings.overlayAlwaysMask`). Immutable for the lifetime of the view so
+    /// SwiftUI view identity never flips at runtime.
+    let alwaysMask: Bool
+
+    init(viewModel: RootOverlayViewModel, alwaysMask: Bool = Settings.overlayAlwaysMask) {
+        self.viewModel = viewModel
+        self.alwaysMask = alwaysMask
+    }
+
     var body: some View {
         // GeometryReader measures the real, current bounds NSHostingView gives this
         // view directly - scale/canvas are derived from that measurement and the
@@ -633,29 +643,69 @@ struct RootOverlayView: View {
         }
         // HDT assigns OpacityMaskOverlay.Mask to OverlayWindow.OpacityMask,
         // so the cut-outs apply to everything the overlay draws - both the
-        // scaled game-relative subtree and the fixed-pixel chrome. Applied
-        // to the same ZStack here, in the outer geometry's own space, which
-        // is the normalized space the regions were computed in.
-        .mask(RootOverlayOpacityMaskView(mask: viewModel.opacityMask, size: geometry.size))
+        // scaled game-relative subtree and the fixed-pixel chrome.
+        //
+        // Fork: by default (`alwaysMask == false`), `RootOverlayWindow` mounts
+        // a pure-geometry `CAShapeLayer` on `maskedContainer.layer?.mask` only
+        // while `maskedRects` is non-empty, avoiding a full-screen offscreen
+        // `.compositingGroup()` pass on every frame. When `alwaysMask == true`
+        // (`overlay_perf_always_mask = 1`), fall back to the legacy SwiftUI
+        // `.mask` path for A/B comparison.
+        .modifier(LegacyOpacityMaskModifier(enabled: alwaysMask,
+                                            mask: viewModel.opacityMask,
+                                            size: geometry.size))
         // Applied after the mask, so the outlines this draws are not
         // themselves cut away. Inert unless
-        // OverlayOpacityMask.debugShowRegions is flipped on.
+        // OverlayOpacityMask.debugShowRegions is flipped on (when `layer.mask`
+        // is also nil).
         .overlay(RootOverlayOpacityMaskDebugView(mask: viewModel.opacityMask, size: geometry.size))
-        // HDT's DiscoveryGuidesTooltipTrigger, laid over the game's own
-        // tooltip for a hovered quest reward or trinket. Applied after the
-        // mask rather than declared inside the scaled subtree above -
-        // see the comment left in its place there for why - with the same
-        // scale/position transform that subtree carries so its
-        // canvasWidth-relative coordinates still land correctly.
-        .overlay(
-            BattlegroundsDiscoveryGuideTriggerView(discoveryGuides: viewModel.battlegroundsDiscoveryGuides,
-                                                   trinketGuides: viewModel.battlegroundsTrinketGuides,
-                                                   questGuides: viewModel.battlegroundsQuestGuides,
-                                                   canvasWidth: canvasWidth,
-                                                   hoveredRegions: viewModel.hoveredRegionIds)
+    }
+}
+
+private struct LegacyOpacityMaskModifier: ViewModifier {
+    let enabled: Bool
+    let mask: OverlayOpacityMask
+    let size: CGSize
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mask(RootOverlayOpacityMaskView(mask: mask, size: size))
+        } else {
+            content
+        }
+    }
+}
+
+// Fork: hosts elements that must stay unmasked even when `maskedContainer.layer?.mask`
+// punches out the game's discover/card regions (currently only HDT's
+// DiscoveryGuidesTooltipTrigger). Hosted in a sibling `PassthroughHostingView`
+// above `maskedContainer` with the exact same `rootOverlayCanvas` coordinate space
+// and 1080-reference scale transform as `RootOverlayView`.
+struct RootOverlayUnmaskedView: View {
+    @ObservedObject var viewModel: RootOverlayViewModel
+
+    var body: some View {
+        GeometryReader { geometry in
+            if RootOverlayView.isUsableCanvas(geometry.size) {
+                let scale = geometry.size.height / 1080
+                let canvasWidth = scale > 0 ? geometry.size.width / scale : geometry.size.width
+                BattlegroundsDiscoveryGuideTriggerView(
+                    discoveryGuides: viewModel.battlegroundsDiscoveryGuides,
+                    trinketGuides: viewModel.battlegroundsTrinketGuides,
+                    questGuides: viewModel.battlegroundsQuestGuides,
+                    canvasWidth: canvasWidth,
+                    hoveredRegions: viewModel.hoveredRegionIds
+                )
                 .frame(width: canvasWidth, height: 1080)
                 .scaleEffect(scale, anchor: .center)
                 .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-        )
+            }
+        }
+        .coordinateSpace(name: "rootOverlayCanvas")
+        .onPreferenceChange(HoverRegionPreferenceKey.self) { regions in
+            if viewModel.discoveryGuideHoverRegions != regions {
+                viewModel.discoveryGuideHoverRegions = regions
+            }
+        }
     }
 }

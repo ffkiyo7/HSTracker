@@ -45,10 +45,14 @@ class Watcher {
         stateLock.lock()
         defer { stateLock.unlock() }
 
-        _watch.store(true, ordering: .sequentiallyConsistent)
+        let wasWatching = _watch.exchange(true, ordering: .sequentiallyConsistent)
         if _running.load(ordering: .sequentiallyConsistent) {
+            if !wasWatching {
+                logger.debug("[watcher] \(type(of: self)) start")
+            }
             return
         }
+        logger.debug("[watcher] \(type(of: self)) start")
         _running.store(true, ordering: .sequentiallyConsistent)
         queue.async { [weak self] in
             guard let self else { return }
@@ -58,7 +62,10 @@ class Watcher {
     }
 
     func stop() {
-        _watch.store(false, ordering: .sequentiallyConsistent)
+        let wasWatching = _watch.exchange(false, ordering: .sequentiallyConsistent)
+        if wasWatching {
+            logger.debug("[watcher] \(type(of: self)) stop")
+        }
     }
 
     /// Runs a single update, serialized against the watch loop. Call this
@@ -95,7 +102,7 @@ class Watcher {
                 if !isWatching {
                     break
                 }
-                if tick() {
+                if autoreleasepool(invoking: { tick() }) {
                     finished = true
                     break
                 }

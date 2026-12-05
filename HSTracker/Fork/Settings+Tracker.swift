@@ -15,6 +15,7 @@ extension Settings {
     static let tracker_perf_no_card_art = "tracker_perf_no_card_art"
     static let tracker_perf_force_opaque = "tracker_perf_force_opaque"
     static let tracker_motion = "tracker_motion"
+    static let overlay_perf_always_mask = "overlay_perf_always_mask"
 
     /// Splits the main list into deck / hand / played (PLAN Phase 2) and draws
     /// the fork's panel inside the upstream shell. Off falls back to the
@@ -38,4 +39,10 @@ extension Settings {
     /// and the first bisection step if frames go missing.
     @UserDefault(key: Settings.tracker_motion, defaultValue: true)
     static var trackerMotion: Bool
+    /// P0 overlay-mask A/B diagnostic toggle (deliberately not in preferences UI;
+    /// distinct from the legacy `dev` branch's `overlay_perf_mode`).
+    /// When true, falls back to the legacy always-mounted SwiftUI `.mask` path
+    /// (`.compositingGroup()`) instead of on-demand `CAShapeLayer` masking.
+    @UserDefault(key: Settings.overlay_perf_always_mask, defaultValue: false)
+    static var overlayAlwaysMask: Bool
 }
