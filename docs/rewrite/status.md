@@ -3,20 +3,25 @@
 > **更新日期**：2026-12-05 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 0：实测、归档与 `dev0923` 前端止血**（第一步、第二步及全部架构/偏好拍板已完成；第三步 P0 止血包 1 `fdc71750`、包 2 `583cac97`、包 3 `fee8b828` 已全部落地并通过 Debug/Release 增量构建与定向单测，全套回归除既有签名外有 1 条偶发超时（见下），review 返工在工作区待审，待用新 Release 包做实机复测验收）
+- **阶段 1：Golden Oracle 基线导出器**（阶段 0 已全部收口验收 ✅：P0 止血三包 `fdc71750` / `583cac97` / `fee8b828` + 返工 `da77f64b` 经 4 局天梯 + 练习模式大卡池实机复测全部达标，转入离线最终行模型基线导出）
 
-## 本阶段退出标准
-- [x] 备份现有炉石日志到 `/Volumes/GM7/hstracker-corpus/raw/`（6 会话 / 60 MB）并清理 `uniffi-cli`（634 MB）
-- [x] 核实 `/Volumes/GM7` Spotlight 索引已关闭
-- [x] 跑完重启后同日 A/B（`1a/1b/2a/2b/2b-full/2c`）与真可见独立探针 `P0–P6 / V1–V3`，锁定 **1B 单透明窗 + 默认 0 全屏 `.mask` + 非对局 `orderOut` + 切回 `orderFrontRegardless()`**
-- [x] 拍板 7 项个人偏好（Mirror 方案 A 到阶段 4 仍坏即退 B、砍趣闻浮窗、打牌用 Release、卡图缓存 100 MB、1% low 至少 3 局中位数 + 禁 `skylight_hitch` 点名、无署名行 + 维护本页、#1458 不管）
-- [x] `dev0923` 落 P0 前端止血项（包 1 `fdc71750` 已完成：空 `maskedRects` 摘全屏 `.mask` + 停跑 3 个战棋 Watcher & 离局清状态 + 小补丁；包 2 `583cac97` 已完成：大卡池真 `LazyVGrid` + `ImageLoadScheduler` 分级限流/合并/取消 + 100 MB 卡图 `DiskCacheTrimmer` LRU）
-- [x] `dev0923` 卡库升至 `258741` + 后台悬停校准日志与局末自动归档钩子运转（包 3 已完成；全套 `HSTrackerTests`（跳过 `LocalizationFormatTests`）558 条：552 过 / 4 跳过 / 2 失败——既有自编译签名 `OfficialBuildTests` 1 条 + `ZoneGroupsReplayTests.testACardCreatedIntoTheHandShowsUp` 偶发 `loadDeck` 5 秒主队列超时 1 条；后者单跑 9/9、与前序类联跑 102/102；review 返工后与新增三类联跑 3 轮 63/63、55/55、55/55 均 0 失败，未复现）
-- [ ] 止血后复测 Release 帧率与内存验收，消除大卡池尖峰与全屏 `.mask` 掉帧，并实机抽查悬停校准 JSONL 与 GM7 日志归档
+## 阶段 0 验收摘要（✅ 已完成）
+- [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
+- [x] 同日 A/B 与探针 `P0–P6 / V1–V3` 锁定 **1B 单透明窗 + 默认 0 全屏 `.mask` + 非对局 `orderOut` + 切回 `orderFrontRegardless()`**
+- [x] `dev0923` 落 P0 三包 + 返工 `da77f64b`（空 `maskedRects` 摘 `.mask`、停跑 3 战棋 Watcher、大卡池真 `LazyVGrid` + 分级限流 + 100 MB LRU、卡库升 `258741`、悬停校准 JSONL + 局末防截断归档）
+- [x] **Release 实机复测全部通过（12-05）**：
+  - **帧率（4 局构筑天梯，1,436 s / 208,872 帧）**：合并 Avg `145.4` / 中位 **`146.1 fps`**（达同日裸跑 `146.4` 的 **`99.3%–99.8%`**，较止血前 `109.6` 升 `+36 fps`）；4 局中位 `1% low` **`25.8`**（去截图单帧 `26.2`，较裸跑 `27.5` 仅 `−1.3~1.7 fps ≤ 3 fps`）；中位 `miss 8.3%`（裸跑 `8.7%`）；`.mask` 占空比 `8.3%–14.2%`；`skylight_hitch = 0`。（另排障闭环：10 月→12 月 `1% low` 从 ~50 降至 ~25 已实测排除 HSTracker / 采样器 / GM7 / `libMTLHud`，属炉石 `37.2` Unity `6000.3.25f1` 在 macOS `27.3 Beta` 自身 ~115 ms CPU 停顿）
+  - **内存与磁盘 LRU**：4 局局内 RSS 峰值 `279.6 MB`（`phys_footprint` 222–292 MB，含 ~169 MB Mono）；练习模式翻大衍生池（限流下载 352 张）**峰值 RSS `376.1 MB ≤ 400 MB`**（较 12-02 事故 `3,269 MB` 降 `−88.5%`）、退池回落 `264 MB` / `footprint 336 MB`；卡图缓存 `662 MB → 91 MB ≤ 100 MB`
+  - **数据飞轮**：悬停校准 `/Volumes/GM7/hstracker-corpus/hover-calibration/2026-12.jsonl` 落盘 684 行；GM7 归档 `/Volumes/GM7/hstracker-corpus/raw/Hearthstone_2026_12_05_19_45_39/` 4 份核心日志齐全（防截断保住 `41 KB LoadingScreen.log`）
+
+## 阶段 1 退出标准
+- [ ] 基于 `dev0923` 的 `LogFallbackTests`（纯日志、关闭 Mirror）封装离线 Golden Oracle 导出驱动，支持 15 份既有 fixture（16 局）+ GM7 新归档构筑语料
+- [ ] 在每个 `BLOCK_END` 完整排空延迟队列（待定玩家动作、16ms 合并器、`main.async`）后，确定性产出标准 JSON 快照（覆盖 `PlayerCardZones` 分区、同名按 `ExtraInfo` 分行/排序/后缀、奥秘、66 种计数器、全局效果、高亮与关联卡，且 `CREATED_BY_` base64 JSON 键序规范化）
+- [ ] 连续两轮导出逐字节一致（确定性校验通过），Golden 语料包落盘 `/Volumes/GM7/hstracker-corpus/oracle/` 供阶段 2–3 `cargo test` 零差异对账
 
 ## 下一步做什么
-1. 使用新编译的 Release 包实机跑 ≥ 3 局构筑天梯：做 `always_mask=0` vs `always_mask=1` 同条件帧率复测、验收大卡池冷/热内存峰值与卡图磁盘 LRU 裁剪幅度，并检查 `/Volumes/GM7/hstracker-corpus/hover-calibration/YYYY-MM.jsonl` 与 `raw/<会话目录>/` 4 份核心日志落盘。
-2. 实机验收通过后勾选最后一项退出标准，转入 **阶段 1：Golden Oracle 基线导出器**。
+1. 盘点 `LogFallbackTests`、15 份 fixture 与 GM7 新归档局，设计 Golden Oracle JSON schema 与 `BLOCK_END` 排空点。
+2. 在 `dev0923` 落地离线导出驱动并跑通全量语料导出与双跑确定性校验。
 
 ## 等你拍板的问题
-- **无**（第 10 节 7 项已全部拍板；确认即可动工第三步）。
+- **无**（可直接开工设计并实现阶段 1 Golden Oracle 导出器）。
