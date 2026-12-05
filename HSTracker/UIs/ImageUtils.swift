@@ -738,7 +738,10 @@ struct ImageUtils {
             if let data {
                 do {
                     try data.write(to: request.diskPath, options: [.atomic])
-                    diskCacheTrimmer.recordWrite(fileURL: request.diskPath, byteCount: Int64(data.count))
+                    // Same rule as the launch-time trim: tests never trim the real cache.
+                    if !AppDelegate.isRunningTests {
+                        diskCacheTrimmer.recordWrite(fileURL: request.diskPath, byteCount: Int64(data.count))
+                    }
                 } catch {
                     logger.error("Failed to write cached image \(request.diskPath.path): \(error)")
                 }

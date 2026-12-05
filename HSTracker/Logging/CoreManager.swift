@@ -1192,6 +1192,8 @@ final class HearthstoneLogArchiver {
     private let requireExternalVolume: Bool
     private let enabled: Bool
     private let queue = DispatchQueue(label: "net.hearthsim.hstracker.logArchiver", qos: .utility)
+    /// Backfill chain steps enqueued but not yet started. Only touched on `queue`.
+    private var pendingBackfillSteps = 0
 
     init(destinationRoot: URL,
          corpusRoot: URL? = nil,
@@ -1235,19 +1237,42 @@ final class HearthstoneLogArchiver {
             guard let entries = try? fileManager.contentsOfDirectory(atPath: logsDir) else {
                 return
             }
-            for name in entries.sorted() where name.hasPrefix("Hearthstone_") {
+            let sessionPaths: [String] = entries.sorted().compactMap { name in
+                guard name.hasPrefix("Hearthstone_") else { return nil }
                 let sessionPath = (logsDir as NSString).appendingPathComponent(name)
                 var isDir: ObjCBool = false
                 guard fileManager.fileExists(atPath: sessionPath, isDirectory: &isDir), isDir.boolValue else {
-                    continue
+                    return nil
                 }
-                self.archiveSessionLocked(logPath: sessionPath)
+                return sessionPath
             }
+            self.archiveBackfillChain(sessionPaths, index: 0)
         }
     }
 
+    /// Archives one backfill session per queue turn and enqueues the next one only
+    /// afterwards. A serial queue is FIFO, so enqueueing every session up front
+    /// would park a main-thread `archiveSessionSync` (LogReader.init) behind the
+    /// whole backfill; chaining lets it run after at most one session.
+    private func archiveBackfillChain(_ sessionPaths: [String], index: Int) {
+        guard index < sessionPaths.count else {
+            return
+        }
+        archiveSessionLocked(logPath: sessionPaths[index])
+        let next = index + 1
+        guard next < sessionPaths.count else {
+            return
+        }
+        pendingBackfillSteps += 1
+        queue.async { [self] in
+            self.pendingBackfillSteps -= 1
+            self.archiveBackfillChain(sessionPaths, index: next)
+        }
+    }
+
+    /// Waits for all queued work, including every step of a chained backfill.
     func flush() {
-        queue.sync {}
+        while queue.sync(execute: { pendingBackfillSteps > 0 }) {}
     }
 
     private func isDestinationReady(fileManager: FileManager) -> Bool {
@@ -1371,14 +1396,28 @@ final class HearthstoneLogArchiver {
             return
         }
 
+        let stem = srcURL.deletingPathExtension().lastPathComponent
+        let postTruncateURL = sessionDestURL.appendingPathComponent("\(stem).post-truncate.log")
+
+        // Sticky post-truncate: once the source has been seen shrinking, everything it
+        // grows into afterwards is post-truncate content. Size alone cannot tell it
+        // apart, so without this a source that regrows past the main archive would
+        // overwrite the pre-truncate log there.
+        if allowPostTruncate && fileManager.fileExists(atPath: postTruncateURL.path) {
+            archiveSingleFile(srcURL: srcURL,
+                              dstURL: postTruncateURL,
+                              sessionDestURL: sessionDestURL,
+                              allowPostTruncate: false,
+                              fileManager: fileManager)
+            return
+        }
+
         if let dstMeta = fileMetadata(at: dstURL, fileManager: fileManager) {
             if srcMeta.size == dstMeta.size && srcMeta.mtime == dstMeta.mtime {
                 return
             }
             if srcMeta.size < dstMeta.size {
                 if allowPostTruncate && srcMeta.size > 0 {
-                    let stem = srcURL.deletingPathExtension().lastPathComponent
-                    let postTruncateURL = sessionDestURL.appendingPathComponent("\(stem).post-truncate.log")
                     logger.debug("HearthstoneLogArchiver: \(srcURL.lastPathComponent) shrank (\(srcMeta.size) < \(dstMeta.size)); preserving main archive and updating \(postTruncateURL.lastPathComponent)")
                     archiveSingleFile(srcURL: srcURL,
                                       dstURL: postTruncateURL,

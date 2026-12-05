@@ -48,6 +48,7 @@ class RootOverlayWindow: OverWindowController {
 
     private var regionSubscription: AnyCancellable?
     private var maskSubscription: AnyCancellable?
+    private var discoveryTriggerSubscription: AnyCancellable?
     private let maskShapeLayer = CAShapeLayer()
     private var latestMaskedRects: [CGRect] = []
     private var matchStartUptime: TimeInterval?
@@ -146,6 +147,20 @@ class RootOverlayWindow: OverWindowController {
             self.updateOpacityMaskLayer(rects: rects)
         }
 
+        // The unmasked top layer only has something to show while a BG discovery
+        // guide trigger exists; keep the full-window hosting view hidden otherwise.
+        // Same willSet rule as above: use the delivered value.
+        discoveryTriggerSubscription = viewModel.battlegroundsDiscoveryGuides.$trigger.sink { [weak self] trigger in
+            guard let self else { return }
+            let hidden = trigger == nil
+            if self.unmaskedHostingView.isHidden != hidden {
+                self.unmaskedHostingView.isHidden = hidden
+            }
+            if hidden && !self.viewModel.discoveryGuideHoverRegions.isEmpty {
+                self.viewModel.discoveryGuideHoverRegions = []
+            }
+        }
+
         installMouseMonitors()
     }
 
@@ -174,16 +189,26 @@ class RootOverlayWindow: OverWindowController {
         }
         guard let start = matchStartUptime else { return }
         let total = max(0, now - start)
-        let dutyPct = total > 0 ? (maskMountedAccumulated / total) * 100.0 : 0.0
-        logger.debug(String(
-            format: "[overlay-mask] duty_cycle reason=%@ always_mask=%@ mounted=%.3fs total=%.3fs ratio=%.2f%% mounts=%d",
-            reason,
-            alwaysMask ? "1" : "0",
-            maskMountedAccumulated,
-            total,
-            dutyPct,
-            maskMountCount
-        ))
+        if alwaysMask {
+            // The legacy path keeps the SwiftUI `.mask` mounted for the whole match and
+            // never touches `layer.mask`, so the layer-based counters above stay at zero.
+            logger.debug(String(
+                format: "[overlay-mask] duty_cycle reason=%@ always_mask=1 mounted=%.3fs total=%.3fs ratio=100.0%% (legacy SwiftUI mask)",
+                reason,
+                total,
+                total
+            ))
+        } else {
+            let dutyPct = total > 0 ? (maskMountedAccumulated / total) * 100.0 : 0.0
+            logger.debug(String(
+                format: "[overlay-mask] duty_cycle reason=%@ always_mask=0 mounted=%.3fs total=%.3fs ratio=%.2f%% mounts=%d",
+                reason,
+                maskMountedAccumulated,
+                total,
+                dutyPct,
+                maskMountCount
+            ))
+        }
         matchStartUptime = nil
         maskMountedAccumulated = 0
         maskMountCount = 0

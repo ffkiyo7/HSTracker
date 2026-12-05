@@ -69,6 +69,10 @@ final class HoverCalibrationLogger {
         let isMulliganDone: Bool
         let windowFrame: NSRect
         let windowFrameSource: String
+        /// Milliseconds since the AX window poll last refreshed `windowFrame`
+        /// (polled every 2.5s); nil before the first poll. Lets offline cleaning
+        /// drop samples taken right after the window moved.
+        let windowFrameAgeMs: Int?
         let screenFrame: NSRect
         let backingScaleFactor: CGFloat
         let cursorScreen: NSPoint
@@ -88,6 +92,7 @@ final class HoverCalibrationLogger {
              isMulliganDone: Bool,
              windowFrame: NSRect,
              windowFrameSource: String = "ax_cached",
+             windowFrameAgeMs: Int? = nil,
              screenFrame: NSRect,
              backingScaleFactor: CGFloat,
              cursorScreen: NSPoint,
@@ -106,6 +111,7 @@ final class HoverCalibrationLogger {
             self.isMulliganDone = isMulliganDone
             self.windowFrame = windowFrame
             self.windowFrameSource = windowFrameSource
+            self.windowFrameAgeMs = windowFrameAgeMs
             self.screenFrame = screenFrame
             self.backingScaleFactor = backingScaleFactor
             self.cursorScreen = cursorScreen
@@ -139,6 +145,7 @@ final class HoverCalibrationLogger {
         let isMulliganDone: Bool
         let windowFrame: RectPayload
         let windowFrameSource: String
+        let windowFrameAgeMs: Int?
         let screenFrame: RectPayload
         let backingScaleFactor: Double
         let cursorScreen: PointPayload
@@ -288,6 +295,7 @@ final class HoverCalibrationLogger {
             isMulliganDone: sample.isMulliganDone,
             windowFrame: RectPayload(sample.windowFrame),
             windowFrameSource: sample.windowFrameSource,
+            windowFrameAgeMs: sample.windowFrameAgeMs,
             screenFrame: RectPayload(sample.screenFrame),
             backingScaleFactor: Double(sample.backingScaleFactor),
             cursorScreen: PointPayload(sample.cursorScreen),

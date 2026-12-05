@@ -24,6 +24,10 @@ struct SizeHelper {
         private var _windowId: CGWindowID?
         private var _screenRect = NSRect()
         private var _fullscreen = false
+        // Fork: monotonic time (systemUptime) at which reload() last published a
+        // frame. Game polls reload() every 2.5s, so readers of `frame` can tell how
+        // stale it may be (hover calibration samples record it as windowFrameAgeMs).
+        private var _frameRefreshUptime: TimeInterval?
 
         private var cachedAppPid: pid_t?
         private var cachedAppRef: AXUIElement?
@@ -152,6 +156,7 @@ struct SizeHelper {
                     }
                     if let newFrame {
                         _frame = newFrame
+                        _frameRefreshUptime = ProcessInfo.processInfo.systemUptime
                     }
                 }
             }
@@ -187,6 +192,15 @@ struct SizeHelper {
 
         func isFullscreen() -> Bool {
             return lock.around { _fullscreen }
+        }
+
+        /// Milliseconds since reload() last published `frame`, or nil before the
+        /// first successful read. O(1), safe on main.
+        func frameAgeMs(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int? {
+            guard let refreshed = lock.around({ _frameRefreshUptime }) else {
+                return nil
+            }
+            return Int(max(0, now - refreshed) * 1000)
         }
 
         var frame: NSRect {

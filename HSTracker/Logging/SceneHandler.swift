@@ -128,7 +128,10 @@ class SceneHandler {
             Watchers.assembleStateWatcher.run()
             Watchers.baconWatcher.run()
             Watchers.playZoneWatcher.run()
-            if from == .bacon {
+            // Entered from the BG lobby, or a BG match already known by the time the
+            // scene settles (spectating / reconnecting from another scene, where the
+            // cacheGameType retry may have succeeded before the scene was .gameplay).
+            if from == .bacon || game.isBattlegroundsMatch() {
                 Watchers.choicesWatcher.run()
                 Watchers.specialShopChoicesStateWatcher.run()
                 Watchers.mulliganTooltipWatcher.run()

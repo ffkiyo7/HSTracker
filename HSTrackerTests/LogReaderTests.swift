@@ -122,6 +122,7 @@ class LogReaderTests: HSTrackerTests {
             isGameInForeground: true,
             isMulliganDone: true,
             windowFrame: windowFrame,
+            windowFrameAgeMs: 1234,
             screenFrame: screenFrame,
             backingScaleFactor: 2.0,
             cursorScreen: NSPoint(x: windowFrame.minX, y: windowFrame.maxY),
@@ -197,6 +198,7 @@ class LogReaderTests: HSTrackerTests {
         XCTAssertEqual(enterObj["isGameInForeground"] as? Bool, true)
         XCTAssertEqual(enterObj["isMulliganDone"] as? Bool, true)
         XCTAssertEqual(enterObj["windowFrameSource"] as? String, "ax_cached")
+        XCTAssertEqual(enterObj["windowFrameAgeMs"] as? Int, 1234)
         XCTAssertEqual(enterObj["backingScaleFactor"] as? Double, 2.0)
         XCTAssertEqual(enterObj["normX"] as? Double ?? -1, 0.0, accuracy: 1e-6)
         XCTAssertEqual(enterObj["normY"] as? Double ?? -1, 0.0, accuracy: 1e-6)
@@ -213,6 +215,7 @@ class LogReaderTests: HSTrackerTests {
             JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any]
         )
         XCTAssertEqual(leaveObj["event"] as? String, "leave")
+        XCTAssertNil(leaveObj["windowFrameAgeMs"], "nil frame age is omitted from the JSONL line")
         XCTAssertEqual(leaveObj["normX"] as? Double ?? -1, 1.0, accuracy: 1e-6)
         XCTAssertEqual(leaveObj["normY"] as? Double ?? -1, 1.0, accuracy: 1e-6)
         XCTAssertEqual(leaveObj["cardId"] as? String, "")
@@ -320,6 +323,17 @@ class LogReaderTests: HSTrackerTests {
             try String(contentsOf: dstPower, encoding: .utf8),
             "power-v1\npower-v2-appended\n"
         )
+
+        // After the replaceItemAt update, the source mtime must have been carried over:
+        // archiving again without a source change skips (same inode, no rewrite).
+        let srcPowerMtime = try fm.attributesOfItem(atPath: sessionSrc.appendingPathComponent("Power.log").path)[.modificationDate] as? Date
+        let dstPowerMtime = try fm.attributesOfItem(atPath: dstPower.path)[.modificationDate] as? Date
+        XCTAssertEqual(srcPowerMtime, dstPowerMtime, "replaceItemAt must keep the source mtime on the archive")
+        let inodeAfterReplace = (try fm.attributesOfItem(atPath: dstPower.path)[.systemFileNumber] as? NSNumber)?.uint64Value
+        archiver.archiveSessionSync(logPath: sessionSrc.path)
+        let inodeAfterSecondPass = (try fm.attributesOfItem(atPath: dstPower.path)[.systemFileNumber] as? NSNumber)?.uint64Value
+        XCTAssertEqual(inodeAfterReplace, inodeAfterSecondPass,
+                       "A second pass after replaceItemAt must skip without rewriting")
     }
 
     func testLogArchiverProtectsMainArchiveOnTruncateAndReusesPostTruncateFile() throws {
@@ -363,11 +377,23 @@ class LogReaderTests: HSTrackerTests {
         XCTAssertEqual(archivedFiles, ["Power.log", "Power.post-truncate.log"],
                        "Must reuse single fixed Power.post-truncate.log rather than spawning timestamped files")
 
+        // Keep appending after the truncate until the source outgrows the main archive:
+        // the main archive keeps the pre-truncate log, the post-truncate file follows.
+        let postV3 = postV2 + String(repeating: "D 18:12:00.0000000 GameState.DebugPrintPower() - regrown line\n", count: 60)
+        XCTAssertGreaterThan(postV3.utf8.count, largeContent.utf8.count)
+        try postV3.write(to: srcPower, atomically: true, encoding: .utf8)
+        archiver.archiveSessionSync(logPath: sessionSrc.path)
+        XCTAssertEqual(try String(contentsOf: dstPower, encoding: .utf8), largeContent,
+                       "A source regrown past the main archive must not overwrite the pre-truncate log")
+        XCTAssertEqual(try String(contentsOf: postTruncate, encoding: .utf8), postV3)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: sessionDst.path).sorted(),
+                       ["Power.log", "Power.post-truncate.log"])
+
         // Truncate to 0 bytes -> neither main nor existing .post-truncate.log is wiped.
         try "".write(to: srcPower, atomically: true, encoding: .utf8)
         archiver.archiveSessionSync(logPath: sessionSrc.path)
         XCTAssertEqual(try String(contentsOf: dstPower, encoding: .utf8), largeContent)
-        XCTAssertEqual(try String(contentsOf: postTruncate, encoding: .utf8), postV2)
+        XCTAssertEqual(try String(contentsOf: postTruncate, encoding: .utf8), postV3)
     }
 
     func testLogReaderPreDeleteAndPreTruncateSyncArchiveHooks() throws {

@@ -366,10 +366,22 @@ class CardTooltipTests: HSTrackerTests {
         let networkQueue = DispatchQueue(label: "test.scheduler.network", attributes: .concurrent)
         let dummyImage = makeDummyImage()
 
+        // Disk reads are held until every request has been submitted, so the 10
+        // same-key requests always find the first one's entry still in flight
+        // (otherwise a late submitter could arrive after it completed).
+        let submitGate = NSCondition()
+        var allSubmitted = false
+
         let scheduler = ImageLoadScheduler(
             maxConcurrentDiskReads: 6,
             maxConcurrentDownloads: 4,
             diskReader: { request in
+                submitGate.lock()
+                while !allSubmitted {
+                    submitGate.wait()
+                }
+                submitGate.unlock()
+
                 metricsLock.lock()
                 currentDisk += 1
                 peakDisk = max(peakDisk, currentDisk)
@@ -446,6 +458,12 @@ class CardTooltipTests: HSTrackerTests {
             }
         }
 
+        XCTAssertEqual(submitGroup.wait(timeout: .now() + 5), .success)
+        submitGate.lock()
+        allSubmitted = true
+        submitGate.broadcast()
+        submitGate.unlock()
+
         wait(for: [allDone], timeout: 15.0)
 
         XCTAssertLessThanOrEqual(peakDisk, 6, "In-flight disk reads must stay <= 6")
@@ -513,6 +531,99 @@ class CardTooltipTests: HSTrackerTests {
         XCTAssertGreaterThanOrEqual(bulkCompletedWhenInteractiveFinished, 0)
         XCTAssertLessThan(bulkCompletedWhenInteractiveFinished, 15,
                           "Interactive request must jump ahead of queued bulk tasks (bulkCompleted=\(bulkCompletedWhenInteractiveFinished))")
+    }
+
+    func testImageLoadSchedulerPromotesQueuedBulkKeyOnInteractiveRequest() {
+        let gateCondition = NSCondition()
+        var gateOpen = false
+        let orderLock = NSLock()
+        var diskOrder: [String] = []
+        var completionOrder: [String] = []
+        var downloadCount = 0
+        let dummyImage = makeDummyImage()
+
+        let blockerStarted = expectation(description: "the single disk slot is occupied")
+
+        // One disk slot, held by BLOCK, so everything after it stays queued.
+        let scheduler = ImageLoadScheduler(
+            maxConcurrentDiskReads: 1,
+            maxConcurrentDownloads: 1,
+            diskReader: { request in
+                if request.key == "BLOCK" {
+                    blockerStarted.fulfill()
+                    gateCondition.lock()
+                    while !gateOpen {
+                        gateCondition.wait()
+                    }
+                    gateCondition.unlock()
+                }
+                orderLock.lock()
+                diskOrder.append(request.key)
+                orderLock.unlock()
+                return dummyImage
+            },
+            downloader: { _, completion in
+                orderLock.lock()
+                downloadCount += 1
+                orderLock.unlock()
+                completion(ImageDownloadResult(image: dummyImage, data: nil, statusCode: 200, error: nil))
+                return nil
+            },
+            completionDelivery: { image, completion in
+                completion(image)
+            }
+        )
+
+        let allDone = expectation(description: "every waiter completes")
+        allDone.expectedFulfillmentCount = 1 + 1 + 10 + 1
+
+        func record(_ name: String) -> (NSImage?) -> Void {
+            return { image in
+                XCTAssertNotNil(image, "\(name) must receive the image")
+                orderLock.lock()
+                completionOrder.append(name)
+                orderLock.unlock()
+                allDone.fulfill()
+            }
+        }
+
+        scheduler.load(makeSchedulerRequest(key: "BLOCK", priority: .bulk), completion: record("BLOCK"))
+        wait(for: [blockerStarted], timeout: 5.0)
+
+        // TARGET is the oldest queued bulk key, so bulk LIFO alone would run it last.
+        scheduler.load(makeSchedulerRequest(key: "TARGET", priority: .bulk), completion: record("TARGET-bulk"))
+        for i in 0..<10 {
+            scheduler.load(makeSchedulerRequest(key: "BULK_\(i)", priority: .bulk), completion: record("BULK_\(i)"))
+        }
+        // A hover asks for the same key interactively: the queued entry is promoted
+        // and the new waiter joins it instead of starting a second read.
+        scheduler.load(makeSchedulerRequest(key: "TARGET", priority: .interactive),
+                       completion: record("TARGET-interactive"))
+
+        gateCondition.lock()
+        gateOpen = true
+        gateCondition.broadcast()
+        gateCondition.unlock()
+
+        wait(for: [allDone], timeout: 10.0)
+
+        orderLock.lock()
+        let disk = diskOrder
+        let completed = completionOrder
+        let downloads = downloadCount
+        orderLock.unlock()
+
+        XCTAssertEqual(disk.first, "BLOCK")
+        XCTAssertEqual(disk.dropFirst().first, "TARGET",
+                       "The promoted key must be read right after the slot frees, ahead of every queued bulk key: \(disk)")
+        XCTAssertEqual(disk.filter { $0 == "TARGET" }.count, 1, "Promotion must not add a second read")
+        XCTAssertEqual(disk.count, 12)
+        XCTAssertEqual(downloads, 0)
+        // Both waiters of the coalesced key are served by that single read. Completion
+        // order is not asserted: the scheduler launches the next queued read before it
+        // delivers, so one bulk completion may legitimately interleave with them.
+        XCTAssertTrue(completed.contains("TARGET-bulk"))
+        XCTAssertTrue(completed.contains("TARGET-interactive"))
     }
 
     func testImageLoadSchedulerCancelPreventsQueuedBulkExecution() {

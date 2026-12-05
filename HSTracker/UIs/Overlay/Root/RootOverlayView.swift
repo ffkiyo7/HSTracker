@@ -681,24 +681,29 @@ private struct LegacyOpacityMaskModifier: ViewModifier {
 // DiscoveryGuidesTooltipTrigger). Hosted in a sibling `PassthroughHostingView`
 // above `maskedContainer` with the exact same `rootOverlayCanvas` coordinate space
 // and 1080-reference scale transform as `RootOverlayView`.
+//
+// Only `battlegroundsDiscoveryGuides` is observed here, so outside a hovered BG
+// trinket/quest tooltip (every constructed match) the root view model's
+// @Published traffic never re-evaluates this layer; the subtree that does need
+// `hoveredRegionIds` only exists while there is a trigger.
 struct RootOverlayUnmaskedView: View {
-    @ObservedObject var viewModel: RootOverlayViewModel
+    let viewModel: RootOverlayViewModel
+    @ObservedObject var discoveryGuides: BattlegroundsDiscoveryGuidesViewModel
+
+    init(viewModel: RootOverlayViewModel) {
+        self.viewModel = viewModel
+        self.discoveryGuides = viewModel.battlegroundsDiscoveryGuides
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            if RootOverlayView.isUsableCanvas(geometry.size) {
+            if discoveryGuides.trigger != nil, RootOverlayView.isUsableCanvas(geometry.size) {
                 let scale = geometry.size.height / 1080
                 let canvasWidth = scale > 0 ? geometry.size.width / scale : geometry.size.width
-                BattlegroundsDiscoveryGuideTriggerView(
-                    discoveryGuides: viewModel.battlegroundsDiscoveryGuides,
-                    trinketGuides: viewModel.battlegroundsTrinketGuides,
-                    questGuides: viewModel.battlegroundsQuestGuides,
-                    canvasWidth: canvasWidth,
-                    hoveredRegions: viewModel.hoveredRegionIds
-                )
-                .frame(width: canvasWidth, height: 1080)
-                .scaleEffect(scale, anchor: .center)
-                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                RootOverlayUnmaskedTriggerView(viewModel: viewModel, canvasWidth: canvasWidth)
+                    .frame(width: canvasWidth, height: 1080)
+                    .scaleEffect(scale, anchor: .center)
+                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
             }
         }
         .coordinateSpace(name: "rootOverlayCanvas")
@@ -707,5 +712,22 @@ struct RootOverlayUnmaskedView: View {
                 viewModel.discoveryGuideHoverRegions = regions
             }
         }
+    }
+}
+
+// The live part of `RootOverlayUnmaskedView`, mounted only while a discovery guide
+// trigger exists: it is the one that needs `hoveredRegionIds` from the root model.
+private struct RootOverlayUnmaskedTriggerView: View {
+    @ObservedObject var viewModel: RootOverlayViewModel
+    let canvasWidth: CGFloat
+
+    var body: some View {
+        BattlegroundsDiscoveryGuideTriggerView(
+            discoveryGuides: viewModel.battlegroundsDiscoveryGuides,
+            trinketGuides: viewModel.battlegroundsTrinketGuides,
+            questGuides: viewModel.battlegroundsQuestGuides,
+            canvasWidth: canvasWidth,
+            hoveredRegions: viewModel.hoveredRegionIds
+        )
     }
 }

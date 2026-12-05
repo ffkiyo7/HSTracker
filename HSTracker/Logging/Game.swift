@@ -5629,6 +5629,7 @@ class Game: NSObject, PowerEventHandler {
 
             if self.isTraditionalHearthstoneMatch && !self.cachedIsSpectator {
                 let windowFrame = SizeHelper.hearthstoneWindow.frame
+                let windowFrameAgeMs = SizeHelper.hearthstoneWindow.frameAgeMs()
                 let isFullscreen = SizeHelper.hearthstoneWindow.isFullscreen()
                 let cursorScreen = NSEvent.mouseLocation
                 let windowCenter = NSPoint(x: windowFrame.midX, y: windowFrame.midY)
@@ -5637,8 +5638,9 @@ class Game: NSObject, PowerEventHandler {
                     ?? NSScreen.screens.first
                 let screenFrame = screen?.frame ?? SizeHelper.hearthstoneWindow.screenRect
                 let backingScaleFactor = screen?.backingScaleFactor ?? 1.0
-                let gameEntity = (self.entities[1]?.name == "GameEntity") ? self.entities[1] : self.gameEntity
-                let step = gameEntity?[.step] ?? 0
+                // GameEntity is always entity 1; read it directly (O(1)) rather than
+                // falling back to `gameEntity`, which scans every entity.
+                let step = self.entities[1]?[.step] ?? 0
                 let isMulliganDone = step >= Step.main_ready.rawValue
                 let boardOverlay = self.windowManager.rootOverlay?.viewModel.boardOverlay
                 let playerBoardCount = boardOverlay?.playerMinions.filter(\.isShown).count ?? 0
@@ -5653,6 +5655,7 @@ class Game: NSObject, PowerEventHandler {
                         isMulliganDone: isMulliganDone,
                         windowFrame: windowFrame,
                         windowFrameSource: "ax_cached",
+                        windowFrameAgeMs: windowFrameAgeMs,
                         screenFrame: screenFrame,
                         backingScaleFactor: backingScaleFactor,
                         cursorScreen: cursorScreen,
