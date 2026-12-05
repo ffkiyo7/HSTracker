@@ -6,6 +6,7 @@
 //  Copyright © 2026 Benjamin Michotte. All rights reserved.
 //
 
+import SwiftUI
 import XCTest
 @testable import HSTracker
 
@@ -192,5 +193,481 @@ class CardTooltipTests: HSTrackerTests {
         settle(0.5)
 
         XCTAssertEqual(CardTooltipPanel.shared.currentCardId, "BG19_010")
+    }
+
+    // MARK: - DiskCacheTrimmer (P0 Pkg 2)
+
+    func testDiskCacheTrimmerDefaultDirectoriesExcludeTiles() {
+        let managed = DiskCacheTrimmer.defaultManagedDirectories.map {
+            $0.resolvingSymlinksInPath().standardizedFileURL
+        }
+        let expected = [Paths.cards, Paths.cardsBG, Paths.arts, Paths.heroes].map {
+            $0.resolvingSymlinksInPath().standardizedFileURL
+        }
+        let tiles = Paths.tiles.resolvingSymlinksInPath().standardizedFileURL
+
+        XCTAssertEqual(Set(managed), Set(expected))
+        XCTAssertFalse(managed.contains(tiles), "Paths.tiles must not be managed by DiskCacheTrimmer")
+    }
+
+    func testDiskCacheTrimmerEvictsOldestToLowWatermarkAndSkipsHiddenOrTempFiles() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HSTrackerDiskCacheTrimmerTests-\(UUID().uuidString)", isDirectory: true)
+        let cardsDir = tempRoot.appendingPathComponent("cards", isDirectory: true)
+        let artsDir = tempRoot.appendingPathComponent("arts", isDirectory: true)
+        let tilesDir = tempRoot.appendingPathComponent("tiles", isDirectory: true)
+        try FileManager.default.createDirectory(at: cardsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: artsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tilesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let payload = Data(repeating: 0xAB, count: 1_000)
+
+        // Write 15 image files across cards/ (.jpg) and arts/ (.png) = 15,000 bytes (> 10,000 limit).
+        var imageURLs: [URL] = []
+        for idx in 0..<15 {
+            let dir = idx % 2 == 0 ? cardsDir : artsDir
+            let ext = idx % 2 == 0 ? "jpg" : "png"
+            let url = dir.appendingPathComponent(String(format: "card_%02d.%@", idx, ext))
+            try payload.write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: baseDate.addingTimeInterval(TimeInterval(idx * 60))],
+                                                  ofItemAtPath: url.path)
+            imageURLs.append(url)
+        }
+
+        // Hidden file and non-image temp file inside managed dirs must be skipped.
+        let hiddenFile = cardsDir.appendingPathComponent(".DS_Store.jpg")
+        let tempAtomicFile = cardsDir.appendingPathComponent("card_tmp.jpg.atomic")
+        let unmanagedTile = tilesDir.appendingPathComponent("tile_00.jpg")
+        try Data(repeating: 0xCD, count: 5_000).write(to: hiddenFile)
+        try Data(repeating: 0xEF, count: 5_000).write(to: tempAtomicFile)
+        try Data(repeating: 0x11, count: 5_000).write(to: unmanagedTile)
+        try FileManager.default.setAttributes([.modificationDate: baseDate.addingTimeInterval(-3600)],
+                                              ofItemAtPath: hiddenFile.path)
+        try FileManager.default.setAttributes([.modificationDate: baseDate.addingTimeInterval(-3600)],
+                                              ofItemAtPath: tempAtomicFile.path)
+        try FileManager.default.setAttributes([.modificationDate: baseDate.addingTimeInterval(-3600)],
+                                              ofItemAtPath: unmanagedTile.path)
+
+        let trimmer = DiskCacheTrimmer(managedDirectories: [cardsDir, artsDir],
+                                       limitBytesProvider: { 10_000 })
+        let result = trimmer.trimSync()
+
+        XCTAssertEqual(result.scannedFiles, 15)
+        XCTAssertEqual(result.bytesBefore, 15_000)
+        XCTAssertLessThanOrEqual(result.bytesAfter, 8_500, "Must trim down to <= 85% low watermark")
+        XCTAssertEqual(result.bytesAfter, 8_000)
+        XCTAssertEqual(result.deletedFiles, 7)
+
+        // Oldest 7 files removed, newest 8 files kept.
+        for idx in 0..<7 {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: imageURLs[idx].path),
+                           "Expected oldest file \(idx) to be evicted")
+        }
+        for idx in 7..<15 {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: imageURLs[idx].path),
+                          "Expected newer file \(idx) to be preserved")
+        }
+
+        // Hidden, temp, and unmanaged tiles files remain untouched.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: hiddenFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempAtomicFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unmanagedTile.path))
+
+        // Running again while under limit performs zero deletions.
+        let secondResult = trimmer.trimSync()
+        XCTAssertEqual(secondResult.deletedFiles, 0)
+        XCTAssertEqual(secondResult.bytesAfter, 8_000)
+    }
+
+    func testDiskCacheTrimmerTouchIfStaleAndWriteThresholdAndLimitClamp() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HSTrackerDiskCacheTrimmerTouchTests-\(UUID().uuidString)", isDirectory: true)
+        let cardsDir = tempRoot.appendingPathComponent("cards", isDirectory: true)
+        try FileManager.default.createDirectory(at: cardsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let now = Date()
+        let staleDate = now.addingTimeInterval(-7200)
+        let freshDate = now.addingTimeInterval(-600)
+
+        let staleURL = cardsDir.appendingPathComponent("stale.jpg")
+        let freshURL = cardsDir.appendingPathComponent("fresh.jpg")
+        try Data(repeating: 1, count: 600).write(to: staleURL)
+        try Data(repeating: 2, count: 600).write(to: freshURL)
+        try FileManager.default.setAttributes([.modificationDate: staleDate], ofItemAtPath: staleURL.path)
+        try FileManager.default.setAttributes([.modificationDate: freshDate], ofItemAtPath: freshURL.path)
+
+        let trimmer = DiskCacheTrimmer(managedDirectories: [cardsDir],
+                                       limitBytesProvider: { 1_000 },
+                                       writeBytesThreshold: 1_000,
+                                       writeCountThreshold: 20,
+                                       touchStaleInterval: 3600)
+
+        trimmer.touchIfStale(fileURL: staleURL, now: now)
+        trimmer.touchIfStale(fileURL: freshURL, now: now)
+        trimmer.waitForPendingWork()
+
+        let updatedStaleDate = try FileManager.default.attributesOfItem(atPath: staleURL.path)[.modificationDate] as? Date
+        let updatedFreshDate = try FileManager.default.attributesOfItem(atPath: freshURL.path)[.modificationDate] as? Date
+        XCTAssertNotNil(updatedStaleDate)
+        XCTAssertNotNil(updatedFreshDate)
+        XCTAssertLessThan(abs(updatedStaleDate!.timeIntervalSince(now)), 5.0)
+        XCTAssertLessThan(abs(updatedFreshDate!.timeIntervalSince(freshDate)), 5.0)
+
+        // Trigger async trim via byte threshold (600 + 600 >= 1,000), evicting the now-older freshURL.
+        trimmer.recordWrite(fileURL: staleURL, byteCount: 600)
+        trimmer.recordWrite(fileURL: freshURL, byteCount: 600)
+        trimmer.waitForPendingWork()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staleURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: freshURL.path))
+
+        // Settings minimum clamp (max(10, ...)).
+        let previousValue = UserDefaults.standard.object(forKey: Settings.image_disk_cache_limit_mb)
+        defer {
+            if let previousValue {
+                UserDefaults.standard.set(previousValue, forKey: Settings.image_disk_cache_limit_mb)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Settings.image_disk_cache_limit_mb)
+            }
+        }
+        UserDefaults.standard.set(1, forKey: Settings.image_disk_cache_limit_mb)
+        XCTAssertEqual(Settings.effectiveImageDiskCacheLimitBytes, 10 * 1024 * 1024)
+    }
+
+    // MARK: - ImageLoadScheduler (P0 Pkg 2)
+
+    private func makeDummyImage() -> NSImage {
+        NSImage(size: NSSize(width: 2, height: 2))
+    }
+
+    private func makeSchedulerRequest(key: String, priority: ImageLoadPriority) -> ImageLoadScheduler.Request {
+        ImageLoadScheduler.Request(
+            key: key,
+            type: .cardArt,
+            cardId: key,
+            lang: "enUS",
+            diskPath: URL(fileURLWithPath: "/tmp/\(key).jpg"),
+            remoteURL: URL(string: "https://example.invalid/\(key).png"),
+            priority: priority
+        )
+    }
+
+    func testImageLoadSchedulerBoundsConcurrencyAndCoalescesSameKey() {
+        let metricsLock = NSLock()
+        var currentDisk = 0
+        var peakDisk = 0
+        var currentNetwork = 0
+        var peakNetwork = 0
+        var diskReadCounts: [String: Int] = [:]
+        var downloadCounts: [String: Int] = [:]
+
+        let networkQueue = DispatchQueue(label: "test.scheduler.network", attributes: .concurrent)
+        let dummyImage = makeDummyImage()
+
+        let scheduler = ImageLoadScheduler(
+            maxConcurrentDiskReads: 6,
+            maxConcurrentDownloads: 4,
+            diskReader: { request in
+                metricsLock.lock()
+                currentDisk += 1
+                peakDisk = max(peakDisk, currentDisk)
+                diskReadCounts[request.key, default: 0] += 1
+                metricsLock.unlock()
+
+                Thread.sleep(forTimeInterval: 0.015)
+
+                metricsLock.lock()
+                currentDisk -= 1
+                metricsLock.unlock()
+                return nil
+            },
+            downloader: { request, completion in
+                metricsLock.lock()
+                currentNetwork += 1
+                peakNetwork = max(peakNetwork, currentNetwork)
+                downloadCounts[request.key, default: 0] += 1
+                metricsLock.unlock()
+
+                networkQueue.asyncAfter(deadline: .now() + 0.02) {
+                    metricsLock.lock()
+                    currentNetwork -= 1
+                    metricsLock.unlock()
+                    completion(ImageDownloadResult(image: dummyImage, data: nil, statusCode: 200, error: nil))
+                }
+                return nil
+            },
+            completionDelivery: { image, completion in
+                completion(image)
+            }
+        )
+
+        let totalRequests = 60
+        let allDone = expectation(description: "all 60 requests complete")
+        allDone.expectedFulfillmentCount = totalRequests
+
+        var coalescedImagesReceived = 0
+        var distinctImagesReceived = 0
+
+        let submitGroup = DispatchGroup()
+        let submitQueue = DispatchQueue(label: "test.scheduler.submit", attributes: .concurrent)
+
+        // 10 identical-key requests + 50 distinct-key requests submitted concurrently.
+        for i in 0..<10 {
+            submitGroup.enter()
+            submitQueue.async {
+                let request = self.makeSchedulerRequest(key: "COALESCED_KEY", priority: i == 9 ? .interactive : .bulk)
+                scheduler.load(request) { image in
+                    if image != nil {
+                        metricsLock.lock()
+                        coalescedImagesReceived += 1
+                        metricsLock.unlock()
+                    }
+                    allDone.fulfill()
+                }
+                submitGroup.leave()
+            }
+        }
+
+        for i in 0..<50 {
+            submitGroup.enter()
+            submitQueue.async {
+                let request = self.makeSchedulerRequest(key: "DISTINCT_\(i)", priority: .bulk)
+                scheduler.load(request) { image in
+                    if image != nil {
+                        metricsLock.lock()
+                        distinctImagesReceived += 1
+                        metricsLock.unlock()
+                    }
+                    allDone.fulfill()
+                }
+                submitGroup.leave()
+            }
+        }
+
+        wait(for: [allDone], timeout: 15.0)
+
+        XCTAssertLessThanOrEqual(peakDisk, 6, "In-flight disk reads must stay <= 6")
+        XCTAssertGreaterThan(peakDisk, 1)
+        XCTAssertLessThanOrEqual(peakNetwork, 4, "In-flight network downloads must stay <= 4")
+        XCTAssertGreaterThan(peakNetwork, 1)
+        XCTAssertEqual(diskReadCounts["COALESCED_KEY"], 1, "Same key must only trigger 1 disk read")
+        XCTAssertEqual(downloadCounts["COALESCED_KEY"], 1, "Same key must only trigger 1 download")
+        XCTAssertEqual(coalescedImagesReceived, 10, "All 10 coalesced waiters must receive the image")
+        XCTAssertEqual(distinctImagesReceived, 50)
+    }
+
+    func testImageLoadSchedulerInteractivePreemptsBulkWithoutHeadOfLineBlocking() {
+        let stateLock = NSLock()
+        var completedBulkCount = 0
+        var bulkCompletedWhenInteractiveFinished = -1
+        let networkQueue = DispatchQueue(label: "test.scheduler.priority.network", attributes: .concurrent)
+        let dummyImage = makeDummyImage()
+
+        let scheduler = ImageLoadScheduler(
+            maxConcurrentDiskReads: 6,
+            maxConcurrentDownloads: 4,
+            diskReader: { request in
+                if request.key.hasPrefix("BULK_") {
+                    Thread.sleep(forTimeInterval: 0.04)
+                } else {
+                    Thread.sleep(forTimeInterval: 0.005)
+                }
+                return nil
+            },
+            downloader: { request, completion in
+                let delay: TimeInterval = request.key.hasPrefix("BULK_") ? 0.06 : 0.005
+                networkQueue.asyncAfter(deadline: .now() + delay) {
+                    completion(ImageDownloadResult(image: dummyImage, data: nil, statusCode: 200, error: nil))
+                }
+                return nil
+            },
+            completionDelivery: { image, completion in
+                completion(image)
+            }
+        )
+
+        let interactiveDone = expectation(description: "interactive finishes early")
+        let allBulkDone = expectation(description: "all 30 bulk finish")
+        allBulkDone.expectedFulfillmentCount = 30
+
+        for i in 0..<30 {
+            scheduler.load(makeSchedulerRequest(key: "BULK_\(i)", priority: .bulk)) { _ in
+                stateLock.lock()
+                completedBulkCount += 1
+                stateLock.unlock()
+                allBulkDone.fulfill()
+            }
+        }
+
+        scheduler.load(makeSchedulerRequest(key: "INTERACTIVE_HOVER", priority: .interactive)) { image in
+            XCTAssertNotNil(image)
+            stateLock.lock()
+            bulkCompletedWhenInteractiveFinished = completedBulkCount
+            stateLock.unlock()
+            interactiveDone.fulfill()
+        }
+
+        wait(for: [interactiveDone, allBulkDone], timeout: 15.0)
+        XCTAssertGreaterThanOrEqual(bulkCompletedWhenInteractiveFinished, 0)
+        XCTAssertLessThan(bulkCompletedWhenInteractiveFinished, 15,
+                          "Interactive request must jump ahead of queued bulk tasks (bulkCompleted=\(bulkCompletedWhenInteractiveFinished))")
+    }
+
+    func testImageLoadSchedulerCancelPreventsQueuedBulkExecution() {
+        let gateCondition = NSCondition()
+        var gateOpen = false
+        let startedLock = NSLock()
+        var startedDiskKeys: [String] = []
+        var startedNetworkKeys: [String] = []
+        var cancelledCallbackInvoked = false
+        let dummyImage = makeDummyImage()
+
+        let sixInFlight = expectation(description: "6 blocking disk reads started")
+        sixInFlight.expectedFulfillmentCount = 6
+
+        let scheduler = ImageLoadScheduler(
+            maxConcurrentDiskReads: 6,
+            maxConcurrentDownloads: 4,
+            diskReader: { request in
+                startedLock.lock()
+                startedDiskKeys.append(request.key)
+                startedLock.unlock()
+
+                if request.key.hasPrefix("BLOCK_") {
+                    sixInFlight.fulfill()
+                    gateCondition.lock()
+                    while !gateOpen {
+                        gateCondition.wait()
+                    }
+                    gateCondition.unlock()
+                    return dummyImage
+                }
+                return nil
+            },
+            downloader: { request, completion in
+                startedLock.lock()
+                startedNetworkKeys.append(request.key)
+                startedLock.unlock()
+                completion(ImageDownloadResult(image: dummyImage, data: nil, statusCode: 200, error: nil))
+                return nil
+            },
+            completionDelivery: { image, completion in
+                completion(image)
+            }
+        )
+
+        let blockersDone = expectation(description: "6 blockers finish")
+        blockersDone.expectedFulfillmentCount = 6
+
+        for i in 0..<6 {
+            scheduler.load(makeSchedulerRequest(key: "BLOCK_\(i)", priority: .bulk)) { _ in
+                blockersDone.fulfill()
+            }
+        }
+
+        // Wait until all 6 disk slots are occupied so subsequent bulk items stay queued.
+        wait(for: [sixInFlight], timeout: 5.0)
+
+        var tokens: [ImageLoadToken] = []
+        for i in 0..<10 {
+            let token = scheduler.load(makeSchedulerRequest(key: "CANCELLED_\(i)", priority: .bulk)) { _ in
+                startedLock.lock()
+                cancelledCallbackInvoked = true
+                startedLock.unlock()
+            }
+            tokens.append(token)
+        }
+
+        for token in tokens {
+            token.cancel()
+        }
+
+        gateCondition.lock()
+        gateOpen = true
+        gateCondition.broadcast()
+        gateCondition.unlock()
+
+        wait(for: [blockersDone], timeout: 5.0)
+        settle(0.1)
+
+        startedLock.lock()
+        let diskKeys = startedDiskKeys
+        let netKeys = startedNetworkKeys
+        let callbackFired = cancelledCallbackInvoked
+        startedLock.unlock()
+
+        XCTAssertFalse(callbackFired, "Cancelled callbacks must not fire")
+        XCTAssertTrue(diskKeys.allSatisfy { !$0.hasPrefix("CANCELLED_") },
+                      "Cancelled queued bulk tasks must not trigger disk reads: \(diskKeys)")
+        XCTAssertTrue(netKeys.isEmpty, "Cancelled queued bulk tasks must not trigger downloads: \(netKeys)")
+    }
+
+    // MARK: - RelatedCardsBrowserPanel Lazy Loading (P0 Pkg 2)
+
+    func testRelatedCardsBrowserLargePoolLazyLoadsOnlyVisibleCards() {
+        var cards: [Card] = []
+        cards.reserveCapacity(3_500)
+        for i in 0..<3_500 {
+            let card = Card()
+            card.id = "LAZY_POOL_CARD_\(i)"
+            card.name = "Pool Card \(i)"
+            card.cost = i % 11
+            card.type = .minion
+            cards.append(card)
+        }
+
+        let viewModel = RelatedCardsBrowserViewModel()
+        viewModel.reset(cardName: "Huge Pool", cards: cards)
+        viewModel.useCardTiles = false
+
+        let countLock = NSLock()
+        var loadCallCount = 0
+        let dummyImage = makeDummyImage()
+
+        let countingLoader = RelatedCardsBrowserImageLoader(
+            cachedImage: { _ in nil },
+            loadImage: { _, completion in
+                countLock.lock()
+                loadCallCount += 1
+                countLock.unlock()
+                DispatchQueue.main.async {
+                    completion(dummyImage)
+                }
+                return ImageLoadToken { _ in }
+            }
+        )
+
+        let contentView = RelatedCardsBrowserContentView(viewModel: viewModel, imageLoader: countingLoader)
+        let hostingView = NSHostingView(rootView: contentView)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 350, height: 480)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 350, height: 480),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.alphaValue = 0
+        window.contentView = hostingView
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+
+        let deadline = Date().addingTimeInterval(0.6)
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+
+        countLock.lock()
+        let finalLoads = loadCallCount
+        countLock.unlock()
+
+        XCTAssertGreaterThan(finalLoads, 0, "Visible viewport cells should trigger lazy image loads")
+        XCTAssertLessThan(finalLoads, 50,
+                          "LazyVGrid with 3,500 cards in a 350x480 window must load < 50 cards (loaded \(finalLoads))")
     }
 }

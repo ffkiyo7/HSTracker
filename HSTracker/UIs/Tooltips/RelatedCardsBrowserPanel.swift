@@ -227,6 +227,104 @@ private struct RelatedCardsBrowserHoverView: NSViewRepresentable {
     }
 }
 
+struct RelatedCardsBrowserImageLoader {
+    let cachedImage: (Card) -> NSImage?
+    let loadImage: (Card, @escaping (NSImage?) -> Void) -> ImageLoadToken?
+
+    static let live = RelatedCardsBrowserImageLoader(
+        cachedImage: { card in
+            if card.baconCard {
+                return ImageUtils.cachedCardArtBG(cardId: card.id, baconTriple: false)
+            } else {
+                return ImageUtils.cachedCardArt(cardId: card.id)
+            }
+        },
+        loadImage: { card, completion in
+            if card.baconCard {
+                return ImageUtils.cardArtBG(for: card.id, baconTriple: false, priority: .bulk, completion: completion)
+            } else {
+                return ImageUtils.cardArt(for: card.id, priority: .bulk, completion: completion)
+            }
+        }
+    )
+}
+
+private final class ImageLoadContinuationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<NSImage?, Never>?
+    private var token: ImageLoadToken?
+    private var isCancelled = false
+    private var isFinished = false
+
+    func start(continuation: CheckedContinuation<NSImage?, Never>,
+               starter: (@escaping (NSImage?) -> Void) -> ImageLoadToken?) {
+        lock.lock()
+        if isCancelled {
+            isFinished = true
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+
+        let token = starter { [weak self] image in
+            self?.finish(with: image)
+        }
+
+        var cancelTokenImmediately = false
+        lock.lock()
+        if isCancelled || isFinished {
+            cancelTokenImmediately = true
+        } else {
+            self.token = token
+        }
+        lock.unlock()
+
+        if cancelTokenImmediately {
+            token?.cancel()
+        }
+    }
+
+    func finish(with image: NSImage?) {
+        lock.lock()
+        guard !isFinished else {
+            lock.unlock()
+            return
+        }
+        isFinished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        self.token = nil
+        lock.unlock()
+
+        continuation?.resume(returning: image)
+    }
+
+    func cancel() {
+        lock.lock()
+        if isCancelled {
+            lock.unlock()
+            return
+        }
+        isCancelled = true
+        let token = self.token
+        self.token = nil
+        let continuation: CheckedContinuation<NSImage?, Never>?
+        if !isFinished {
+            isFinished = true
+            continuation = self.continuation
+            self.continuation = nil
+        } else {
+            continuation = nil
+        }
+        lock.unlock()
+
+        token?.cancel()
+        continuation?.resume(returning: nil)
+    }
+}
+
 // The grid mode's card: RelatedCardItem.AssetViewModel is built with CardAssetType.FullImage, so
 // this is the whole rendered card (frame, name, text), not the art crop RelatedCardsTooltipPanel's
 // compact grid uses. The 108x152 box and its 2,3 margin are the literal values from the XAML's
@@ -234,11 +332,18 @@ private struct RelatedCardsBrowserHoverView: NSViewRepresentable {
 // why HDT gets away with rows that tight.
 private struct RelatedCardsBrowserFullCardView: View {
     let card: Card
+    let imageLoader: RelatedCardsBrowserImageLoader
 
     static let cardWidth: CGFloat = 108
     static let cardHeight: CGFloat = 152
 
     @SwiftUI.State private var image: NSImage?
+
+    init(card: Card, imageLoader: RelatedCardsBrowserImageLoader = .live) {
+        self.card = card
+        self.imageLoader = imageLoader
+        _image = SwiftUI.State(initialValue: imageLoader.cachedImage(card))
+    }
 
     private var loadingImageName: String {
         switch card.type {
@@ -265,19 +370,39 @@ private struct RelatedCardsBrowserFullCardView: View {
         // tracking area fires regardless of z-order, and behind the card it cannot intercept the
         // scroll wheel.
         .background(RelatedCardsBrowserHoverView(card: card, placement: .left))
-        .onAppear(perform: loadImage)
+        .onAppear {
+            if image == nil, let cached = imageLoader.cachedImage(card) {
+                image = cached
+            }
+        }
+        .task(id: card.imageIdentity) {
+            if image != nil { return }
+            if let cached = imageLoader.cachedImage(card) {
+                image = cached
+                return
+            }
+            let loaded = await loadImageCancellable()
+            guard !Task.isCancelled else { return }
+            image = loaded
+        }
+        .onDisappear {
+            // Release view-held NSImage once off-screen; memory LRU (256) keeps hot cards instant.
+            image = nil
+        }
     }
 
-    private func loadImage() {
-        let cardId = card.id
-        if card.baconCard {
-            ImageUtils.cardArtBG(for: cardId, baconTriple: false) { img in
-                DispatchQueue.main.async { self.image = img }
+    private func loadImageCancellable() async -> NSImage? {
+        let box = ImageLoadContinuationBox()
+        let card = self.card
+        let loader = self.imageLoader
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.start(continuation: continuation) { completion in
+                    loader.loadImage(card, completion)
+                }
             }
-        } else {
-            ImageUtils.cardArt(for: cardId) { img in
-                DispatchQueue.main.async { self.image = img }
-            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }
@@ -318,6 +443,9 @@ final class RelatedCardsBrowserTileList: AnimatedCardList {
 // The rows need no hover overlay of their own: CardTile.xaml carries its CardTooltip inline, and
 // CardBar has the matching affordance built in - an NSTrackingArea reporting through CardCellHover,
 // which is what drives the deck tracker's own hover preview.
+//
+// Known legacy limitation: tile mode (outfinder_use_card_tiles, off by default) still builds an
+// O(N) AnimatedCardList; bounded concurrency in ImageUtils protects against request bursts.
 private struct RelatedCardsBrowserTileListView: NSViewRepresentable {
     let cards: [Card]
 
@@ -357,9 +485,15 @@ private struct RelatedCardsBrowserTileListView: NSViewRepresentable {
     }
 }
 
-private struct RelatedCardsBrowserContentView: View {
+struct RelatedCardsBrowserContentView: View {
     @ObservedObject var viewModel: RelatedCardsBrowserViewModel
+    var imageLoader: RelatedCardsBrowserImageLoader = .live
     static let width: CGFloat = 350
+
+    private static let gridColumns = Array(
+        repeating: GridItem(.fixed(RelatedCardsBrowserFullCardView.cardWidth + 4), spacing: 0),
+        count: 3
+    )
 
     var body: some View {
         VStack(spacing: 0) {
@@ -386,8 +520,6 @@ private struct RelatedCardsBrowserContentView: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Button(action: { viewModel.close() }) {
-                // "xmark" (SF Symbols) needs macOS 11 - this file's baseline is 10.15, matching
-                // the rest of this port - so a plain glyph stands in for the icon.
                 Text(verbatim: "\u{2715}")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.white)
@@ -466,25 +598,17 @@ private struct RelatedCardsBrowserContentView: View {
         .frame(maxHeight: 480)
     }
 
-    // Ports the ShowCardGrid ListView: rows of three full card renders, centered.
+    // Ports the ShowCardGrid ListView: three fixed-size full card renders per row, centered.
     private var cardGrid: some View {
         let cards = viewModel.filteredCards
-        let rows = Int(ceil(Double(cards.count) / 3.0))
-        return VStack(spacing: 0) {
-            ForEach(0..<rows, id: \.self) { row in
-                HStack(spacing: 0) {
-                    ForEach(0..<3, id: \.self) { column in
-                        let index = row * 3 + column
-                        if index < cards.count {
-                            RelatedCardsBrowserFullCardView(card: cards[index])
-                                // Same reason as RelatedCardsTooltipPanel's grid: the panel is a
-                                // singleton, so a slot that changes card (filtering the pool, or
-                                // reopening the browser on another card) keeps its view identity and
-                                // never re-runs the .onAppear that loads the art.
-                                .id(cards[index].imageIdentity)
-                        }
-                    }
-                }
+        return LazyVGrid(columns: Self.gridColumns, spacing: 0) {
+            ForEach(Array(cards.enumerated()), id: \.offset) { offset, card in
+                let itemKey = "\(offset)-\(card.imageIdentity)"
+                RelatedCardsBrowserFullCardView(card: card, imageLoader: imageLoader)
+                    // Static deterministic unique key: prevents undefined ForEach behavior on
+                    // duplicate cards in a pool, and resets cell identity / .task(id:) when
+                    // filtering or reopening the singleton panel on another card.
+                    .id(itemKey)
             }
         }
         .frame(maxWidth: .infinity)
@@ -501,10 +625,8 @@ private struct RelatedCardsBrowserContentView: View {
     }
 }
 
-// SwiftUI has no WrapPanel equivalent pre-macOS 13's Layout protocol (this file's baseline is
-// 10.15, matching the rest of this port), so filter chips wrap the same way
-// RelatedCardsTooltipPanel's keyword-chip summary already does: chunked into fixed-size rows by
-// index math rather than a true flow layout. A fixed row size is a fair approximation for a
+// Filter chips are chunked into fixed-size rows by index math, matching
+// RelatedCardsTooltipPanel's keyword-chip summary - a simple approximation for a
 // handful of filter chips in a 320pt-wide panel.
 private struct ChunkedChipRows<Data: RandomAccessCollection, RowContent: View>: View where Data.Index == Int {
     let items: Data

@@ -173,9 +173,8 @@ struct RelatedCardsGridView: View {
                     .background(Color(hex: "#1C2022"))
             }
             if layout.columns > 0 {
-                // LazyVGrid needs macOS 11 - this file's baseline is 10.15, matching
-                // the rest of this codebase's SwiftUI ports - so rows/columns are laid
-                // out by hand from the already-known layout.rows/columns instead.
+                // Rendered only for small pools (!hasLargePool), with exact rows/columns
+                // precomputed by RelatedCardsGridLayout's adaptive scale search.
                 VStack(spacing: 0) {
                     ForEach(0..<layout.rows, id: \.self) { row in
                         HStack(spacing: 0) {
@@ -252,9 +251,8 @@ struct PoolSummaryPanelView: View {
             .padding(.top, 4)
 
             if let relatedCardsSummary, !relatedCardsSummary.isEmpty {
-                // No LazyVGrid (macOS 11+, this file's baseline is 10.15) - chunked into
-                // fixed-size rows instead of a true wrap, which is a fair approximation
-                // for a handful of keyword chips in a 330pt-wide panel.
+                // Chunked into fixed-size rows as a simple approximation for a
+                // handful of keyword chips in a 330pt-wide panel.
                 let entries = relatedCardsSummary.sorted(by: { $0.key < $1.key })
                 let chipsPerRow = 3
                 VStack(spacing: 6) {

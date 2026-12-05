@@ -203,6 +203,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         file.logFileAmount = 2
         logger.addDestination(file)
         logger.info("*** Starting \(Version.buildName) ***")
+        // Fork: trim card image disk cache in background on launch (skip during XCTest so tests never touch real cache)
+        if !AppDelegate.isRunningTests {
+            ImageUtils.scheduleInitialDiskCacheTrim()
+        }
         // Fork: load and activate mods once the logger is up (so their load messages land in the log),
         // before the overlay and the settings window ask for them
         ModManager.shared.start()
