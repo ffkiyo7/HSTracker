@@ -1,9 +1,9 @@
 # HSTracker 重写状态（单页看板）
 
-> **更新日期**：2026-12-06 ｜ 权威设计：[blueprint.md](blueprint.md)
+> **更新日期**：2026-12-07 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心重写（`hs-log` / `hs-engine` / `hs-rules`）**（阶段 0 实机复测 ✅、阶段 1 Golden Oracle 离线基线导出器与 78 份跨时区零差异语料包 ✅ 均已验收提交，正式转入 Rust 侧逐快照对账）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；尚未开工（阶段 0 ✅、阶段 1 ✅）
 
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
@@ -37,8 +37,27 @@
   - `match_info_from_log_player_names`：`MatchInfo` 由日志玩家名补。
 
 ## 下一步做什么
-1. 启动阶段 2：搭建 Rust workspace（`hs-log` / `hs-engine` / `hs-rules`），先基于 `/Volumes/GM7/hstracker-corpus/oracle/` 跑通 `hs-log` 与 `hs-engine` 实体层逐快照 0 Diff 对账。
-2. 逐步推进构筑记牌分区（`PlayerCardZones`）、奥秘、66 种构筑计数器、全局效果、高亮与关联卡对账，覆盖全部 78 份 Golden Oracle 语料。
+1. **T2-01**：搭 `core/` workspace 与 `scripts/build-rust.sh`；手动跑一次 `scripts/build-rust.sh fetch`（经代理从 crates.io 拉 `quick-xml` / `unicode-normalization` 等新依赖进 GM7 缓存），并直接把 `clippy` / `rustfmt` 装到 GM7。
+2. 按顺序推进 T2-02 卡库 → T2-03 `hs-model` / `hs-log` → T2-04 Oracle 对账工具 → T2-05 / T2-06 `hs-engine` → T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
+3. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
+
+## 已拍板
+- 联网（12-06）：全体系只有两个联网步骤，都只在你手动执行时联网、下载只落 GM7：`sync-cards`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。工具链组件不在 `fetch` 里，下载前先报组件与大小，经你同意再装。
+- 测试预算（12-07）：拆两档执行——快档 `cargo test` ≤ 3 秒（单测 + 仓库内 15 份样本局 / 16 份对账），全量档 `oracle-diff` ≤ 15 秒（优化编译多线程跑全部 78 局语料）；已同步更新 [blueprint.md](blueprint.md) §8 与 [stage2/README.md](stage2/README.md) 第 5 节。
+- 依赖源（12-07）：**选方案 B**（仓库只留 `Cargo.lock` 清单，第三方源码放 GM7 缓存，不做 `cargo vendor` 入库；平时仍 100% 离线，以后想切 A 随时可切）；已同步更新 [blueprint.md](blueprint.md) D-11 / §6.1、[stage2/README.md](stage2/README.md) 第 6 节与 [stage2/T2-01.md](stage2/T2-01.md)。
+- `clippy` / `rustfmt` 下载（12-07）：同意直接安装到 GM7（T2-01 开工直接装）；已同步更新 [stage2/T2-01.md](stage2/T2-01.md)。
+- 分支（12-07）：**直接在 `dev0923` 上推进**，不另拉重写分支；已同步更新 [blueprint.md](blueprint.md) D-12 与 [stage2/README.md](stage2/README.md) 第 7 节。
+- `docs/PLAN.md`（12-07）：**即刻停用**，今后只维护本页 `docs/rewrite/status.md`；已同步更新 [AGENTS.md](../../AGENTS.md) 与 [stage2/README.md](stage2/README.md) 第 7 节。
+- Rewind 同毫秒吞行（12-07）：若 T2-05 对账确实撞上旧版按时间区间误吞同毫秒正常行的 bug，**保留新版正确行为 + 登记为有意修复的新偏差**（不复刻旧 bug；出现时仍须给出具体复现行号与影响面，经核实后再写入对账白名单）；已同步更新 [stage2/T2-05.md](stage2/T2-05.md) 与 [stage2/README.md](stage2/README.md) 第 4.4 节。
+  <!-- kani #qisw done
+  > 刻，还是登记为有意修复的新偏差？出现时再请你定，不预先改。
+  @ruru 2026-12-07 00:18: 解释一下 rewind 这条
+  @antigravity: 已把正文改写得更直白了。通俗解释一下：
+    - 什么是 Rewind：炉石里的“时间回溯”效果（比如半稳定传送门），触发时记牌器要把刚打出的那一步操作全部撤销、退回到打牌前。
+    - 旧版为什么可能“吞行”：旧版 Swift 撤销的方法比较粗糙——记住“打牌时刻”到“回溯时刻”的时间段，再把日志重头读一遍，凡是落在这个时间段内的日志行全跳过。但炉石一毫秒内能写几十行日志，如果打牌前一句正常日志或回溯后一句正常日志刚好也在同一毫秒，旧版只看时间不看行号，就会顺手把正常日志也跳掉（吞行 bug）。
+    - 新版怎么做：新版 Rust 在每次打牌前直接拍内存存档，触发回溯就精确读档回到打牌前那一行，不会误吞同毫秒的正常日志。
+    - 为什么放这儿：用来对账的标准答案（Oracle）是旧版 Swift 导出来的。如果做 T2-05 对账时，那几局含回溯的语料真的撞上了这个差异（其实新版是对的、旧版吞行了），到时候就要请你二选一——是让新版迁就旧版也吞掉，还是保留新版正确逻辑、把这一处记进“有意修复”白名单。现在还没跑、也未必真撞上，所以不用现在定，真遇到了再拿具体日志给你拍板。
+  -->
 
 ## 等你拍板的问题
-- **无**（阶段 1 已全部验收提交，可直接规划并启动阶段 2）。
+- 暂无（阶段 2 开工前待拍板项已全部定论）。

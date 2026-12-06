@@ -24,17 +24,17 @@
 | 编号 | 议题 | 最终定论 |
 |---|---|---|
 | **D-01** | 前后端语言与职责 | **Rust 后端**（日志 I/O、词法解析、确定性状态机、全部游戏规则、卡库、SQLite 存储）+ **Swift 前端**（AppKit 窗口、SwiftUI 视图、鼠标/窗口几何与可选信号适配）；Swift 侧零游戏规则 |
-| **D-02** | 跨语言协议与 FFI | 单一声明式 Schema 文件 `proto/schema.def` → `xtask gen-proto` 同时生成 Rust 编码器与 Swift 解码器（生成物入库 + 字节新鲜度校验 + 跨语言 Golden 往返测试 + 运行期 `SCHEMA_HASH` 握手）；冷热统一走紧凑二进制，仅 ~8 个稳定 C ABI 函数，手写 ~20 行 `.h`；不引入 UniFFI / serde / postcard / cbindgen / JSON |
+| **D-02** | 跨语言协议与 FFI | 单一声明式 Schema 文件 `proto/schema.def` → `xtask gen-proto` 同时生成 Rust 编码器与 Swift 解码器（生成物入库 + 字节新鲜度校验 + 跨语言 Golden 往返测试 + 运行期 `SCHEMA_HASH` 握手）；冷热统一走紧凑二进制，仅 ~8 个稳定 C ABI 函数，手写 ~20 行 `.h`；跨语言协议与热快照路径不引入 UniFFI / serde / postcard / cbindgen / JSON（12-06 修订：`serde` / `serde_json` 允许用于测试、`xtask` 的 Oracle 对账与阶段 5 Realm JSON 导入，`hs-model` / `hs-log` / `hs-engine` / `hs-carddb` 保持零 serde，见 `stage2/README.md` 第 6 节） |
 | **D-03** | 快照交付与增量刷新 | 三缓冲 + 原子 seqlock + `on_update` 合并信号；快照带顶层 `version` 与逐面板 `generation: u64`，Swift 侧凭 `generation` O(1) 跳过未变面板；卡牌引用统一用 `CardIdx(u32)` + Swift 侧缓存元数据，热路径零中文字符串堆分配 |
-| **D-04** | 状态回溯与飞行记录 | 紧凑 `GameState: Clone` 值语义，每逢 `BLOCK_START BlockType=PLAY` 保留最近 8–16 步内存检查点环（约 1–5 MB【推断】）取代重读磁盘，同时保留 `RewoundEntityCreationFilter` 去重；每局结束将日志切片与非日志事件流写入 `/Volumes/GM7/hstracker-corpus/` 的 `.hsrec`，兼作离线排障与回归语料 |
+| **D-04** | 状态回溯与飞行记录 | 紧凑 `GameState: Clone` 值语义，每逢 `BLOCK_START BlockType=PLAY` 保留最近 8–16 步内存检查点环（约 1–5 MB【推断】）取代重读磁盘（12-06 核实：旧版 `RewoundEntityCreationFilter` 只服务 HSReplay 上传日志、不进状态机，新引擎不实现）；每局结束将日志切片与非日志事件流写入 `/Volumes/GM7/hstracker-corpus/` 的 `.hsrec`，兼作离线排障与回归语料 |
 | **D-05** | 前端窗口拓扑 | **【实测】已锁定方案 1B（单透明窗，默认 0 全屏 `.mask`）**：2026-12-05 独立探针真可见实测 `P3` (`164.6 fps`) 与 `P2` (`164.9 fps`) 仅差 `0.18%`（静态面积不敏感），且 `V1/V2/V3` 全通过（关键：必须用 `orderFrontRegardless()`，仅 `orderFront(nil)` 在全屏炉石下会隐身）；同时 `P5` (`155.7 fps` / `9.3 missed/s`) vs `P6` (`163.8 fps` / `1.2 missed/s`) 证实「4K 全屏 `.mask(.compositingGroup())` + 高频提交」才是真凶（几乎 1 次提交必掉 1 帧）。因此：默认 0 全屏 `.mask`，相交卡条按需挂局部 `CAShapeLayer` even-odd 遮罩（`P4b = 164.5 fps`），小组件相交即隐藏，高频跳动组件（如回合计时器）隔离开/避免刷全屏根视图，非对局允许 `orderOut`（入局 `orderFrontRegardless()`）；且 `P2b` 6 紧贴小窗跑出满分 `165.0 / 0.0%`，必要时可将高频元件拆独立小窗 |
 | **D-06** | 前端渲染与悬停 | 保留 SwiftUI + 现有单行位图栅格化（`TrackerRowRaster`），升级为 macOS 14+ `@Observable` 分面板模型；设三项量化阈值决定是否仅将卡条列表下沉 `CALayer`；因点击穿透窗收不到 `NSTrackingArea`，保留全局 `mouseMoved` 监听，改「预计算屏幕矩形索引 + 变化检测」（不做 16ms 节流），悬停变化作为 `InputEvent::Hover` 送入 Rust |
 | **D-07** | `HearthMirror` 边界 | `core/` 零感知 Mirror；纯日志已覆盖日志目录、模式/赛制、双方身份、卡组与备牌（`Decks.log`）、排队状态（`GameNetLogger.log`）、入场序号（`ZONE_POSITION`）。Swift 定义 `InGameHoverSource` 端口：内置几何兜底（手牌 + 场面 + 奥秘 + 发现/组装，趁 Mirror 仍可用在后台采集校准数据），可选外挂单目录 `OptionalMirrorHints`（`#if canImport(HearthMirror)`、场景与光标门控将读频从 ~385 次/秒降至平时约 5 次/秒、悬停手牌峰值约 60 次/秒【推断】、专用线程 + 200ms 看门狗熔断、退出不在主线程调 `destroy`）。**已拍板采用方案 A，若到阶段 4 时 Mirror 仍坏则直接跳过、等效切入方案 B** |
 | **D-08** | 卡库封装与同步 | 仅保留构筑 `CardDefs.xml` 与 `zhCN + enUS` 文本（磁盘 `6.41 MB`【实测】）；构建期预烘焙 `CardDefs.bin` 并通过独立叶子 crate `hs-carddb-data` 以 `include_bytes!` 嵌入只读常量段 `__TEXT,__const`（内核按需分页，零 `unsafe`，零文件错配，且改查询代码不触发大文件重编）；游戏内词条（系列/关键词/职业）从客户端 `Strings/zhCN/GLOBAL.txt` 直接生成进卡库，移出 `.xcstrings` |
 | **D-09** | 规则分层与两级护栏 | `RelatedCardsSystem/Cards/` 下约 1,180 个规则文件拆为 L1 静态数据表 + L2 声明式谓词 `CardFilterExpr`（构建期算池与运行期算高亮共用同一求值器）+ L3 强类型 Rust Hook（具体划分比例在阶段 3 盘点确定），静态 `match` 注册彻底淘汰运行时反射。防错按触发源分两级：**代码/规则错硬阻断编译与测试**，**新游戏数据漂移与待处置新卡走审计门 + 运行期醒目提示**，绝不在补丁日卡死日常构建 |
 | **D-10** | 持久化与迁移 | 移除 Realm（占现主二进制 `__text` 32% / `4.14 MB`【实测】），改用 Rust `hs-storage` + 非 bundled `rusqlite`（通过 `SDKROOT` 链接系统 `libsqlite3.tbd`）；在旧版加一次性 Realm → JSON 导出供新 App 首启导入 |
-| **D-11** | 工程与工具链 | 最低系统版本 **`macOS 15.0`**；新 `app/` 开 Swift 6 + `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`；Xcode 原生同步文件夹（`PBXFileSystemSynchronizedRootGroup`）彻底淘汰手工登记 `pbxproj`；Swift 第三方包（现 `Package.resolved` 共 14 条：8 个直接依赖 + 1 个传递依赖 `realm-core` + 5 个残留锁条目）**全部归零**；Rust 工具链与 `CARGO_TARGET_DIR` 固定位于 `/Volumes/GM7/rust/`，`cargo vendor` 离线 `--locked` 构建；Debug 包亦链接优化态 Rust 核心（`opt-level = 2` + `line-tables-only`） |
-| **D-12** | 仓库演进与正确性验收 | 同仓库从 `dev0923` 拉重写分支，新增顶层 `core/` 与 `app/`，保留旧 `HSTracker/` 直至切换完成；以旧引擎离线回放导出器构建 **Golden Oracle**，新后端每批规则对齐输出最终行模型 **0 Diff** 后推进下一批 |
+| **D-11** | 工程与工具链 | 最低系统版本 **`macOS 15.0`**；新 `app/` 开 Swift 6 + `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`；Xcode 原生同步文件夹（`PBXFileSystemSynchronizedRootGroup`）彻底淘汰手工登记 `pbxproj`；Swift 第三方包（现 `Package.resolved` 共 14 条：8 个直接依赖 + 1 个传递依赖 `realm-core` + 5 个残留锁条目）**全部归零**；Rust 工具链与 `CARGO_TARGET_DIR` 固定位于 `/Volumes/GM7/rust/`，离线 `--locked` 构建（12-07 已拍板方案 B：仓库只留 `Cargo.lock`，第三方依赖源码缓存在 GM7，不做 `cargo vendor` 入库）；Debug 包亦链接优化态 Rust 核心（`opt-level = 2` + `line-tables-only`） |
+| **D-12** | 仓库演进与正确性验收 | 同仓库直接在 `dev0923` 上推进（12-07 已拍板，不另拉重写分支），新增顶层 `core/` 与 `app/`，保留旧 `HSTracker/` 直至切换完成；以旧引擎离线回放导出器构建 **Golden Oracle**，新后端每批规则对齐输出最终行模型 **0 Diff** 后推进下一批 |
 
 ---
 
@@ -176,12 +176,12 @@ core/
   ```rust
   pub enum ExtraInfo {
       None,
-      Incindius(u16),
-      Assembled { first_half: CardIdx, second_half: CardIdx },
+      Incindius { turn_played: i32, counter: u16 },
+      Assembled { first_half_dbf_id: DbfId, second_half_dbf_id: DbfId }, // 0 = 自身那一半（12-06 按 Oracle 结构改正）
   }
   ```
   `ExtraInfo` 作为值类型直接内嵌于实体与输出行模型，`Clone` 与 `Eq`/`Hash` 由编译器自动派生，从结构上杜绝历史上的复制丢失与分组键遗漏。
-- **`PLAY` 块级 Checkpoint 环**：单局 300–500 个实体含完整 Tag 表约占 100–300 KB【推断】，因此在每逢 `BLOCK_START BlockType=PLAY` 时向内存环形缓冲克隆一份 `GameState`，**保留最近 8–16 步（约 1–5 MB【推断】）**。触发半稳定传送门等 Rewind 机制时直接 O(1) 滚回对应检查点并配合保留的 `RewoundEntityCreationFilter` 去重，彻底消灭几十 MB `Power.log` 从头重读与 `ignoredTimeRanges` 同毫秒吞行风险。
+- **`PLAY` 块级 Checkpoint 环**：单局 300–500 个实体含完整 Tag 表约占 100–300 KB【推断】，因此在每逢 `BLOCK_START BlockType=PLAY` 时向内存环形缓冲克隆一份 `GameState`，**保留最近 8–16 步（约 1–5 MB【推断】）**。触发半稳定传送门等 Rewind 机制时直接 O(1) 滚回对应检查点（不需要 `RewoundEntityCreationFilter`，旧版它只用于 HSReplay 上传日志），彻底消灭几十 MB `Power.log` 从头重读与 `ignoredTimeRanges` 同毫秒吞行风险。
 - **后端完成全部视图数据归并**：分区卡表（牌库/手牌/已打出 + 顶/底牌 + 备牌 + 关联卡）、同名卡按 `ExtraInfo` 分行与排序、奥秘候选过滤、66 种计数器按事件类型精准订阅更新、全局效果、对手可能持牌、悬停卡协同高亮与关联卡网格计算**全部在后端完成并直接写入快照**，主线程零规则计算。
 
 ### 3.4 统一生成式二进制协议与极简 C ABI（`proto/schema.def` + `hs-proto` + `hs-ffi`）
@@ -285,7 +285,7 @@ core/
 
 ### 5.1 单一同步命令 `cargo xtask sync-cards`
 
-每次国服客户端更新后，执行一条命令即可完成全量数据同步与变更审计（**`sync-cards` 是整个构建与维护体系中唯一需要联网的步骤，仅访问 `github.com` 拉取 hsdata / HearthDb 并走本机代理；其余全部构建与测试步骤 100% 离线**）：
+每次国服客户端更新后，执行一条命令即可完成全量数据同步与变更审计（**12-06 用户拍板：全体系只有两个联网步骤，都只在用户手动执行时联网、下载只落 GM7——① `sync-cards`，仅访问 `github.com` 拉取 hsdata / HearthDb 并走本机代理；② `scripts/build-rust.sh fetch`，仅在新增或升级 Rust 依赖时跑，经本机代理拉 crates.io。工具链组件（如 `clippy` / `rustfmt`）不在 `fetch` 内，下载前须先报组件与大小、经用户同意。其余全部构建与测试步骤 100% 离线**）：
 
 1. **数据源定位**：
    - 编译期读取 `/Volumes/GM7/Applications/Hearthstone/Hearthstone.app/Contents/Info.plist` 的 `CFBundleVersion` 获取本机客户端 build；运行期比对 `Power.log` 的 `BuildNumber=`；
@@ -316,7 +316,7 @@ core/
 
 ### 5.4 Golden Oracle 自动化对账与语料体系
 
-- **导出器**：基于现有 `dev0923` 的 `LogFallbackTests`（纯日志、关闭 Mirror，已有 15 份 fixture / 16 局）封装离线导出驱动，在每个 `BLOCK_END` **完全排空旧引擎延迟队列**（待定玩家动作、16ms 合并器、`main.async`）后，导出**最终渲染层行模型**（含 `PlayerCardZones` 分区、同名按 `ExtraInfo` 分行、排序、后缀、奥秘、66 种计数器、高亮、关联卡，并对 `CREATED_BY_` base64 JSON 按键规范化排序）。
+- **导出器**：基于现有 `dev0923` 的 `LogFallbackTests`（纯日志、关闭 Mirror，已有 15 份 fixture / 15 局）封装离线导出驱动，在每个 `BLOCK_END` **完全排空旧引擎延迟队列**（待定玩家动作、16ms 合并器、`main.async`）后，导出**最终渲染层行模型**（含 `PlayerCardZones` 分区、同名按 `ExtraInfo` 分行、排序、后缀、奥秘、66 种计数器、高亮、关联卡，并对 `CREATED_BY_` base64 JSON 按键规范化排序）。
 - **验证口径**：新后端每迁完一块逻辑即在秒级 `cargo test` 中跑完全部语料，对照 Oracle 要求 **0 Diff**（经确认有意修复的历史 bug 单独登记白名单）。新拓展包未出现在旧语料中的机制，由 `.hsrec` 实战录制文件截取场景测试补齐。
 
 ---
@@ -329,7 +329,7 @@ core/
 HSTracker/
 ├── proto/schema.def         # 唯一跨语言协议 Schema
 ├── rules/                   # L1 静态池、L2 谓词、ledger.toml 新卡处置台账
-├── core/                    # Rust Cargo Workspace（vendor 离线锁定）
+├── core/                    # Rust Cargo Workspace（GM7 缓存 + Cargo.lock 离线锁定，12-07 已拍板方案 B）
 ├── app/                     # 新 Swift 6 Xcode 工程（同步文件夹，macOS 15.0+）
 │   ├── Sources/             # PBXFileSystemSynchronizedRootGroup（含 Generated/Proto.swift）
 │   └── OptionalMirror/      # 仅方案 A 存在，全量 #if canImport(HearthMirror)
@@ -343,7 +343,7 @@ HSTracker/
 
 - **彻底告别手工改 `project.pbxproj`**：`app/` 全面使用 Xcode 原生 `PBXFileSystemSynchronizedRootGroup`，增删 `.swift` 文件自动入组，无需 XcodeGen，也不受纯 SwiftPM 难打完整 `.app` 包束缚。
 - **Swift 第三方包归零**：删除 `Package.resolved` 中全部 14 条依赖（8 个直接依赖：Realm、Sentry、Mixpanel、Sparkle、AppMover、OAuthSwift、SwiftyBeaver、swift-atomics；1 个传递依赖：`realm-core`；5 个历史残留锁条目：`erik`、`kanna`、`filekit`、`brightfutures`、`swifter`）；日志改原生 `os.Logger` + 极简滚动文件 sink，原子同步改 macOS 15 原生 `Synchronization`。
-- **Rust 依赖白名单**：构建与运行期仅允许极小离线 vendored 集合（核心运行时仅 `rusqlite` 非 bundled 及其轻量传递依赖；`xtask` 仅开发期使用且同样离线锁定），所有 Rust 工具链与 `target/` 严格留在 `/Volumes/GM7/rust/`，不向仅余 23 GiB 的内置盘写构建产物。
+- **Rust 依赖白名单**（12-06 用户放开：工程上怎么方便怎么来，清单见 `stage2/README.md` 第 6 节）：运行期依赖保持精简（`rusqlite` 非 bundled、`memchr` 等），`serde` / `serde_json` / `quick-xml` 限测试与 `xtask`；构建一律离线 `--locked`（12-07 已拍板方案 B：第三方源码放 GM7 缓存，仓库只留 `Cargo.lock`），所有 Rust 工具链与 `target/` 严格留在 `/Volumes/GM7/rust/`，不向仅余 23 GiB 的内置盘写构建产物。
 
 ### 6.2 旧规则下沉对照（能用机器强迫的绝不写进文档）
 
@@ -374,7 +374,7 @@ HSTracker/
 
 ## 构建与更新流程
 6. 构建与测试统一走 `scripts/build.sh` 与 `scripts/test.sh`（离线受限环境，Rust 工具链与 `CARGO_TARGET_DIR` 严格位于 `/Volumes/GM7/rust/`，不向内置盘写 Rust 产物）。
-7. 跟随游戏更新只走 `cargo xtask sync-cards`（唯一联网步骤，仅连 github.com），规则收尾必须通过 `cargo xtask audit --strict`；迁移或修改核心规则必须通过 Oracle 回归测试零差异。
+7. 跟随游戏更新只走 `cargo xtask sync-cards`（联网仅连 github.com）；新增或升级 Rust 依赖只走 `scripts/build-rust.sh fetch`（联网仅连 crates.io）；除这两个手动步骤外一律离线，规则收尾必须通过 `cargo xtask audit --strict`；迁移或修改核心规则必须通过 Oracle 回归测试零差异。
 
 ## 协作与仓库习惯（2026-12-05 已拍板）
 8. Conventional Commits 前缀；commit 不带任何 `Co-Authored-By:` 署名行；commit / PR / 评论中严禁出现会话链接、项目线程链接或 `Generated with/by` 字样。
@@ -418,9 +418,9 @@ HSTracker/
 | 阶段 | 核心工作 | 退出 / 验收标准 |
 |---|---|---|
 | **阶段 0：实测、归档与前端止血（1–2 天）** | ① 立刻开始自动归档 `Logs/Hearthstone_*` 到 GM7；② `dev0923` 升卡库至 `258741`；③ 跑通独立探针（P0–P6/P2b/P4b/V1–V3）与当前帧率/内存 A/B；④ 落 `dev0923` P0 前端止血项并埋后台悬停校准日志（不阻塞后续阶段） | 探针锁定 1A/1B 窗口拓扑与非对局显隐策略；收藏页与大卡池内存尖峰消除；语料归档运转 |
-| **阶段 1：Golden Oracle 基线** | 在 `dev0923` 上基于 `LogFallbackTests`（15 份 fixture / 16 局 + 新归档局）构建离线最终行模型导出器 | 稳定产出每个 `BLOCK_END` 的标准 JSON 快照，覆盖分区、`ExtraInfo`、奥秘、计数器、高亮与关联卡 |
-| **阶段 2：Rust 核心骨架与日志引擎** | 建 `core/` workspace：`proto/schema.def` + `xtask gen-proto` + `xtask sync-cards` + `hs-carddb(-data)` + `hs-model` + `hs-log` + `hs-engine`（区域/锁存/排队/Rewind 检查点环）+ `hs-io` | 协议跨语言 Golden 往返全绿；`hs-engine` 跑完全部语料**区域与行模型对 Oracle 0 Diff**；28 MB 日志词法解析 ≤ 20 ms |
-| **阶段 3：全量规则迁入（分批对账）** | 盘点确定 L1/L2/L3 比例并依次迁入 `hs-rules`：L1 静态卡池 → 66 种计数器 → 奥秘 → L2 `CardFilterExpr` → L3 特例 Hook → `EffectSystem`；接入 `rules/ledger.toml` 与 HDT 差集脚本 | 每批均实现 Oracle **0 Diff**；第一级硬护栏与 `xtask audit --strict` 全绿；`cargo test` 全套目标 **≤ 3 秒**（语料回放测试配 `[profile.test] opt-level = 2` 或 release 跑） |
+| **阶段 1：Golden Oracle 基线** | 在 `dev0923` 上基于 `LogFallbackTests`（15 份 fixture / 15 局 + 新归档局）构建离线最终行模型导出器 | 稳定产出每个 `BLOCK_END` 的标准 JSON 快照，覆盖分区、`ExtraInfo`、奥秘、计数器、高亮与关联卡 |
+| **阶段 2：Rust 核心骨架与日志引擎** | 建 `core/` workspace：`proto/schema.def` + `xtask gen-proto` + `xtask sync-cards` + `hs-carddb(-data)` + `hs-model` + `hs-log` + `hs-engine`（区域/锁存/排队/Rewind 检查点环）+ `hs-io` | 协议跨语言 Golden 往返全绿；`hs-engine` 跑完全部语料**区域与行模型对 Oracle 0 Diff**；28 MB 日志词法解析 ≤ 20 ms（12-06 拆为 T2-01～T2-09，完整退出标准与投影清单见 `stage2/README.md`） |
+| **阶段 3：全量规则迁入（分批对账）** | 盘点确定 L1/L2/L3 比例并依次迁入 `hs-rules`：L1 静态卡池 → 66 种计数器 → 奥秘 → L2 `CardFilterExpr` → L3 特例 Hook → `EffectSystem`；接入 `rules/ledger.toml` 与 HDT 差集脚本 | 每批均实现 Oracle **0 Diff**；第一级硬护栏与 `xtask audit --strict` 全绿；两档测试（12-07 已拍板）：快档 `cargo test`（仓库 fixture 档）**≤ 3 秒**，全量档 `oracle-diff`（全部语料，release 多线程）**≤ 15 秒** |
 | **阶段 4：新 Swift 6 前端（回放优先）** | 建 `app/`（同步文件夹、macOS 15、零第三方包）；先做**离线回放驱动模式**（不开炉石即可 10× 速驱动 UI 压测与视觉比对），再接窗口拓扑（1A/1B）、栅格化卡条、悬停端口与可选 `OptionalMirrorHints` | 视觉逐项对齐现行自研卡条与浮层；10× 速回放满足主线程 p99 ≤ 1 ms 阈值（否则仅卡条列表下沉 `CALayer`） |
 | **阶段 5：存储、外围窗口与迁移** | 实现 `hs-storage`（SQLite）、`dev0923` Realm → JSON 导出器与新 App 首启导入；迁移卡组管理、统计窗口（模式/赛制分桶）、局末小结、设置窗、Dock 菜单 | 历史卡组与战绩 100% 无损迁入，UI 全链路可用 |
 | **阶段 6：双跑切换与清场** | 新旧 App 交替实机验证数日，复测 4K 165Hz 帧率与内存验收红线；通过后移除旧 `HSTracker/` 与历史依赖，归档旧文档，启用新 `AGENTS.md` | 全部验收指标达标，仓库清场完成 |
