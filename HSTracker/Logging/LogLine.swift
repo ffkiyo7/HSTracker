@@ -162,6 +162,57 @@ struct LogLine {
 		self.time = _time
 		self.content = linecomponents[2..<linecomponents.count].joined(separator: " ")
 	}
+
+    /// A line whose date is given rather than taken from the wall clock: the
+    /// `HH:mm:ss.fffffff` of the line is added to `baseDateUTC` (the start of
+    /// the line's day, in UTC) with integer arithmetic. No `Date()`, no
+    /// `DateFormatter`, no `TimeZone.current`, so the same line gives the same
+    /// time on any day, in any time zone. A line too short to carry a time is
+    /// stamped with `baseDateUTC` itself. Used by offline replays; the live
+    /// reader keeps `init(namespace:line:)`.
+    init(namespace: LogLineNamespace, line: String, baseDateUTC: Date) {
+        self.namespace = namespace
+        self.line = line
+
+        if line.count <= 20 {
+            self.time = LogDate(date: baseDateUTC)
+            self.content = ""
+            return
+        }
+
+        let linecomponents = line.components(separatedBy: " ")
+
+        if linecomponents.count < 3 {
+            self.time = LogDate(date: baseDateUTC)
+            self.content = ""
+            return
+        }
+
+        self.time = LogLine.offlineTime(linecomponents[1], baseDateUTC: baseDateUTC)
+        self.content = linecomponents[2..<linecomponents.count].joined(separator: " ")
+    }
+
+    /// `HH:mm:ss` plus an optional `.fffffff` fraction, the way
+    /// `LogDate(stringcomponents:)` reads it: the fraction is the integer after
+    /// the dot, as written. A clock that does not parse leaves the base date.
+    private static func offlineTime(_ text: String, baseDateUTC: Date) -> LogDate {
+        let timecomponents = text.components(separatedBy: ".")
+        guard let clock = timecomponents.first else {
+            return LogDate(date: baseDateUTC)
+        }
+        let fields = clock.split(separator: ":", omittingEmptySubsequences: false)
+        guard fields.count == 3, fields.allSatisfy({ $0.count == 2 }),
+              let hours = Int(fields[0]), let minutes = Int(fields[1]), let seconds = Int(fields[2]),
+              (0..<24).contains(hours), (0..<60).contains(minutes), (0..<60).contains(seconds) else {
+            return LogDate(date: baseDateUTC)
+        }
+        var subseconds = 0
+        if timecomponents.count > 1, let value = Int(timecomponents[1]) {
+            subseconds = value
+        }
+        let offset = hours * 3600 + minutes * 60 + seconds
+        return LogDate(date: baseDateUTC.addingTimeInterval(TimeInterval(offset)), subseconds: subseconds)
+    }
 }
 
 extension LogLine: CustomStringConvertible {

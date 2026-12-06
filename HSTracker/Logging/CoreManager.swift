@@ -443,6 +443,14 @@ final class CoreManager: NSObject {
         guard rewindTime >= playTime else {
             return
         }
+#if DEBUG
+        // The Golden Oracle exporter reads the game back itself, synchronously,
+        // on the thread that is feeding the lines.
+        if OfflineReplay.isActive {
+            OfflineReplay.onRewind?(playTime, rewindTime)
+            return
+        }
+#endif
         let reader: LogReaderManager = logReaderManager
         reader.ignoredTimeRanges.append(playTime ... rewindTime)
         reader.requestStop()

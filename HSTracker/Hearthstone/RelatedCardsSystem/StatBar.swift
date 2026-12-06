@@ -12,4 +12,8 @@ struct StatBar {
     let label: String
     let barHeight: Double
     let isMedian: Bool
+    /// The cards in this bucket and in the fullest one: `barHeight` is drawn
+    /// from them, and the Golden Oracle records them instead of the float.
+    let count: Int
+    let maxCount: Int
 }

@@ -685,7 +685,26 @@ class SecretsManager {
         if _awaitingAvenge {
             return
         }
-        
+
+#if DEBUG
+        // Offline replay: no thread, no sleep. The count is taken now and the
+        // check runs once the top block has closed (a recorded deviation from
+        // the live 50 ms wall-clock wait).
+        if OfflineReplay.isActive {
+            _awaitingAvenge = true
+            _avengeDeathRattleCount += deathRattleCount
+            let hadMinions = game.opponentMinionCount != 0
+            OfflineReplay.enqueueDeferredCheck { [self] in
+                if hadMinions && game.opponentMinionCount - _avengeDeathRattleCount > 0 {
+                    exclude(cardId: CardIds.Secrets.Paladin.Avenge)
+                }
+                _avengeDeathRattleCount = 0
+                _awaitingAvenge = false
+            }
+            return
+        }
+#endif
+
         DispatchQueue.global().async {
             self._awaitingAvenge = true
             self._avengeDeathRattleCount += deathRattleCount
@@ -818,7 +837,7 @@ class SecretsManager {
                 return
             }
             _triggeredSecrets.removeAll()
-            if game.opponentSecretCount > 1 {
+            if game.opponentSecretCount > 1 && !SecretsManager.replayingRecordedLog {
                 usleep(useconds_t(1000 * multipleSecretResolveDelay))
             }
             // Counterspell/Ice trap order may matter in rare edge cases where both are in play.
@@ -851,7 +870,9 @@ class SecretsManager {
 
             if freeSpaceOnBoard {
                 // CARD_TARGET is set after ZONE, wait for 50ms gametime before checking
-                Thread.sleep(forTimeInterval: 0.2)
+                if !SecretsManager.replayingRecordedLog {
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
                 if let target = game.entities[entity[.card_target]],
                     entity.has(tag: .card_target),
                     target.isMinion {
@@ -907,7 +928,52 @@ class SecretsManager {
         entityDamageDealtHistory.removeAll()
     }
     
+    /// Debug builds only ever see true here while the Golden Oracle exporter
+    /// replays a log; Release folds it to false.
+    private static var replayingRecordedLog: Bool {
+#if DEBUG
+        return OfflineReplay.isActive
+#else
+        return false
+#endif
+    }
+
     func entityDamage(dealer: Entity, target: Entity, damage: Int) {
+#if DEBUG
+        // Offline replay: the hero check and the damage tally run now, on the
+        // parsing thread; Reckoning's look at the dealer runs once the top
+        // block has closed instead of 100 ms of wall clock later (a recorded
+        // deviation).
+        if OfflineReplay.isActive {
+            if target.isHero && target.isControlled(by: game.opponent.id) {
+                if !target.has(tag: .immune) {
+                    exclude(cardId: CardIds.Secrets.Paladin.EyeForAnEye)
+                    exclude(cardId: CardIds.Secrets.Rogue.Evasion)
+                    opponentTookDamageDuringTurns.append(game.turnNumber())
+                }
+            }
+            if dealer.isMinion && dealer.isControlled(by: game.player.id) {
+                if let dict = entityDamageDealtHistory[dealer.id] {
+                    if let hist = dict[target.id] {
+                        dict[target.id] = hist + damage
+                    } else {
+                        dict[target.id] = damage
+                    }
+                } else {
+                    let dict = SynchronizedDictionary<Int, Int>()
+                    entityDamageDealtHistory[dealer.id] = dict
+                    dict[target.id] = damage
+                }
+                let damageDealt = entityDamageDealtHistory[dealer.id]?[target.id] ?? 0
+                OfflineReplay.enqueueDeferredCheck { [self] in
+                    if damageDealt >= 3 && dealer.health > 0 && dealer[.zone] != Zone.graveyard.rawValue {
+                        exclude(cardId: CardIds.Secrets.Paladin.Reckoning)
+                    }
+                }
+            }
+            return
+        }
+#endif
         DispatchQueue.global().async { [self] in
             if target.isHero && target.isControlled(by: game.opponent.id) {
                 if !target.has(tag: .immune) {

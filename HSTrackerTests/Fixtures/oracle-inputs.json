@@ -1,0 +1,297 @@
+{
+  "schema_version": "1.0",
+  "note": "冻结输入清单：导出器只读这里列出的文件，不遍历 raw/ 吸纳新会话。Hearthstone_2026_12_03_23_39_38 没有 Power.log，不在清单里。",
+  "fixtures": [
+    {
+      "name": "2026-10-01-g2-bounce-overflow",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-01-g2-bounce-overflow.log",
+      "date": "2026-10-01",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-01-g3-lost",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-01-g3-lost.log",
+      "date": "2026-10-01",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-01-g4-second",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-01-g4-second.log",
+      "date": "2026-10-01",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-01-g5-first",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-01-g5-first.log",
+      "date": "2026-10-01",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-05-g1-first",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-05-g1-first.log",
+      "date": "2026-10-05",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-05-g2-dance-lost",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-05-g2-dance-lost.log",
+      "date": "2026-10-05",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-05-g4-dance-won",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-05-g4-dance-won.log",
+      "date": "2026-10-05",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-05-g6-first",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-05-g6-first.log",
+      "date": "2026-10-05",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-05-g7-rewind",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-05-g7-rewind.log",
+      "date": "2026-10-05",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-13-g12-chain",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-13-g12-chain.log",
+      "date": "2026-10-13",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-14-g7-mage-won",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-14-g7-mage-won.log",
+      "date": "2026-10-14",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-10-15-g2-mage-lost",
+      "power": "HSTrackerTests/Fixtures/RedDragon/2026-10-15-g2-mage-lost.log",
+      "date": "2026-10-15",
+      "deck": "HSTrackerTests/Fixtures/red-dragon-rogue.deck.json"
+    },
+    {
+      "name": "2026-09-14-standard",
+      "power": "HSTrackerTests/Fixtures/ZoneReplay/2026-09-14-standard.log",
+      "date": "2026-09-14",
+      "deck": "HSTrackerTests/Fixtures/zone-2026-09-14-standard.deck.json"
+    },
+    {
+      "name": "2026-09-19-bug-t10",
+      "power": "HSTrackerTests/Fixtures/ZoneReplay/2026-09-19-bug-t10.log",
+      "date": "2026-09-19",
+      "deck": "HSTrackerTests/Fixtures/zone-2026-09-19-bug-t10.deck.json"
+    },
+    {
+      "name": "2026-09-20-bug-t11",
+      "power": "HSTrackerTests/Fixtures/ZoneReplay/2026-09-20-bug-t11.log",
+      "date": "2026-09-20",
+      "deck": "HSTrackerTests/Fixtures/zone-2026-09-20-bug-t11.deck.json"
+    }
+  ],
+  "gm7_sessions": [
+    {
+      "dir": "raw/Hearthstone_2026_12_01_23_52_12",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_03_00_29_55",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_03_22_34_54",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_03_23_19_51",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_03_23_55_37",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_05_14_38_36",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_05_19_45_39",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_05_20_41_21",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    },
+    {
+      "dir": "raw/Hearthstone_2026_12_06_01_35_32",
+      "files": [
+        {
+          "name": "Power.log",
+          "role": "power"
+        },
+        {
+          "name": "LoadingScreen.log",
+          "role": "loading_screen"
+        },
+        {
+          "name": "Decks.log",
+          "role": "decks"
+        },
+        {
+          "name": "GameNetLogger.log",
+          "role": "unused"
+        }
+      ]
+    }
+  ],
+  "nodeck_variants": [
+    "fixture__2026-10-05-g7-rewind",
+    "Hearthstone_2026_12_05_19_45_39__g01"
+  ],
+  "expected": {
+    "fixture_games": 15,
+    "gm7_games": 61,
+    "gm7_reconnect_segments": 1,
+    "nodeck_variants": 2
+  }
+}

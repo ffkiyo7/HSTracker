@@ -22,6 +22,11 @@ class TagChangeHandler {
 
     private var creationTagActionQueue: [(id: Int, action: (() -> Void))] = []
     private var tagChangeAction = TagChangeActions()
+
+    /// How many creation-tag actions are waiting for the players to be known.
+    var queuedActionCount: Int {
+        return creationTagActionQueue.count
+    }
     
     func setPowerGameStateParser(parser: PowerGameStateParser) {
         tagChangeAction.setPowerGameStateParser(parser: parser)

@@ -37,6 +37,11 @@ class PowerGameStateParser: LogEventParser {
     static let autoAssemblerSpellPrefab = "ReuseFX_Mech_OverrideSpawn_Gears_Super"
 
     var tagChangeHandler = TagChangeHandler()
+
+    /// `TagChangeHandler.queuedActionCount`, for the offline replay's audit.
+    var queuedActionCount: Int {
+        return tagChangeHandler.queuedActionCount
+    }
     var tmpEntities = SynchronizedArray<Entity>()
     var currentEntity: Entity?
     var gameStateIsInsideMetaDataHistoryTarget = false

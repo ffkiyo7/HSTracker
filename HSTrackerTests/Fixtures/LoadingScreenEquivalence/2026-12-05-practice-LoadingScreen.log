@@ -1,0 +1,15 @@
+D 17:03:32.5121260 Gameplay.Start()
+D 17:03:32.9609460 Gameplay.OnPowerHistory() - powerList=134
+D 17:03:32.9609460 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 17:03:32.9609460 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 17:03:33.0288940 Gameplay.OnPowerHistory() - powerList=3
+D 17:03:33.0589890 Gameplay.OnEntityChoices() - id=1
+D 17:03:33.0648120 Gameplay.OnPowerHistory() - powerList=1
+D 17:03:33.0769570 Gameplay.OnEntityChoices() - id=2
+D 17:03:34.5012510 LoadingScreen.OnSceneLoaded() - prevMode=ADVENTURE currMode=GAMEPLAY
+D 17:03:52.0941760 Gameplay.OnPowerHistory() - powerList=63
+D 17:03:52.4578760 Gameplay.OnPowerHistory() - powerList=35
+D 17:03:52.4880580 Gameplay.OnAllOptions() - id=1
+D 17:17:43.4695430 Gameplay.OnPowerHistory() - powerList=65
+D 17:17:43.7665530 Gameplay.OnPowerHistory() - powerList=26
+D 17:17:44.3363800 Gameplay.OnPowerHistory() - powerList=32

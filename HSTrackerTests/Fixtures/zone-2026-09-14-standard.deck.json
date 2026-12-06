@@ -1,0 +1,55 @@
+{
+  "name": "bug-t6 replay",
+  "player_class": "demonhunter",
+  "cards": [
+    {
+      "id": "BT_490",
+      "count": 1
+    },
+    {
+      "id": "BT_753",
+      "count": 1
+    },
+    {
+      "id": "JAIL_206",
+      "count": 1
+    },
+    {
+      "id": "MAW_014",
+      "count": 1
+    },
+    {
+      "id": "SCH_702",
+      "count": 1
+    },
+    {
+      "id": "SC_010",
+      "count": 1
+    },
+    {
+      "id": "SW_037",
+      "count": 2
+    },
+    {
+      "id": "SW_039",
+      "count": 1
+    },
+    {
+      "id": "SW_041",
+      "count": 1
+    },
+    {
+      "id": "TIME_020",
+      "count": 1
+    },
+    {
+      "id": "VAC_928",
+      "count": 1
+    },
+    {
+      "id": "VAC_933",
+      "count": 1
+    }
+  ],
+  "sideboards": []
+}

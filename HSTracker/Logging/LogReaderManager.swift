@@ -226,7 +226,12 @@ final class LogReaderManager {
         return powerEntry > loadingScreenEntry ? powerEntry : loadingScreenEntry
 	}
 	
-	private func processLine(line: LogLine) {
+    /// Creation-tag actions the power parser is still holding back.
+    var powerParserQueuedActionCount: Int {
+        return powerGameStateParser.queuedActionCount
+    }
+
+	func processLine(line: LogLine) {
         // skip rewound lines, but keep the entities they created in the uploaded log:
         // a rewind does not un-create them and later lines still reference them.
         if LogReaderManager.isRewound(line, ranges: ignoredTimeRanges, entered: &enteredRewoundPlays) {

@@ -501,7 +501,8 @@ class RelatedCardsManager {
         bars.reserveCapacity(bucketCount)
         for i in 0..<bucketCount {
             let label = i < bucketCount - 1 ? "\(bucketStart + i)" : "\(cap)+"
-            bars.append(StatBar(label: label, barHeight: maxBarHeight * Double(freq[i]) / Double(maxCount), isMedian: i == medianBucket))
+            bars.append(StatBar(label: label, barHeight: maxBarHeight * Double(freq[i]) / Double(maxCount), isMedian: i == medianBucket,
+                                count: freq[i], maxCount: maxCount))
         }
         return bars
     }

@@ -1,0 +1,87 @@
+{
+  "name": "bug-t10 replay",
+  "player_class": "demonhunter",
+  "cards": [
+    {
+      "id": "BT_354",
+      "count": 1
+    },
+    {
+      "id": "CORE_BT_035",
+      "count": 2
+    },
+    {
+      "id": "CORE_BT_491",
+      "count": 2
+    },
+    {
+      "id": "DEEP_014",
+      "count": 1
+    },
+    {
+      "id": "EDR_840",
+      "count": 2
+    },
+    {
+      "id": "END_007",
+      "count": 2
+    },
+    {
+      "id": "ETC_411",
+      "count": 1
+    },
+    {
+      "id": "JAIL_206",
+      "count": 2
+    },
+    {
+      "id": "KAR_114",
+      "count": 1
+    },
+    {
+      "id": "NX2_033",
+      "count": 1
+    },
+    {
+      "id": "REV_511",
+      "count": 1
+    },
+    {
+      "id": "RLK_206",
+      "count": 2
+    },
+    {
+      "id": "TIME_020",
+      "count": 1
+    },
+    {
+      "id": "TIME_020t1",
+      "count": 1
+    },
+    {
+      "id": "TIME_020t2",
+      "count": 1
+    },
+    {
+      "id": "TOY_645",
+      "count": 2
+    },
+    {
+      "id": "TSC_006",
+      "count": 2
+    },
+    {
+      "id": "TSC_608",
+      "count": 2
+    },
+    {
+      "id": "TTN_841",
+      "count": 2
+    },
+    {
+      "id": "WW_403",
+      "count": 1
+    }
+  ],
+  "sideboards": []
+}

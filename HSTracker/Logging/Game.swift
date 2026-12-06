@@ -356,6 +356,129 @@ class Game: NSObject, PowerEventHandler {
         }.sortCardList()
     }
 
+    /// Everything `updatePlayerTracker` hands the player's tracker, computed
+    /// without touching the view model: the Golden Oracle exporter samples the
+    /// same function, so what it records is what the tracker is given.
+    struct PlayerTrackerModel {
+        let cards: [Card]
+        let top: [Card]
+        let bottom: [Card]
+        let sideboards: [Sideboard]
+        let relatedCards: [Card]
+        let packageCards: [Card]
+        let packageLabel: String
+        let godfreyCards: [Card]
+        let groups: CardZoneGroups?
+        let deckCount: Int
+        let handCount: Int
+        let hasCoin: Bool
+        let gameStarted: Bool
+    }
+
+    /// `updateOpponentTracker`'s counterpart of `PlayerTrackerModel`.
+    struct OpponentTrackerModel {
+        let cards: [Card]
+        let top: [Card]
+        let bottom: [Card]
+        let sideboards: [Sideboard]
+        let relatedCards: [Card]
+        let packageCards: [Card]
+        let packageLabel: String
+        let godfreyCards: [Card]
+        let groups: CardZoneGroups?
+        let deckCount: Int
+        let handCount: Int
+        let hasCoin: Bool
+        let gameStarted: Bool
+    }
+
+    func computePlayerTrackerModel() -> PlayerTrackerModel {
+        let dredged = player.deck.filter { x in x.info.deckIndex != 0 }.sorted(by: { x, y in x.info.deckIndex > y.info.deckIndex })
+        let top = dredged.filter { x in x.info.deckIndex > 0 }.compactMap { (x) -> Card in
+            let card = x.card.copy()
+            card.deckListIndex = x.info.deckIndex
+            card.count = 1
+            return card
+        }
+        let bottom = dredged.filter { x in x.info.deckIndex < 0 }.compactMap { (x) -> Card in
+            let card = x.card.copy()
+            card.deckListIndex = x.info.deckIndex
+            card.count = 1
+            return card
+        }
+
+        // One getDeckState() serves the list, the zone groups and the
+        // sideboards (Perf P1).
+        let snapshot = player.playerTrackerSnapshot(useZoneGroups: Settings.groupCardsByZone)
+        let gameStarted = !isInMenu && entities.count >= 67
+        return PlayerTrackerModel(cards: snapshot.cards, top: top, bottom: bottom,
+                                  sideboards: snapshot.sideboards, relatedCards: [],
+                                  packageCards: [], packageLabel: "",
+                                  godfreyCards: getCardsFromEntityIds(player.getGodfreyCardIdsToDisplay()),
+                                  groups: snapshot.groups,
+                                  deckCount: !gameStarted ? 30 : player.deckCount,
+                                  handCount: !gameStarted ? 0 : player.handCount,
+                                  hasCoin: player.hasCoin,
+                                  gameStarted: gameStarted)
+    }
+
+    func computeOpponentTrackerModel() -> OpponentTrackerModel {
+        let godfreyCards = getCardsFromEntityIds(opponent.getGodfreyCardIdsToDisplay())
+        let gameStarted = !isInMenu && entities.count >= 67
+        let deckCount = !gameStarted || !isMulliganDone() ? 30 - opponent.handCount : opponent.deckCount
+        let handCount = !gameStarted ? 0 : opponent.handCount
+        let hasCoin = opponent.hasCoin
+
+        if gameEnded && Settings.clearTrackersOnGameEnd {
+            return OpponentTrackerModel(cards: [], top: [], bottom: [], sideboards: [], relatedCards: [],
+                                        packageCards: [], packageLabel: "", godfreyCards: godfreyCards,
+                                        groups: nil, deckCount: deckCount, handCount: handCount,
+                                        hasCoin: hasCoin, gameStarted: gameStarted)
+        }
+
+        let cardWithRelatedCards = relatedCardsManager.getCardsOpponentMayHave(opponent, currentGameType, currentFormatType)
+        cardWithRelatedCards.forEach({
+            $0.count = 1
+        })
+        let opponentCardList = opponent.opponentCardList
+
+        // Ports the arena branch of HDT's Core.UpdateOpponentCards /
+        // OverlayWindow.UpdateOpponentCards: the package group is shown in
+        // its own lens, and its cards are taken out of the related-cards
+        // lens so they are not listed twice.
+        var packageCards = [Card]()
+        var packageLabel = ""
+        var relatedCards = cardWithRelatedCards
+        if isArenaMatch {
+            let (packageKey, cards) = arenaPackagesManager.getOpponentsPackageCards(opponentCardList)
+            packageCards = cards.filter({ card in
+                opponentCardList.allSatisfy({ $0.id != card.id })
+            }).sortCardList()
+            packageCards.forEach({ $0.count = 1 })
+            packageLabel = String(format: String.localizedString("Arena_Legendary_Group_Cards", comment: ""),
+                                  packageKey?.name ?? "")
+
+            // On the current arena rotation only one legendary is available
+            // per draft, so an active legendary package rules every other
+            // legendary out of the related cards. A card the user explicitly
+            // forced on is exempt: that is the point of forcing it.
+            let hasLegendaryPackage = !packageCards.isEmpty
+            relatedCards = cardWithRelatedCards.filter({ card in
+                packageCards.allSatisfy({ $0.id != card.id })
+                    && (!(hasLegendaryPackage && card.rarity == .legendary)
+                        || RelatedCardVisibilitySettings.instance.getOpponent(card.id) == .enabled)
+            }).sortCardList()
+        }
+
+        return OpponentTrackerModel(cards: opponentCardList, top: [], bottom: [], sideboards: [],
+                                    relatedCards: relatedCards, packageCards: packageCards,
+                                    packageLabel: packageLabel,
+                                    godfreyCards: godfreyCards,
+                                    groups: Settings.groupCardsByZone ? opponent.opponentCardGroups : nil,
+                                    deckCount: deckCount, handCount: handCount,
+                                    hasCoin: hasCoin, gameStarted: gameStarted)
+    }
+
 	@objc func updateOpponentTracker(reset: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let tracker = self.windowManager.rootOverlay?.viewModel.opponentTracker else {
@@ -374,58 +497,18 @@ class Game: NSObject, PowerEventHandler {
                     self.hearthstoneRunState.isActive) || !Settings.hideAllWhenGameInBackground || self.selfAppActive) {
                 
                 // update cards
-                if self.gameEnded && Settings.clearTrackersOnGameEnd {
-                    tracker.update(cards: [], top: [], bottom: [], sideboards: [], relatedCards: [],
-                                   godfreyCards: self.getCardsFromEntityIds(self.opponent.getGodfreyCardIdsToDisplay()),
-                                   groups: nil, reset: reset)
-                } else {
-                    let cardWithRelatedCards = relatedCardsManager.getCardsOpponentMayHave(opponent, currentGameType, currentFormatType)
-                    cardWithRelatedCards.forEach({
-                        $0.count = 1
-                    })
-                    let opponentCardList = self.opponent.opponentCardList
+                let model = self.computeOpponentTrackerModel()
+                tracker.update(cards: model.cards, top: model.top, bottom: model.bottom, sideboards: model.sideboards,
+                               relatedCards: model.relatedCards, packageCards: model.packageCards,
+                               packageLabel: model.packageLabel,
+                               godfreyCards: model.godfreyCards,
+                               groups: model.groups,
+                               reset: reset)
 
-                    // Ports the arena branch of HDT's Core.UpdateOpponentCards /
-                    // OverlayWindow.UpdateOpponentCards: the package group is shown in
-                    // its own lens, and its cards are taken out of the related-cards
-                    // lens so they are not listed twice.
-                    var packageCards = [Card]()
-                    var packageLabel = ""
-                    var relatedCards = cardWithRelatedCards
-                    if isArenaMatch {
-                        let (packageKey, cards) = arenaPackagesManager.getOpponentsPackageCards(opponentCardList)
-                        packageCards = cards.filter({ card in
-                            opponentCardList.allSatisfy({ $0.id != card.id })
-                        }).sortCardList()
-                        packageCards.forEach({ $0.count = 1 })
-                        packageLabel = String(format: String.localizedString("Arena_Legendary_Group_Cards", comment: ""),
-                                              packageKey?.name ?? "")
-
-                        // On the current arena rotation only one legendary is available
-                        // per draft, so an active legendary package rules every other
-                        // legendary out of the related cards. A card the user explicitly
-                        // forced on is exempt: that is the point of forcing it.
-                        let hasLegendaryPackage = !packageCards.isEmpty
-                        relatedCards = cardWithRelatedCards.filter({ card in
-                            packageCards.allSatisfy({ $0.id != card.id })
-                                && (!(hasLegendaryPackage && card.rarity == .legendary)
-                                    || RelatedCardVisibilitySettings.instance.getOpponent(card.id) == .enabled)
-                        }).sortCardList()
-                    }
-
-                    tracker.update(cards: opponentCardList, top: [], bottom: [], sideboards: [],
-                                   relatedCards: relatedCards, packageCards: packageCards,
-                                   packageLabel: packageLabel,
-                                   godfreyCards: self.getCardsFromEntityIds(self.opponent.getGodfreyCardIdsToDisplay()),
-                                   groups: Settings.groupCardsByZone ? self.opponent.opponentCardGroups : nil,
-                                   reset: reset)
-                }
-                
-                let gameStarted = !self.isInMenu && self.entities.count >= 67
-                tracker.updateCardCounter(deckCount: !gameStarted || !isMulliganDone() ? 30 - self.opponent.handCount : self.opponent.deckCount,
-                                          handCount: !gameStarted ? 0 : self.opponent.handCount,
-                                          hasCoin: self.opponent.hasCoin,
-                                          gameStarted: gameStarted)
+                tracker.updateCardCounter(deckCount: model.deckCount,
+                                          handCount: model.handCount,
+                                          hasCoin: model.hasCoin,
+                                          gameStarted: model.gameStarted)
 
                 tracker.showGraveyard = Settings.showOpponentGraveyard
                 
@@ -470,34 +553,18 @@ class Game: NSObject, PowerEventHandler {
                     self.hearthstoneRunState.isActive) || !Settings.hideAllWhenGameInBackground || self.selfAppActive) {
                 
                 // update cards
-                let dredged = player.deck.filter { x in x.info.deckIndex != 0 }.sorted(by: { x, y in x.info.deckIndex > y.info.deckIndex })
-                let top = dredged.filter { x in x.info.deckIndex > 0 }.compactMap { (x) -> Card in
-                    let card = x.card.copy()
-                    card.deckListIndex = x.info.deckIndex
-                    card.count = 1
-                    return card
-                }
-                let bottom = dredged.filter { x in x.info.deckIndex < 0 }.compactMap { (x) -> Card in
-                    let card = x.card.copy()
-                    card.deckListIndex = x.info.deckIndex
-                    card.count = 1
-                    return card
-                }
+                let model = self.computePlayerTrackerModel()
+                tracker.update(cards: model.cards, top: model.top, bottom: model.bottom,
+                               sideboards: model.sideboards, relatedCards: model.relatedCards,
+                               packageCards: model.packageCards, packageLabel: model.packageLabel,
+                               godfreyCards: model.godfreyCards,
+                               groups: model.groups, reset: reset)
 
-                // One getDeckState() serves the list, the zone groups and the
-                // sideboards (Perf P1).
-                let snapshot = self.player.playerTrackerSnapshot(useZoneGroups: Settings.groupCardsByZone)
-                tracker.update(cards: snapshot.cards, top: top, bottom: bottom,
-                               sideboards: snapshot.sideboards, relatedCards: [],
-                               godfreyCards: self.getCardsFromEntityIds(self.player.getGodfreyCardIdsToDisplay()),
-                               groups: snapshot.groups, reset: reset)
-                
                 // update card counter values
-                let gameStarted = !self.isInMenu && self.entities.count >= 67
-                tracker.updateCardCounter(deckCount: !gameStarted ? 30 : self.player.deckCount,
-                                          handCount: !gameStarted ? 0 : self.player.handCount,
-                                          hasCoin: self.player.hasCoin,
-                                          gameStarted: gameStarted)
+                tracker.updateCardCounter(deckCount: model.deckCount,
+                                          handCount: model.handCount,
+                                          hasCoin: model.hasCoin,
+                                          gameStarted: model.gameStarted)
                 
                 tracker.showGraveyard = Settings.showPlayerGraveyard
                                 
@@ -1950,7 +2017,7 @@ class Game: NSObject, PowerEventHandler {
             if isBattlegroundsMatch() && SceneHandler.scene == .gameplay {
                 runBattlegroundsGameplayWatchers()
             }
-        } else {
+        } else if !isReplayingRecordedLog {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) {
                 guard !self.isInMenu else {
                     return
@@ -1975,7 +2042,11 @@ class Game: NSObject, PowerEventHandler {
 	}
 	
     func set(activeDeck deck: Deck, autoDetected: Bool) {
-        Settings.activeDeck = deck.deckId
+        // An offline replay binds a deck that is not in the user's database:
+        // the user's last active deck stays as it was.
+        if !isReplayingRecordedLog {
+            Settings.activeDeck = deck.deckId
+        }
         playerDeckAutodetected = autoDetected
 		
         var cards: [Card] = []
@@ -2043,7 +2114,9 @@ class Game: NSObject, PowerEventHandler {
 
     // MARK: - game state
     private func cacheMatchInfo() {
-        if !_matchInfoCacheInvalid {
+        // Offline replay: there is no mirror to wait 30 s for; a thread per
+        // game parked here would exhaust the global queue's pool.
+        if !_matchInfoCacheInvalid || isReplayingRecordedLog {
             return
         }
         DispatchQueue.global().async {
@@ -2107,6 +2180,16 @@ class Game: NSObject, PowerEventHandler {
         return ""
     }
     
+    /// True only in Debug builds, while the Golden Oracle exporter replays a
+    /// recorded log (`OfflineReplay`); Release folds it to false.
+    var isReplayingRecordedLog: Bool {
+#if DEBUG
+        return OfflineReplay.isActive
+#else
+        return false
+#endif
+    }
+
     private var lastGameStart = Date.distantPast
     func gameStart(at timestamp: LogDate) {
         invalidateMatchInfoCache()
@@ -2117,7 +2200,10 @@ class Game: NSObject, PowerEventHandler {
         }
 
         lastGameStartTimestamp = timestamp
-        if lastGameStart > Date.distantPast
+        // An offline replay starts many games a second: the wall clock says
+        // nothing about whether this one already started.
+        let offlineReplay = isReplayingRecordedLog
+        if !offlineReplay && lastGameStart > Date.distantPast
             && (abs(lastGameStart.timeIntervalSinceNow) < 5) {
             // game already started
             return
@@ -2156,8 +2242,12 @@ class Game: NSObject, PowerEventHandler {
         }
         
         counterManager.reset()
-        
-        if isTraditionalHearthstoneMatch {
+
+        if offlineReplay {
+            // No network in an offline replay: legality falls back to the card
+            // sets, and there are no Outfinder keywords.
+            RelatedCardsManager.clearRelatedCardsSummaryKeywords()
+        } else if isTraditionalHearthstoneMatch {
             CardLegalityChecker.loadCardsByFormat(gameType: currentGameType, format: currentFormatType)
             RelatedCardsManager.loadRelatedCardsSummaryKeywords()
         }
@@ -2242,7 +2332,7 @@ class Game: NSObject, PowerEventHandler {
             }
         }
 
-        if isArenaMatch {
+        if !offlineReplay && isArenaMatch {
             Task.detached { [weak self] in
                 await self?.arenaPackagesManager.updatePackages()
             }
@@ -2251,47 +2341,60 @@ class Game: NSObject, PowerEventHandler {
 
     private var _lastReconnectStartTimestamp: Date = Date.distantPast
     func handleGameReconnect(timestamp: Date) {
+        // An offline replay runs it right here, on the thread feeding the
+        // lines: no 5 s wall-clock guard, no waiting for the game entity (the
+        // replay has already read it, or never will), no network.
+        if isReplayingRecordedLog {
+            logger.info("Joined after mulligan, assuming reconnect.")
+            _lastReconnectStartTimestamp = timestamp
+            handleGameReconnectBody(network: false)
+            return
+        }
         DispatchQueue.global().async {
             logger.info("Joined after mulligan, assuming reconnect.")
-            
+
             if DateInterval(start: self._lastReconnectStartTimestamp, end: Date()).duration < 5.0 { // game already started
                 return
             }
             self._lastReconnectStartTimestamp = timestamp
-            
+
             for _ in 0 ..< 20 where self.gameEntity == nil || self.currentMode != .gameplay {
                 Thread.sleep(forTimeInterval: 0.5)
             }
-            
-            if self.gameEntity == nil || self.currentMode != .gameplay {
-                return
-            }
-            
-            if self.isTraditionalHearthstoneMatch {
-                CardLegalityChecker.loadCardsByFormat(gameType: self.currentGameType, format: self.currentFormatType)
-                RelatedCardsManager.loadRelatedCardsSummaryKeywords()
-            }
-            
-            if self.isBattlegroundsMatch() {
-                self.runBattlegroundsGameplayWatchers()
-                if (self.gameEntity?[.step] ?? 0) > Step.begin_mulligan.rawValue {
-                    self.isReconnect = true
-                    DispatchQueue.main.async {
-                        self.updateBattlegroundsSessionPanel()
-                    }
-                    Watchers.battlegroundsLeaderboardWatcher.run()
-                    Watchers.battlegroundsLobbyInfoWatcher.run()
-                    if self.isBattlegroundsDuosMatch() {
-                        Watchers.battlegroundsTeammateBoardStateWatcher.run()
-                    }
-                    self.updateBattlegroundsOverlays()
-                }
-            }
 
-            if self.isArenaMatch {
-                Task.detached { [weak self] in
-                    await self?.arenaPackagesManager.updatePackages()
+            self.handleGameReconnectBody(network: true)
+        }
+    }
+
+    private func handleGameReconnectBody(network: Bool) {
+        if self.gameEntity == nil || self.currentMode != .gameplay {
+            return
+        }
+
+        if network && self.isTraditionalHearthstoneMatch {
+            CardLegalityChecker.loadCardsByFormat(gameType: self.currentGameType, format: self.currentFormatType)
+            RelatedCardsManager.loadRelatedCardsSummaryKeywords()
+        }
+
+        if self.isBattlegroundsMatch() {
+            self.runBattlegroundsGameplayWatchers()
+            if (self.gameEntity?[.step] ?? 0) > Step.begin_mulligan.rawValue {
+                self.isReconnect = true
+                DispatchQueue.main.async {
+                    self.updateBattlegroundsSessionPanel()
                 }
+                Watchers.battlegroundsLeaderboardWatcher.run()
+                Watchers.battlegroundsLobbyInfoWatcher.run()
+                if self.isBattlegroundsDuosMatch() {
+                    Watchers.battlegroundsTeammateBoardStateWatcher.run()
+                }
+                self.updateBattlegroundsOverlays()
+            }
+        }
+
+        if network && self.isArenaMatch {
+            Task.detached { [weak self] in
+                await self?.arenaPackagesManager.updatePackages()
             }
         }
     }
@@ -2607,7 +2710,15 @@ class Game: NSObject, PowerEventHandler {
             Player.knownOpponentDeck = nil
         }
 
-        if let currentDeck = self.currentDeck {
+        if isReplayingRecordedLog {
+#if DEBUG
+            // Offline replay: the user's database is never written. The count
+            // proves the write would have happened, and was held back.
+            if currentDeck != nil {
+                OfflineReplay.blockedRealmWriteCount += 1
+            }
+#endif
+        } else if let currentDeck = self.currentDeck {
             var skip = false
             if previousMode == Mode.adventure {
                 let heroId = adventureOpponentId
@@ -2634,7 +2745,10 @@ class Game: NSObject, PowerEventHandler {
             return
         }
 
-		self.syncStats(logLines: self.powerLog, stats: currentGameStats)
+        // Offline replay: nothing is uploaded (syncStats also guards itself).
+        if !isReplayingRecordedLog {
+            self.syncStats(logLines: self.powerLog, stats: currentGameStats)
+        }
         
         if isBattlegroundsMatch() {
             recordBattlegroundsGame()
@@ -2666,6 +2780,13 @@ class Game: NSObject, PowerEventHandler {
     }
 
     private func syncStats(logLines: [LogLine], stats: InternalGameStats) {
+#if DEBUG
+        // Offline replay: nothing is uploaded, nothing is written.
+        if OfflineReplay.isActive {
+            OfflineReplay.blockedSyncStatsCount += 1
+            return
+        }
+#endif
 
         guard currentGameMode != .practice && currentGameMode != .none && currentGameMode != .spectator else {
             logger.info("Game was in \(currentGameMode), don't send to third-party")
@@ -2830,6 +2951,17 @@ class Game: NSObject, PowerEventHandler {
         }
         turnQueue.insert(PlayerTurn(player: player, turn: turn))
 
+#if DEBUG
+        // Offline replay: the turn queue is drained once the top block has
+        // closed, instead of by a thread polling the mulligan every 100 ms;
+        // a drain that finds the mulligan not done yet tries again at the next
+        // one.
+        if OfflineReplay.isActive {
+            OfflineReplay.enqueueDeferredCheck { [self] in drainTurnQueueOffline() }
+            return
+        }
+#endif
+
         DispatchQueue.global().async {
             while !self.isMulliganDone() {
                 Thread.sleep(forTimeInterval: 0.1)
@@ -2839,6 +2971,18 @@ class Game: NSObject, PowerEventHandler {
             }
         }
     }
+
+#if DEBUG
+    private func drainTurnQueueOffline() {
+        guard isMulliganDone() else {
+            OfflineReplay.postponeToNextDrain { [self] in drainTurnQueueOffline() }
+            return
+        }
+        while let playerTurn = turnQueue.popFirst() {
+            handleTurnStart(playerTurn: playerTurn)
+        }
+    }
+#endif
 
     func handleTurnStart(playerTurn: PlayerTurn) {
         let player = playerTurn.player
@@ -4070,6 +4214,19 @@ class Game: NSObject, PowerEventHandler {
             opponentMinionDeath(entity: entity, turn: turn)
         }
         if !playersTurn && entity.info.wasTransformed {
+#if DEBUG
+            // Offline replay: removed once the top block has closed, instead
+            // of 3 s of wall clock later.
+            if OfflineReplay.isActive {
+                OfflineReplay.enqueueDeferredCheck { [self] in
+                    if let transformedSecret = secretsManager?.secrets.filter({ x in x.entity.id == entity.id }).first {
+                        secretsManager?.removeSecret(entity: transformedSecret.entity)
+                    }
+                }
+                updateTrackers()
+                return
+            }
+#endif
             DispatchQueue.global().async {
                 Thread.sleep(forTimeInterval: 3.0)
                 if let transformedSecret = self.secretsManager?.secrets.filter({ x in x.entity.id == entity.id }).first {
@@ -4287,6 +4444,12 @@ class Game: NSObject, PowerEventHandler {
     
     @MainActor
     func handlePlayerMulliganDone() async {
+        // Offline replay: the mulligan guides are network data and overlays;
+        // nothing here reaches the trackers the replay samples, and its
+        // seconds-long waits would race the lines being fed.
+        if isReplayingRecordedLog {
+            return
+        }
         if isBattlegroundsMatch() {
             let pickedHeroDbfId = snapshotBattlegroundsHeroPick()
             windowManager.rootOverlay?.viewModel.battlegroundsHeroGuides.selectHero(dbfId: pickedHeroDbfId)
@@ -4888,6 +5051,9 @@ class Game: NSObject, PowerEventHandler {
     
     @MainActor
     func handleHearthstoneMulliganPhase() async {
+        if isReplayingRecordedLog {
+            return
+        }
         for _ in 0 ..< 10 {
             do {
                 try await Task.sleep(nanoseconds: 500_000_000)
@@ -5051,7 +5217,7 @@ class Game: NSObject, PowerEventHandler {
     }
     
     func getMulliganGuideData() async -> MulliganGuideData? {
-        if spectator {
+        if spectator || isReplayingRecordedLog {
             return nil
         }
         //            if(Remote.Config.Data?.MulliganGuide?.Disabled ?? false)
@@ -5113,7 +5279,7 @@ class Game: NSObject, PowerEventHandler {
     }
 
     func getMulliganV2Data(isMulliganDone: Bool = false) async -> MulliganV2Data? {
-        if spectator {
+        if spectator || isReplayingRecordedLog {
             return nil
         }
         guard Settings.enableMulliganGV2 else {

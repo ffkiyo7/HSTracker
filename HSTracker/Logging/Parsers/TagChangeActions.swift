@@ -1503,8 +1503,43 @@ struct TagChangeActions {
         }
     }
 
+#if DEBUG
+    /// `setHeroAsync`'s body for an offline replay, without its waits.
+    private func setHeroOffline(eventHandler: PowerEventHandler, id: Int) {
+        guard let playerEntity = eventHandler.playerEntity else {
+            OfflineReplay.postponeToNextDrain { [self] in setHeroOffline(eventHandler: eventHandler, id: id) }
+            return
+        }
+        if eventHandler.player.originalClass == nil, id == playerEntity[.hero_entity] {
+            guard let entity = eventHandler.entities[id] else { return }
+            eventHandler.set(playerHero: entity.cardId)
+            return
+        }
+        guard let opponentEntity = eventHandler.opponentEntity else {
+            OfflineReplay.postponeToNextDrain { [self] in setHeroOffline(eventHandler: eventHandler, id: id) }
+            return
+        }
+        if eventHandler.opponent.originalClass == nil, id == opponentEntity[.hero_entity] {
+            guard let entity = eventHandler.entities[id] else { return }
+            eventHandler.set(opponentHero: entity.cardId)
+            return
+        }
+    }
+#endif
+
     // TODO: this is essentially blocking the global queue!
     private func setHeroAsync(eventHandler: PowerEventHandler, id: Int) {
+#if DEBUG
+        // Offline replay: no thread polling for the player entities. The
+        // check runs once the top block has closed and waits for the next
+        // drain while an entity it needs is still missing.
+        if OfflineReplay.isActive {
+            OfflineReplay.enqueueDeferredCheck { [self] in
+                setHeroOffline(eventHandler: eventHandler, id: id)
+            }
+            return
+        }
+#endif
         DispatchQueue.global().async {
             logger.info("Found hero with id \(id) ")
             if eventHandler.playerEntity == nil {

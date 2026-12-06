@@ -50,7 +50,7 @@ struct MirrorHelper {
     
     private static var mirror: HearthMirror? {
 #if DEBUG
-        if simulateFailure {
+        if simulateFailure || OfflineReplay.isActive {
             return nil
         }
 #endif
@@ -71,7 +71,7 @@ struct MirrorHelper {
     // not be running), background callers still wait for it as before.
     private static func ensureMirror() {
 #if DEBUG
-        if simulateFailure {
+        if simulateFailure || OfflineReplay.isActive {
             return
         }
 #endif

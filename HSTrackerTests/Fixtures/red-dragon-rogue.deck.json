@@ -1,0 +1,105 @@
+{
+  "name": "red dragon replay",
+  "player_class": "rogue",
+  "cards": [
+    {
+      "id": "CFM_630",
+      "count": 2
+    },
+    {
+      "id": "CORE_EX1_145",
+      "count": 2
+    },
+    {
+      "id": "EX1_144",
+      "count": 2
+    },
+    {
+      "id": "CORE_RLK_567",
+      "count": 1
+    },
+    {
+      "id": "TSC_916",
+      "count": 1
+    },
+    {
+      "id": "TOY_510",
+      "count": 2
+    },
+    {
+      "id": "JAM_022",
+      "count": 1
+    },
+    {
+      "id": "DED_004",
+      "count": 1
+    },
+    {
+      "id": "TLC_515",
+      "count": 2
+    },
+    {
+      "id": "CORE_DMF_511",
+      "count": 1
+    },
+    {
+      "id": "DEEP_014",
+      "count": 2
+    },
+    {
+      "id": "DMF_515",
+      "count": 2
+    },
+    {
+      "id": "REV_939",
+      "count": 2
+    },
+    {
+      "id": "LOOT_214",
+      "count": 2
+    },
+    {
+      "id": "CATA_111",
+      "count": 1
+    },
+    {
+      "id": "WC_016",
+      "count": 2
+    },
+    {
+      "id": "ETC_080",
+      "count": 1
+    },
+    {
+      "id": "BAR_552",
+      "count": 1
+    },
+    {
+      "id": "TRL_092",
+      "count": 1
+    },
+    {
+      "id": "OG_291",
+      "count": 1
+    }
+  ],
+  "sideboards": [
+    {
+      "owner_card_id": "ETC_080",
+      "cards": [
+        {
+          "id": "ETC_079",
+          "count": 1
+        },
+        {
+          "id": "SCH_352",
+          "count": 1
+        },
+        {
+          "id": "LEG_CS3_031",
+          "count": 1
+        }
+      ]
+    }
+  ]
+}

@@ -156,7 +156,7 @@ final class LogReader {
                             let logLine = LogLine(namespace: info.name,
                                                   line: line)
 
-                            if (!info.hasFilters || info.startsWithFiltersGroup.any({ logLine.content.hasPrefix($0)}) || info.containsFiltersGroup.any({ logLine.content.contains($0)})) && logLine.time >= startingPoint {
+                            if info.matches(content: logLine.content) && logLine.time >= startingPoint {
                                     _lines.enqueue(value: logLine)
                             }
                         }

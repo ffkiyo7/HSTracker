@@ -1,0 +1,123 @@
+{
+  "name": "bug-t11 replay",
+  "player_class": "warlock",
+  "cards": [
+    {
+      "id": "BAR_910",
+      "count": 1
+    },
+    {
+      "id": "BOT_913",
+      "count": 1
+    },
+    {
+      "id": "CATA_496",
+      "count": 1
+    },
+    {
+      "id": "CORE_KAR_061",
+      "count": 1
+    },
+    {
+      "id": "CORE_SCH_713",
+      "count": 1
+    },
+    {
+      "id": "DAL_602",
+      "count": 1
+    },
+    {
+      "id": "DEEP_032",
+      "count": 1
+    },
+    {
+      "id": "END_017",
+      "count": 1
+    },
+    {
+      "id": "ETC_071",
+      "count": 1
+    },
+    {
+      "id": "ETC_080",
+      "count": 1
+    },
+    {
+      "id": "ETC_084",
+      "count": 1
+    },
+    {
+      "id": "ETC_085",
+      "count": 1
+    },
+    {
+      "id": "GVG_108",
+      "count": 1
+    },
+    {
+      "id": "ICC_041",
+      "count": 1
+    },
+    {
+      "id": "ICC_903",
+      "count": 1
+    },
+    {
+      "id": "JAIL_515",
+      "count": 1
+    },
+    {
+      "id": "LOOT_017",
+      "count": 1
+    },
+    {
+      "id": "MIS_027",
+      "count": 1
+    },
+    {
+      "id": "REV_018",
+      "count": 1
+    },
+    {
+      "id": "RLK_536",
+      "count": 1
+    },
+    {
+      "id": "SCH_514",
+      "count": 1
+    },
+    {
+      "id": "TLC_106",
+      "count": 1
+    },
+    {
+      "id": "TLC_451",
+      "count": 1
+    },
+    {
+      "id": "TSC_908",
+      "count": 1
+    },
+    {
+      "id": "TTN_932",
+      "count": 1
+    },
+    {
+      "id": "TTN_960",
+      "count": 1
+    },
+    {
+      "id": "ULD_003",
+      "count": 1
+    },
+    {
+      "id": "ULD_717",
+      "count": 1
+    },
+    {
+      "id": "WW_0700",
+      "count": 1
+    }
+  ],
+  "sideboards": []
+}
