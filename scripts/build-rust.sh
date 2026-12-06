@@ -17,7 +17,8 @@
 #   - fetch 不装任何工具链组件；RUSTUP_AUTO_INSTALL=0 防止 rustup 偷偷下载。
 #
 # 环境变量：
-#   HSTRACKER_GM7_ROOT  GM7 挂载点，默认 /Volumes/GM7（可指向不存在的路径来模拟未挂载）
+#   HSTRACKER_GM7_ROOT    GM7 挂载点，默认 /Volumes/GM7（可指向不存在的路径来模拟未挂载）
+#   HSTRACKER_ORACLE_DIR  Oracle 语料根目录，默认 $HSTRACKER_GM7_ROOT/hstracker-corpus/oracle
 
 set -euo pipefail
 
@@ -35,7 +36,8 @@ die() {
 }
 
 usage() {
-    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    # 打印文件头注释块（第 2 行起到第一行非注释为止）
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"
 }
 
 # 挂载检查：目录存在、确实是独立挂载点（与上级目录不同设备，防止 /Volumes/GM7 残留成内置盘上的空目录）、
@@ -61,6 +63,8 @@ setup_env() {
     export CARGO_TARGET_DIR="$RUST_ROOT/target/hstracker-core"
     export PATH="$RUST_ROOT/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     export RUSTUP_AUTO_INSTALL=0
+    # Oracle 语料根目录（T2-04 起由 xtask / 快档 harness 读取），可外部覆盖。
+    export HSTRACKER_ORACLE_DIR="${HSTRACKER_ORACLE_DIR:-$GM7_ROOT/hstracker-corpus/oracle}"
     export TMPDIR="$RUST_ROOT/tmp/"
     mkdir -p "$TMPDIR"
 }
@@ -76,8 +80,14 @@ go_offline() {
 }
 
 # 组件（clippy / rustfmt）没装时降级：打印醒目提示并跳过，不联网安装。
+# 先把列表存进变量再匹配：直接 `| grep -q` 在 pipefail 下会因 rustup 收到 EPIPE 而误判未安装。
 has_component() {
-    rustup component list --installed 2>/dev/null | grep -q "^$1-"
+    local installed
+    installed="$(rustup component list --installed 2>/dev/null)" || return 1
+    case "$installed" in
+        "$1-"*|*$'\n'"$1-"*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 skip_missing_component() {
