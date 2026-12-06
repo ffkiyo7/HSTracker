@@ -1,7 +1,7 @@
 //! 只做一件事：`data/CardDefs.bin` 缺失或与 `carddb.lock.toml` 记录的 sha256 对不上就报错，
 //! 提示先跑 `scripts/build-rust.sh xtask sync-cards`。
 
-#[path = "build/sha256.rs"]
+#[path = "build_support/sha256.rs"]
 mod sha256;
 
 use std::process::exit;
@@ -15,7 +15,7 @@ fn fail(msg: &str) -> ! {
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=build/sha256.rs");
+    println!("cargo::rerun-if-changed=build_support/sha256.rs");
     println!("cargo::rerun-if-changed=carddb.lock.toml");
     println!("cargo::rerun-if-changed=data/CardDefs.bin");
 

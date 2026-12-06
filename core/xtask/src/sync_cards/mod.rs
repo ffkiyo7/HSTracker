@@ -20,7 +20,7 @@ mod xml;
 #[path = "../../../hs-carddb/src/format.rs"]
 mod format;
 #[allow(dead_code, unreachable_pub)]
-#[path = "../../../hs-carddb-data/build/sha256.rs"]
+#[path = "../../../hs-carddb-data/build_support/sha256.rs"]
 mod sha256;
 
 use std::path::{Path, PathBuf};

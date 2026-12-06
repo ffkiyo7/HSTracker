@@ -32,11 +32,29 @@ fn run_sync_cards(xml: &Path, out_dir: &Path) -> Output {
         .expect("启动 cargo run -p xtask")
 }
 
-fn temp_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("hs-carddb-nfc-gate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("建临时目录");
-    d
+/// 临时目录：放在 cargo 给集成测试的 `CARGO_TARGET_TMPDIR`（在 `CARGO_TARGET_DIR` 下，即 GM7），
+/// 不用 `std::env::temp_dir()`（不经 build-rust.sh 时会落到内置盘 `/var/folders`）。
+/// Drop 时删除，断言失败 panic 展开时同样会清理。
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("hs-carddb-nfc-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("建临时目录");
+        Self(d)
+    }
+
+    fn join(&self, p: &str) -> PathBuf {
+        self.0.join(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
@@ -47,7 +65,8 @@ fn sync_cards_rejects_non_nfc_card_name() {
         return;
     };
     let xml = std::fs::read_to_string(&src).expect("读 CardDefs.xml");
-    let dir = temp_dir();
+    let dir = TempDir::new();
+    eprintln!("NFC 硬门测试临时目录：{}", dir.0.display());
 
     // 对照组：原样副本必须通过，.bin 与内嵌卡库逐字节一致
     let good = dir.join("CardDefs.good.xml");
@@ -85,6 +104,4 @@ fn sync_cards_rejects_non_nfc_card_name() {
         "错误信息应点名 {card_id}：{stderr}"
     );
     assert!(!dir.join("bad").exists(), "硬门失败时不应写任何文件");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
