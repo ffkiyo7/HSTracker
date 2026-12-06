@@ -3,7 +3,7 @@
 > **更新日期**：2026-12-07 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅（12-07）**，下一个 T2-02（阶段 0 ✅、阶段 1 ✅）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅（12-07）**，下一个 T2-03（阶段 0 ✅、阶段 1 ✅）
 
 ## 阶段 2 进度
 - [x] **T2-01 `core/` workspace 骨架与构建脚本（12-07）**
@@ -13,6 +13,15 @@
   - 构建入口 `scripts/build-rust.sh`：子命令 `build` / `test` / `oracle-diff` / `bench` / `xtask` / `tree` / `cargo <sub>` / `fetch`；挂载检查除了目录存在还要求是独立挂载点（防 `/Volumes/GM7` 残留成内置盘空目录），可用 `HSTRACKER_GM7_ROOT` 覆盖来模拟；另设 `RUSTUP_AUTO_INSTALL=0`、`TMPDIR=/Volumes/GM7/rust/tmp/`。`clippy` / `rustfmt` 没装时透传会打印提示并跳过（降级）。
   - 收口入口 `scripts/test.sh`：前置检查 GM7 与 Oracle 语料（缺失退出 2），再依次跑快档 → `xtask sync-cards --check` → 协议（`proto/schema.def` 不存在时跳过并提示）→ `oracle-diff --stage 2-full`。**目前按设计在第 2 步失败**（`sync-cards` 由 T2-02 实现，`oracle-diff` 由 T2-04 实现），阶段 2 收口前才能全绿。
   - 验收结果（28 项全部符合预期）：`fetch` / `build` / `test`（9 个 crate 的冒烟测试全部运行，共 11 条；二次运行耗时 0.24 s）/ `xtask --help` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo fmt --all --check` 均退出 0；`cargo tree -e normal` 确认 `hs-carddb` / `hs-model` / `hs-log` / `hs-engine` 零 serde；GM7 路径不存在、目录存在但不是挂载点两种模拟均退出 2 并给出可读提示；在 `hs-model` 写 `unsafe {}` 编译失败（`error: usage of an unsafe block`，exit 101）后已还原（sha256 一致）；`~/.cargo` 不存在、`~/.rustup` 仍为 0B 空目录、`find core -name target -maxdepth 2` 无输出；`git status` 只有新增文件和 `.gitignore`。
+
+- [x] **T2-02 卡库：`xtask sync-cards` → `CardDefs.bin` → `hs-carddb-data` + `hs-carddb`（12-07）**
+  - `sync-cards` 完全离线：build 取 GM7 `Info.plist`（`37.2.258741` → `258741`）；`CardDefs.xml` 先找本仓库 `downloaded-frameworks/cards/<build>/`，找不到再找主仓库根目录（`git --git-common-dir` 的上级，worktree 内默认没有这个 gitignored 目录）；词条取 GM7 `Strings/zhCN/GLOBAL.txt`（`GLOBAL_CARD_SET_*` / `GLOBAL_CLASS_*` / `GLOBAL_KEYWORD_*` 共 687 条）；枚举由 `HSTracker/Logging/Enums/*.swift` 解析。quick-xml 流式解析逐事件照抄旧版 `CardDefsCompiler`，标签语义逐条照抄 `Database.swift` 的 `load` / `apply(tag:)` / `apply(localized:)` / `finish`（`apply(tag:)` 每个 case 都有字段，或在 `xtask/src/sync_cards/cards.rs` 注明“战棋/佣兵专用，不迁”；FLAVORTEXT 只做展示不迁）。
+  - 结果：**23,438 张卡**（XML 23,478 个 Entity，旧版同样丢弃 40 张），可收藏 8,342 张；唯一卡名 zhCN 15,842 / enUS 16,086，全部 NFC（硬门：非 NFC 卡名直接报错退出 1）；**`CardDefs.bin` 5,794,980 字节（5.53 MiB，blueprint 估 6.41 MB）**，sha256 `f693796e…`；**耗时约 0.55 s**（debug 档 xtask）。连跑两次（每次先删 `.bin`）逐字节一致。`--check` 在内存重算后与 lock、`.bin`、生成物逐字节比对，不写文件。`--fetch`（唯一联网路径，只连 github.com，本机代理在线时经代理）已实现但**未实测**。
+  - 产物：`.bin`（gitignored）与入库的 `core/hs-carddb-data/carddb.lock.toml`（build、卡数、`.bin` sha256 与大小、`CardDefs.xml` / `GLOBAL.txt` / `Info.plist` / Swift 枚举源的 sha256）、`core/hs-carddb/src/generated/`（`cards.rs` 每张卡一个 `CardIdx` 常量，以 cardId 命名、doc comment 写中英文名；`enums.rs` 生成 `GameTag` / `CardSet` / `CardType` / `CardClass` / `Race` / `Rarity` / `SpellSchool` / `MultiClassGroup`，均带 `Other(u32)`，另有旧版机制名表；子模块 `#[rustfmt::skip]`，`cargo fmt` 不会动它们）。`hs-carddb-data/build.rs` 只校验 `.bin` 存在且 sha 与 lock 一致，否则报错并提示先跑 `sync-cards`（已实测缺失、篡改两种情况都 exit 101 并给出提示）。
+  - `hs-carddb`：`CardIdx(u32)` / `DbfId(u32)` / `CardId(&'static str)` 三个新类型；查询语义同旧版 `Cards`（`by_card_id` 同 id 后者覆盖；`by_dbf_id` 文档顺序第一张，另有只取可收藏的 `by_dbf_id_collectible`）；FNV64 排序表（按比例猜位置 + 倍增 + 二分）、dbfId 二分表、collectible 位图；运行期只查头部与段长度，完整校验 `validate()` 只在测试里跑。零依赖（除 `hs-carddb-data`）、零 unsafe、零 serde；`tree -p hs-carddb` / `-p hs-carddb-data` 无 serde、quick-xml、unicode-normalization。
+  - 性能与内存（release，只记录）：`by_card_id` **51.5 ns**、`by_dbf_id` **65.8 ns**（打乱顺序全量查 21 轮中位数）；常驻增量：初始化后 **+0.18 MB**，按 id / dbf 全量查过一遍 +3.9 MB，再读遍全部中英文名与文本 +6.1 MB（即整份 `.bin` 换入；blueprint 估 +1.3 MB）。
+  - 测试：`hs-carddb` 集成测试用手写 XML 扫描器 + 直接解析 Swift 源码（含 `apply(tag:)` switch）的独立参照实现，**全部 23,438 张逐卡逐字段一致**（规格要求 500 抽样 + 全部可收藏，这里取全集）；**78 份 Oracle 共 1,525 个不同 card_id**（`CREATED_BY_` 合成 id 展开为 originalCardId），查不到 2 个：`PET_15_4`、`PET_8_4`（系列 1961 不在 Swift `CardSetInt`，旧版同样丢弃），逐个列在 `core/hs-carddb/tests/data/oracle_missing_card_ids.txt`；Oracle 不在时 skip 并打印警告（已实测）。不需要从 Bacon / Lettuce 补卡，白名单为空，未实现读取它们的路径。zhCN 排序基准由 `tests/data/gen_zhcn_names_sorted.swift` 用 swift 一次性生成（15,842 行），`str::cmp` 逐条一致；NFC 硬门测试用当前 cargo 真跑 `xtask sync-cards --xml <副本> --out-dir <临时目录>`，原样副本产出与内嵌卡库逐字节相同，塞入 `e + U+0301` 后退出 1 并点名该卡。快档 `scripts/build-rust.sh test` 全绿，单轮约 **2.2 s**（不含编译，其中 NFC 硬门测试约 1.3 s、XML / Oracle 对照约 0.5 s）；`clippy -D warnings`、`fmt --check` 均退出 0。
+  - 结构调整：**xtask 不再链接任何 workspace crate**。`.bin` 不入库，新克隆时 `hs-carddb-data` 编不过，xtask 必须照样能编出来跑 `sync-cards`。因此删掉了 T2-01 smoke 测试里的 crate 列表与 workspace 依赖表中无人引用的 `hs-io` / `hs-oracle`，并离线重写了 `Cargo.lock`。**T2-04 的 `oracle-diff` 要用 `hs-engine`，不能直接给 xtask 加依赖，需另拆 bin 或用 feature 隔开**。另加了 `xtask audit` 空壳（打印“阶段 3 落地”，退出 1）。
 
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
@@ -47,8 +56,9 @@
 
 ## 下一步做什么
 1. ~~**T2-01**~~ ✅ 12-07 完成（见上方「阶段 2 进度」）。
-2. 按顺序推进 T2-02 卡库 → T2-03 `hs-model` / `hs-log` → T2-04 Oracle 对账工具 → T2-05 / T2-06 `hs-engine` → T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
-3. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
+2. ~~**T2-02**~~ ✅ 12-07 完成（`scripts/test.sh` 第 2 步 `sync-cards --check` 现已通过）。
+3. 按顺序推进 T2-03 `hs-model` / `hs-log` → T2-04 Oracle 对账工具 → T2-05 / T2-06 `hs-engine` → T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
+4. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 
 ## 已拍板
 - 联网（12-06）：全体系只有两个联网步骤，都只在你手动执行时联网、下载只落 GM7：`sync-cards`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。工具链组件不在 `fetch` 里，下载前先报组件与大小，经你同意再装。

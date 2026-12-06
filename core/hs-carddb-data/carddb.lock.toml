@@ -1,0 +1,17 @@
+# 由 `scripts/build-rust.sh xtask sync-cards` 生成，勿手改。
+# hs-carddb-data/build.rs 用 bin_sha256 校验 data/CardDefs.bin（gitignored）；
+# `xtask sync-cards --check` 校验本文件、.bin 与 hs-carddb/src/generated/ 是否新鲜。
+build = 258741
+card_count = 23438
+bin_size = 5794980
+bin_sha256 = "f693796ecc7a5f18d60288a091199be45f7c54871c5f7eade6dbc71b3446cdce"
+
+[inputs]
+# downloaded-frameworks/cards/258741/CardDefs.xml
+card_defs_xml_sha256 = "7e56a85af8e80036c445f37aa01733a64b71c5665c7cd0430e344e1d1c2efd04"
+# <GM7>/Applications/Hearthstone/Strings/zhCN/GLOBAL.txt
+global_txt_sha256 = "0fa4ca7c3c41e6da658f34fc4d7b8d01c8ce4642230019a6f6c79387e00fd8c6"
+# <GM7>/Applications/Hearthstone/Hearthstone.app/Contents/Info.plist
+info_plist_sha256 = "cdc12315948c9bdd95b39eca792ce52bead93dbd6a558c6c8fa51f98dda0d971"
+# HSTracker/Logging/Enums/*.swift（8 个文件按固定顺序拼接）
+swift_enums_sha256 = "79360a52cce4452585a710d9d511a548a184c565c8b22c3e33aa1efc827784f7"

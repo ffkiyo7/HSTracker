@@ -1,0 +1,8 @@
+# 78 份 Golden Oracle 里出现过、但 hs-carddb 查不到的 card_id。
+# 每一条都必须是旧版 Swift `Cards` 也查不到的卡：CardDefs.xml 里有，但 CARD_SET 值不在 Swift
+# `CardSetInt` / `CardSet` 里，旧版 `Database.swift` 的 card_set 分支把整张丢掉（currentCard = nil）。
+# 测试（tests/carddb_vs_xml.rs）双向核对：Oracle 缺失集合必须与本表完全相同，且本表每条都要被参照实现判为“丢弃”。
+#
+# 格式：card_id<TAB>CARD_SET 值<TAB>说明
+PET_15_4	1961	基格沃斯先生 / Mr. Jigglesworth（宠物，系列 1961 不在 CardSetInt）
+PET_8_4	1961	睚眦招财霍格 / Ya Zi Hogger（宠物，系列 1961 不在 CardSetInt）

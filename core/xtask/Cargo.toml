@@ -5,14 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-hs-carddb-data.workspace = true
-hs-carddb.workspace = true
-hs-model.workspace = true
-hs-log.workspace = true
-hs-engine.workspace = true
-hs-proto.workspace = true
-hs-io.workspace = true
-hs-oracle.workspace = true
 serde_json.workspace = true
 quick-xml.workspace = true
 unicode-normalization.workspace = true

@@ -1,28 +1,28 @@
 //! 仓库内开发工具入口：`scripts/build-rust.sh xtask <子命令> [参数]`。
 //!
-//! T2-01 只搭骨架：子命令清单与分发就位，具体实现由后续 task 填。
+//! T2-01 搭骨架；`sync-cards` 由 T2-02 落地，其余子命令由后续 task 填。
+//!
+//! xtask **不依赖** `hs-carddb-data` 及其下游 crate：`CardDefs.bin` 不入库，新克隆没有它时
+//! `hs-carddb-data` 的 build.rs 会报错，xtask 必须在这种状态下也能编出来跑 `sync-cards` 自举。
+
+mod sync_cards;
 
 use std::process::ExitCode;
 
 // 骨架期先占位链接依赖，后续 task 真正用上后删掉对应行。
-use hs_carddb as _;
-use hs_carddb_data as _;
-use hs_engine as _;
-use hs_io as _;
-use hs_log as _;
-use hs_model as _;
-use hs_oracle as _;
-use hs_proto as _;
-use quick_xml as _;
 use serde_json as _;
-use unicode_normalization as _;
 
 /// 子命令：名称、说明、由哪个 task 落地。
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "sync-cards",
-        "从 hsdata 生成 CardDefs.bin（--fetch 联网拉取，--check 校验新鲜度）",
+        "本机卡牌数据 → CardDefs.bin + 生成物（--fetch 联网拉取，--check 校验新鲜度）",
         "T2-02",
+    ),
+    (
+        "audit",
+        "卡库审计门 audit --strict（T2-02 只建空壳，阶段 3 落地）",
+        "阶段 3",
     ),
     (
         "oracle-diff",
@@ -56,6 +56,8 @@ fn help_text() -> String {
 enum Outcome {
     /// 打印到 stdout，退出 0。
     Help,
+    /// `sync-cards`（T2-02），带其余参数。
+    SyncCards(Vec<String>),
     /// 已知子命令但尚未实现：子命令名与负责的 task。
     NotImplemented(&'static str, &'static str),
     /// 用法错误（缺子命令或未知子命令），退出 2。
@@ -68,6 +70,7 @@ fn dispatch(args: &[String]) -> Outcome {
     };
     match cmd.as_str() {
         "-h" | "--help" | "help" => Outcome::Help,
+        "sync-cards" => Outcome::SyncCards(args[1..].to_vec()),
         other => match COMMANDS.iter().find(|(name, _, _)| *name == other) {
             Some((name, _, task)) => Outcome::NotImplemented(name, task),
             None => Outcome::Usage(format!("未知子命令：{other}")),
@@ -82,6 +85,7 @@ fn main() -> ExitCode {
             print!("{}", help_text());
             ExitCode::SUCCESS
         }
+        Outcome::SyncCards(rest) => sync_cards::run(&rest),
         Outcome::NotImplemented(name, task) => {
             eprintln!("xtask {name}：尚未实现（由 {task} 落地）");
             ExitCode::FAILURE
@@ -103,20 +107,8 @@ mod tests {
 
     #[test]
     fn smoke() {
-        // 依赖链：xtask 链到全部 workspace crate 与 xtask 专用第三方依赖。
-        let crates = [
-            hs_carddb_data::CRATE_NAME,
-            hs_carddb::CRATE_NAME,
-            hs_model::CRATE_NAME,
-            hs_log::CRATE_NAME,
-            hs_engine::CRATE_NAME,
-            hs_proto::CRATE_NAME,
-            hs_io::CRATE_NAME,
-            hs_oracle::CRATE_NAME,
-        ];
-        assert_eq!(crates.len(), 8);
-        assert!(crates.iter().all(|c| c.starts_with("hs-")));
-
+        // xtask 专用第三方依赖可用（workspace crate 的依赖链冒烟由各 crate 自己的 smoke 测试覆盖；
+        // xtask 不再链接它们，理由见文件头）。
         let v: serde_json::Value = serde_json::from_str("[1,2]").unwrap();
         assert_eq!(v[1], 2);
 
@@ -137,7 +129,11 @@ mod tests {
         assert_eq!(dispatch(&args(&["help"])), Outcome::Help);
         assert_eq!(
             dispatch(&args(&["sync-cards", "--check"])),
-            Outcome::NotImplemented("sync-cards", "T2-02")
+            Outcome::SyncCards(args(&["--check"]))
+        );
+        assert_eq!(
+            dispatch(&args(&["oracle-diff"])),
+            Outcome::NotImplemented("oracle-diff", "T2-04")
         );
         assert!(matches!(dispatch(&args(&[])), Outcome::Usage(_)));
         assert!(matches!(dispatch(&args(&["bogus"])), Outcome::Usage(_)));

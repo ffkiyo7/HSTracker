@@ -182,14 +182,6 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "hs-carddb",
- "hs-carddb-data",
- "hs-engine",
- "hs-io",
- "hs-log",
- "hs-model",
- "hs-oracle",
- "hs-proto",
  "quick-xml",
  "serde_json",
  "unicode-normalization",
