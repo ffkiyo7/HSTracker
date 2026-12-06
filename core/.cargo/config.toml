@@ -1,0 +1,4 @@
+# 平时一律离线；只有 `scripts/build-rust.sh fetch` 用 CARGO_NET_OFFLINE=false 临时放开。
+# target-dir 不写在这里，由 scripts/build-rust.sh 通过 CARGO_TARGET_DIR 指到 GM7。
+[net]
+offline = true

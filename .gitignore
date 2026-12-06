@@ -62,3 +62,7 @@ Mods/*/.swiftpm/
 
 # delivery-loop 的任务目录
 .agent-tasks/
+
+# Rust 核心（target 只放 GM7，这里防误建）与 T2-02 生成物
+core/target/
+core/hs-carddb-data/data/

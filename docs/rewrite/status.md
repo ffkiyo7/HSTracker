@@ -3,7 +3,16 @@
 > **更新日期**：2026-12-07 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；尚未开工（阶段 0 ✅、阶段 1 ✅）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅（12-07）**，下一个 T2-02（阶段 0 ✅、阶段 1 ✅）
+
+## 阶段 2 进度
+- [x] **T2-01 `core/` workspace 骨架与构建脚本（12-07）**
+  - 工具链：GM7 `stable-aarch64-apple-darwin` 实际为 **`rustc 1.100.1 (20ddd0171 2026-11-25)`** / `cargo 1.100.1` / `clippy 0.1.100` / `rustfmt 1.11.0-stable`；`clippy`、`rustfmt` 已用 `rustup component add`（`RUSTUP_HOME=/Volumes/GM7/rust/rustup`）装到 GM7（`rustup/` 现 471 MB、`cargo/` 110 MB）。`core/rust-toolchain.toml` 只写 `channel = "stable"`。
+  - workspace：`hs-carddb-data` / `hs-carddb` / `hs-model` / `hs-log` / `hs-engine` / `hs-proto` / `hs-io` / `hs-oracle` / `xtask` 共 9 个 crate（edition 2024、resolver 3），按 T2-01 §3 第 8 条依赖图互链；workspace lint `unsafe_code = "forbid"` + `missing_debug_implementations` / `unreachable_pub` 警告；profile 按 §3 第 6 条。cargo 1.100 的 `unused_dependencies` 会对骨架期没用上的依赖告警，各 crate 用 `use xxx as _;` 占位链接（注释写明后续 task 用上后删）；未被引用的 `serde` 暂不写进 `[workspace.dependencies]`（cargo 同样会告警），需要 derive 时再加。
+  - 依赖：`scripts/build-rust.sh fetch`（经代理连 crates.io）锁定并下载到 GM7：`quick-xml 0.42.0`、`unicode-normalization 0.1.26`（带 `tinyvec 1.13.3`）、`memchr 2.8.4`、`serde_json 1.0.154`（带 `serde 1.0.229` 等）；`core/Cargo.lock` 入库，其余命令一律 `--offline --locked`。
+  - 构建入口 `scripts/build-rust.sh`：子命令 `build` / `test` / `oracle-diff` / `bench` / `xtask` / `tree` / `cargo <sub>` / `fetch`；挂载检查除了目录存在还要求是独立挂载点（防 `/Volumes/GM7` 残留成内置盘空目录），可用 `HSTRACKER_GM7_ROOT` 覆盖来模拟；另设 `RUSTUP_AUTO_INSTALL=0`、`TMPDIR=/Volumes/GM7/rust/tmp/`。`clippy` / `rustfmt` 没装时透传会打印提示并跳过（降级）。
+  - 收口入口 `scripts/test.sh`：前置检查 GM7 与 Oracle 语料（缺失退出 2），再依次跑快档 → `xtask sync-cards --check` → 协议（`proto/schema.def` 不存在时跳过并提示）→ `oracle-diff --stage 2-full`。**目前按设计在第 2 步失败**（`sync-cards` 由 T2-02 实现，`oracle-diff` 由 T2-04 实现），阶段 2 收口前才能全绿。
+  - 验收结果（完整输出见 `.agent-tasks/t2-01/results/verify.log`，28 项全部符合预期）：`fetch` / `build` / `test`（9 个 crate 的冒烟测试全部运行，共 11 条；二次运行耗时 0.24 s）/ `xtask --help` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo fmt --all --check` 均退出 0；`cargo tree -e normal` 确认 `hs-carddb` / `hs-model` / `hs-log` / `hs-engine` 零 serde；GM7 路径不存在、目录存在但不是挂载点两种模拟均退出 2 并给出可读提示；在 `hs-model` 写 `unsafe {}` 编译失败（`error: usage of an unsafe block`，exit 101）后已还原（sha256 一致）；`~/.cargo` 不存在、`~/.rustup` 仍为 0B 空目录、`find core -name target -maxdepth 2` 无输出；`git status` 只有新增文件和 `.gitignore`。
 
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
@@ -37,7 +46,7 @@
   - `match_info_from_log_player_names`：`MatchInfo` 由日志玩家名补。
 
 ## 下一步做什么
-1. **T2-01**：搭 `core/` workspace 与 `scripts/build-rust.sh`；手动跑一次 `scripts/build-rust.sh fetch`（经代理从 crates.io 拉 `quick-xml` / `unicode-normalization` 等新依赖进 GM7 缓存），并直接把 `clippy` / `rustfmt` 装到 GM7。
+1. ~~**T2-01**~~ ✅ 12-07 完成（见上方「阶段 2 进度」）。
 2. 按顺序推进 T2-02 卡库 → T2-03 `hs-model` / `hs-log` → T2-04 Oracle 对账工具 → T2-05 / T2-06 `hs-engine` → T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
 3. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 

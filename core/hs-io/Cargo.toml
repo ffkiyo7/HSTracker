@@ -1,0 +1,13 @@
+[package]
+name = "hs-io"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-model.workspace = true
+hs-log.workspace = true
+hs-proto.workspace = true
+
+[lints]
+workspace = true

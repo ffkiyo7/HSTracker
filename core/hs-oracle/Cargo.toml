@@ -1,0 +1,16 @@
+[package]
+name = "hs-oracle"
+version.workspace = true
+edition.workspace = true
+# 仅测试 / xtask 用（Oracle 对账，T2-04）
+publish = false
+
+[dependencies]
+hs-carddb.workspace = true
+hs-model.workspace = true
+hs-log.workspace = true
+hs-engine.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
