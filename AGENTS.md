@@ -28,6 +28,15 @@ env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u AL
 - build phase：不改写 `HSTracker/Resources/`；`NET_VERSION` 保持 `net8.0`；BobsBuddy / HearthDb 只由 `Vendor/Managed/` + `*-version.txt` 提供，升级只走 `scripts/update-managed-deps.sh`；只有 github.com 走代理。
 - `project.pbxproj` 任务没要求就不动；新 `.swift` 手工登记 4 处，漏了不报错。
 
+## 验证
+
+- 交付前按上面的环境跑 `build` 和 `test`。
+- 动了界面或 overlay，要启动 Debug 版截图确认；需要炉石对局才能复现的，写明没实测。
+
+## 审查重点
+
+线程与时序、新 `.swift` 的 4 处登记、`.xcstrings` 规则。
+
 ## 本地化
 
 - 译文只放 `.xcstrings`；只增改 zh-Hans，不删 key、不改已有的其他语言译文、不覆盖已有的 zh-Hans 译文。
@@ -37,5 +46,5 @@ env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u AL
 
 ## 文档
 
-`docs/` 用中文。`docs/PLAN.md` 只记提交记录、构建 / 测试记录和项目细节，做完一项补一行；
+`docs/` 用中文。`docs/PLAN.md` 已停用（2026-12-07 用户拍板，历史记录保留不再追加），只维护单页看板 `docs/rewrite/status.md`（每次收工必须更新）；
 `docs/upstream-merges.md` 是合并手册；`docs/archive/` 是归档原文，不改。

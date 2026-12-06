@@ -59,3 +59,6 @@ dsa_priv.pem
 HSTracker/RedDragon/.swiftpm/
 Packages/*/.swiftpm/
 Mods/*/.swiftpm/
+
+# delivery-loop 的任务目录
+.agent-tasks/
