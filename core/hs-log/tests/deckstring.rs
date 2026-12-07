@@ -1,10 +1,11 @@
-//! deckstring 解码对账（全量档，`#[ignore]`；GM7 不在时硬失败）：
+//! deckstring 解码对账：
 //!
-//! - GM7 `raw/` 全部会话的每个 `Finding Game With Deck:` 块都能解码；
-//! - Oracle 用到的会话里，每局按旧版 `gm7Deck` 规则选出的卡组（上一局之后、本局 GameState
-//!   `CREATE_GAME` 及以前的最后一个 Finding 块）经 `hs-carddb` 换成 card_id 后，与 Oracle
-//!   `header.player_deck` 的 cards + sideboards 完全一致；
-//! - 仓库 fixture 的 `*.deck.json`：在 GM7 全部 Finding 块里找同一套牌互证，结果打印出来。
+//! - 全量档（`#[ignore]`；GM7 不在时硬失败）：GM7 `raw/` 全部会话的每个 `Finding Game With Deck:`
+//!   块都能解码；Oracle 里 `deck_bound` 且非变体的局，按旧版 `gm7Deck` 规则选出的卡组（上一局之后、
+//!   本局 GameState `CREATE_GAME` 及以前的最后一个 Finding 块）经 `hs-carddb` 换成 card_id 后，与
+//!   Oracle `header.player_deck` 的 cards + sideboards 完全一致；
+//! - 快档：仓库 fixture 的 `*.deck.json` 本身合法（与 GM7 无同一套牌，不做互证，见
+//!   `fixture_deck_json_is_well_formed`）。
 //!
 //! 下界用「上一局的 `CREATE_GAME`」而不是旧版的「上一局最后一行」：区间只往前放宽，取的仍是
 //! 区间内最后一块，对绑定了卡组（`deck_bound`）的局结果相同；未绑定卡组的局不比。
@@ -146,21 +147,22 @@ fn deckstrings_match_oracle_player_deck() {
     .unwrap();
 
     // 1. 全部会话的全部 Finding 块都能解码
-    let mut all_blocks: Vec<(String, u32, PlainDeck)> = Vec::new();
+    let mut decoded = 0usize;
     let mut failures = Vec::new();
     for dir in gm7_sessions() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let s = Session::load(&dir);
         for (_, line_no, _, ds) in finding(&s) {
             match decode(&ds) {
-                Ok(d) => all_blocks.push((name.clone(), line_no, plain(db, &d))),
+                Ok(_) => decoded += 1,
                 Err(e) => failures.push(format!(
                     "{name}/Decks.log 第 {line_no} 行 deckstring 解码失败：{e:?}"
                 )),
             }
         }
     }
-    eprintln!("GM7 全部 Finding 块：{} 个可解码", all_blocks.len());
+    eprintln!("GM7 全部 Finding 块：{decoded} 个可解码");
+    assert!(decoded > 0, "GM7 里一个 Finding 块都没有");
 
     // 2. Oracle 每局对账
     let mut games: BTreeMap<String, Vec<(u32, String)>> = BTreeMap::new();
@@ -236,41 +238,54 @@ fn deckstrings_match_oracle_player_deck() {
     }
     eprintln!("Oracle 对账：{} 个会话、{compared} 局", games.len());
     assert_eq!(games.len(), 9, "Oracle 应覆盖 9 个 GM7 会话");
+    assert!(compared > 0, "Oracle 对账一局都没比");
 
-    // 3. fixture 卡组互证（只报告）
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// 快档：仓库 fixture 的 `*.deck.json` 能按 Oracle `player_deck` 的形状解析，且每张卡（含 sideboard
+/// 主人与附属卡）都能在卡库里按 card_id 查到、张数为正。
+///
+/// 这些 9–10 月的卡组与 12 月 GM7 会话没有同一套牌，无法和 deckstring 解码互证（2026-12-07 拍板：
+/// deckstring 以 GM7 全部 deck_bound 非变体局对 Oracle 100% 一致 + 单元测试为准），这里只守住
+/// fixture 本身合法。
+#[test]
+fn fixture_deck_json_is_well_formed() {
+    let db = db();
     let mut seen = std::collections::BTreeSet::new();
     for (_, _, deck_path) in fixtures() {
         if !seen.insert(deck_path.clone()) {
             continue;
         }
-        let v: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&deck_path).unwrap()).unwrap();
-        let want = json_deck(&v, "id");
-        let hits: Vec<_> = all_blocks.iter().filter(|(_, _, d)| *d == want).collect();
-        let name = deck_path.file_name().unwrap().to_string_lossy();
-        match hits.first() {
-            Some((s, n, _)) => eprintln!(
-                "fixture 卡组 {name}：与 GM7 {s}/Decks.log 第 {n} 行等 {} 个 Finding 块一致",
-                hits.len()
-            ),
-            None => {
-                // 最接近的一块：按「主卡 (id, 张数) 对称差」计
-                let diff = |d: &PlainDeck| {
-                    let a: std::collections::BTreeSet<_> = d.cards.iter().collect();
-                    let b: std::collections::BTreeSet<_> = want.cards.iter().collect();
-                    a.symmetric_difference(&b).count()
-                };
-                let near = all_blocks.iter().min_by_key(|(_, _, d)| diff(d));
-                let near = near.map_or_else(String::new, |(s, n, d)| {
-                    format!(
-                        "；最接近的是 {s}/Decks.log 第 {n} 行，主卡对称差 {} 项",
-                        diff(d)
-                    )
-                });
-                eprintln!("fixture 卡组 {name}：GM7 里没有同一套牌（无法互证）{near}");
+        let name = deck_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let v: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&deck_path).unwrap_or_else(|e| panic!("读 {name}：{e}")),
+        )
+        .unwrap_or_else(|e| panic!("{name} 不是合法 JSON：{e}"));
+        let deck = json_deck(&v, "id");
+        assert!(!deck.cards.is_empty(), "{name}：cards 为空");
+        let check = |what: &str, cards: &[(String, i64)]| {
+            for (id, n) in cards {
+                assert!(*n > 0, "{name}：{what} {id} 张数 {n}");
+                assert!(
+                    db.by_card_id(id).is_some(),
+                    "{name}：{what} {id} 卡库里查不到"
+                );
             }
+        };
+        check("主卡", &deck.cards);
+        for (owner, side) in &deck.sideboards {
+            assert!(
+                db.by_card_id(owner).is_some(),
+                "{name}：sideboard 主人 {owner} 卡库里查不到"
+            );
+            assert!(!side.is_empty(), "{name}：sideboard {owner} 为空");
+            check("附属卡", side);
         }
     }
-
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    assert_eq!(seen.len(), 4, "oracle-inputs.json 应引用 4 份卡组");
 }
