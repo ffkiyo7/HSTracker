@@ -69,18 +69,9 @@
 - 分支（12-07）：**直接在 `dev0923` 上推进**，不另拉重写分支；已同步更新 [blueprint.md](blueprint.md) D-12 与 [stage2/README.md](stage2/README.md) 第 7 节。
 - `docs/PLAN.md`（12-07）：**即刻停用**，今后只维护本页 `docs/rewrite/status.md`；已同步更新 [AGENTS.md](../../AGENTS.md) 与 [stage2/README.md](stage2/README.md) 第 7 节。
 - Rewind 同毫秒吞行（12-07）：若 T2-05 对账确实撞上旧版按时间区间误吞同毫秒正常行的 bug，**保留新版正确行为 + 登记为有意修复的新偏差**（不复刻旧 bug；出现时仍须给出具体复现行号与影响面，经核实后再写入对账白名单）；已同步更新 [stage2/T2-05.md](stage2/T2-05.md) 与 [stage2/README.md](stage2/README.md) 第 4.4 节。
-  <!-- kani #qisw done
-  > 刻，还是登记为有意修复的新偏差？出现时再请你定，不预先改。
-  @ruru 2026-12-07 00:18: 解释一下 rewind 这条
-  @antigravity: 已把正文改写得更直白了。通俗解释一下：
-    - 什么是 Rewind：炉石里的“时间回溯”效果（比如半稳定传送门），触发时记牌器要把刚打出的那一步操作全部撤销、退回到打牌前。
-    - 旧版为什么可能“吞行”：旧版 Swift 撤销的方法比较粗糙——记住“打牌时刻”到“回溯时刻”的时间段，再把日志重头读一遍，凡是落在这个时间段内的日志行全跳过。但炉石一毫秒内能写几十行日志，如果打牌前一句正常日志或回溯后一句正常日志刚好也在同一毫秒，旧版只看时间不看行号，就会顺手把正常日志也跳掉（吞行 bug）。
-    - 新版怎么做：新版 Rust 在每次打牌前直接拍内存存档，触发回溯就精确读档回到打牌前那一行，不会误吞同毫秒的正常日志。
-    - 为什么放这儿：用来对账的标准答案（Oracle）是旧版 Swift 导出来的。如果做 T2-05 对账时，那几局含回溯的语料真的撞上了这个差异（其实新版是对的、旧版吞行了），到时候就要请你二选一——是让新版迁就旧版也吞掉，还是保留新版正确逻辑、把这一处记进“有意修复”白名单。现在还没跑、也未必真撞上，所以不用现在定，真遇到了再拿具体日志给你拍板。
-  -->
+- 快档 / 全量档重 I/O 划分（12-07）：保持快档 ≤ 3 s（热缓存、不含编译），**把 78 局 Oracle 扫描和端到端真跑两遍 `sync-cards`（NFC 负向）挪到全量档（`scripts/test.sh` / `oracle-diff`）**，快档只留轻量单测和小样本；已同步更新 [stage2/README.md](stage2/README.md) 与 [stage2/T2-02.md](stage2/T2-02.md)（T2-02 现有测试待小改动归档）。
+- `sync-cards --fetch` 落盘位置（12-07）：**下载改存 GM7**（`/Volumes/GM7/hstracker-corpus/carddefs/<build>/CardDefs.xml`，严格遵循“下载只落 GM7”原则；离线查找先查 GM7 再回退仓库已有 `downloaded-frameworks/cards/<build>/`）；已同步更新 [stage2/T2-02.md](stage2/T2-02.md)（待小改动同步代码）。
+- T2-04 `oracle-diff` 承载形态（12-07）：**单独拆成独立包 `core/oracle-diff`**，不挂回 `xtask`，保持 `xtask` 零 workspace 依赖随时可自举 `sync-cards`；`scripts/build-rust.sh oracle-diff` 改调 `oracle-diff` 包；已同步更新 [stage2/README.md](stage2/README.md) 与 [stage2/T2-04.md](stage2/T2-04.md)。
 
 ## 等你拍板的问题
-以下 3 项由 T2-02 审查（12-07）提出，涉及已定规格 / 架构，未擅自修改：
-- **快档 ≤ 3 s 预算与重 I/O 测试的归档**：T2-02 起快档里有三项重 I/O 测试——扫描全部 78 份 Oracle（933 MB）的 card_id 覆盖测试（约 0.5 s，与全量 XML 对照共用）、全量 XML（70 MB）逐卡对照、端到端 NFC 硬门测试（真跑两次 `xtask sync-cards`，约 1.3–2 s）。目前快档单轮约 2.2 s，仍在预算内，但余量很小，T2-03 之后再加测试大概率超 3 s。可选：维持现状；把 Oracle 扫描与 NFC 端到端挪到全量档（`oracle-diff` / `test.sh`），快档只留单测与 fixture；或快档对 XML 只抽样（规格原文 500 张 + 全部可收藏）。
-- **`sync-cards --fetch` 落盘位置冲突**：`stage2/README.md` 第 6 节与本页「已拍板」写“下载只落 GM7”，`stage2/T2-02.md` §3.1 写“落到同一目录”（即仓库内 gitignored 的 `downloaded-frameworks/cards/<build>/`，在内置盘）。当前实现按 T2-02.md 落到仓库目录（`--fetch` 尚未实测）。请定以哪份为准；若改落 GM7，需同时定 GM7 上的目录（如 `/Volumes/GM7/hstracker-corpus/carddefs/<build>/`）和本地查找顺序。
-- **T2-04 `oracle-diff` 的承载形态**：T2-02 起 `xtask` 不再依赖任何 workspace crate（`.bin` 不入库，新克隆没有它时 `hs-carddb-data` 编不过，xtask 必须照样能编出来跑 `sync-cards` 自举）。`oracle-diff` 需要 `hs-engine`，可选：① 独立 bin / crate（如 `core/oracle-diff` 或 `hs-oracle` 自带 `[[bin]]`），`build-rust.sh oracle-diff` 改调它；② xtask 加可选 feature `engine`（默认关），`oracle-diff` 时 `--features engine`。倾向 ①（依赖图最清楚、`sync-cards` 永远不受卡库影响）。
+- 暂无（T2-02 审查提出的 3 项规格/架构问题均已拍板）。

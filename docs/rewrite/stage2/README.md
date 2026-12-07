@@ -15,7 +15,7 @@
 | [T2-01](T2-01.md) | `core/` workspace、构建脚本、离线依赖、lint 与 profile | — | `scripts/build-rust.sh test` 绿；内置盘零 Rust 产物 |
 | [T2-02](T2-02.md) | `xtask sync-cards` → `CardDefs.bin` → `hs-carddb-data` + `hs-carddb` | T2-01 | 与 Swift `Cards` 全量逐卡一致；卡名 NFC 硬门 |
 | [T2-03](T2-03.md) | `hs-model` 领域类型 + `hs-log` 四种日志词法器 + deckstring 解码 | T2-01（`hs-model` 用到 T2-02 的 `CardIdx`） | 28 MB `Power.log` 词法 ≤ 20 ms；`Decks.log` 解码对 `header.player_deck` 100% 一致 |
-| [T2-04](T2-04.md) | Oracle 对账工具（新 crate `hs-oracle`）：快档 harness + `xtask oracle-diff` | T2-01、T2-03 | 对齐器单测全绿；不依赖引擎的结构自洽 78 份通过；echo 替身 78 份 0 Diff |
+| [T2-04](T2-04.md) | Oracle 对账工具（新 crate `hs-oracle` + 独立包 `oracle-diff`）：快档 harness + 全量 CLI | T2-01、T2-03 | 对齐器单测全绿；不依赖引擎的结构自洽 78 份通过；echo 替身 78 份 0 Diff |
 | [T2-05](T2-05.md) | `hs-engine` 核心实体机 + 对局生命周期 + Rewind 检查点环 | T2-02、T2-03、T2-04 | 代表 fixture（含 rewind、reconnect）`entities` 基础字段 / `turn` / `step` / `game_end_summary` 0 Diff |
 | [T2-06](T2-06.md) | `hs-engine` 引擎内卡牌特例 + `EntityInfo` 全字段 | T2-05 | 全部 78 份 `header` + `entities` + `opponent_hand` + `game_end_summary` 0 Diff |
 | [T2-07](T2-07.md) | 行模型（`PlayerCardZones`、排序、`ExtraInfo` 分行、sideboards…） | T2-06 | 全部 78 份 `player_tracker` + `opponent_tracker`（按投影清单）0 Diff |
@@ -77,8 +77,8 @@ T2-08 的 DSL、生成器和编解码骨架可以和 T2-06 / T2-07 并行，但�
 
 | 档位 | 命令 | 范围 | 预算 | GM7 未挂载时 |
 |---|---|---|---|---|
-| 快档 | `scripts/build-rust.sh test`（即 `cargo test`） | 单元测试 + 仓库内 15 份 fixture 日志的词法/状态机自洽测试 + fixture 档 16 份 Oracle 对账 | ≤ 3 s（不含编译） | Oracle 对账用例 skip 并打印醒目警告；其余照跑 |
-| 全量档 | `scripts/build-rust.sh oracle-diff --stage 2-full`（即 release 下的 `xtask oracle-diff`） | 全部 78 份 Oracle | ≤ 15 s（热缓存） | **硬失败**（非零退出） |
+| 快档 | `scripts/build-rust.sh test`（即 `cargo test`） | 轻量单元测试与小样本 + 仓库内 15 份 fixture 日志的词法/状态机自洽测试 + fixture 档 16 份 Oracle 对账（不含 78 局 Oracle 全量扫描和端到端真跑 `sync-cards`） | ≤ 3 s（热缓存，不含编译） | Oracle 对账用例 skip 并打印醒目警告；其余照跑 |
+| 全量档 | `scripts/build-rust.sh oracle-diff --stage 2-full`（release 下的独立包 `oracle-diff`）与 `scripts/test.sh` | 全部 78 份 Oracle 对账 + 78 局卡库 `card_id` 扫描 + 端到端 `sync-cards` NFC 硬门等重 I/O 用例 | `oracle-diff` ≤ 15 s（热缓存） | **硬失败**（非零退出） |
 
 改动 `hs-log` / `hs-engine` 的 commit 提交前必须跑全量档。
 
