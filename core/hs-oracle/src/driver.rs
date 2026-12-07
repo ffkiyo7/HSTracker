@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use hs_carddb::CardDb;
 use hs_log::{
@@ -34,6 +35,10 @@ pub struct LoadedSource {
     pub loading_bytes: Vec<u8>,
     /// `Decks.log` 原始字节（fixture 为空）。
     pub decks_bytes: Vec<u8>,
+    /// `Power.log` 各行起始字节偏移（按需建一次，供 `raw_log_line` O(1) 取行）。
+    power_line_starts: OnceLock<Vec<usize>>,
+    /// `LoadingScreen.log` 各行起始字节偏移（按需建一次，供 `raw_log_line` O(1) 取行）。
+    loading_line_starts: OnceLock<Vec<usize>>,
     /// 会话时钟。
     pub clock: SessionClock,
     /// 是否有非空 `LoadingScreen` 通过过滤行。
@@ -87,6 +92,8 @@ impl LoadedSource {
             power_bytes,
             loading_bytes: Vec::new(),
             decks_bytes: Vec::new(),
+            power_line_starts: OnceLock::new(),
+            loading_line_starts: OnceLock::new(),
             clock,
             has_loading_screen: false,
             games,
@@ -141,6 +148,8 @@ impl LoadedSource {
             power_bytes,
             loading_bytes,
             decks_bytes,
+            power_line_starts: OnceLock::new(),
+            loading_line_starts: OnceLock::new(),
             clock,
             has_loading_screen,
             games,
@@ -158,23 +167,18 @@ impl LoadedSource {
         Ok(merge_timeline(power, loading).collect())
     }
 
-    /// 解析指定对局要绑定的套牌（照抄 `GoldenOracleExporter.export` + `gm7Deck`）。
-    ///
-    /// **T2-04 临时捷径（待 T2-05 接入真引擎后移植两遍重放）**：
-    /// 旧版导出器（`GoldenOracleExportTests.swift:1182-1190` + `:645` `deckMismatch()`）会先带套牌重放，
-    /// 再根据实体状态判断套牌是否不符，若不符则去掉套牌重跑第二遍（`deck_bound` 是重放算出来的）。
-    /// T2-04 尚未实现真引擎、没有实体状态，因此这里直接读取 manifest 的 `deck_bound` 作为输入开关；
-    /// 这会使 `header.deck_bound` / `player_deck` 的比对在 T2-04 期间成为同义反复，且未覆盖 `bug-t11`
-    /// 这类不符回退检测。T2-05 接入真引擎后须移植完整的两遍重放逻辑并移除 `deck_bound_hint`。
+    /// 解析指定对局候选要绑定的套牌（逐条照抄 `GoldenOracleExportTests.swift:1182` 与 `gm7Deck` `:1151-1174`）：
+    /// `variant == Some("nodeck")` 时为 `None`，否则优先用 fixture 卡组，其次按 `Decks.log` 时间窗选牌。
+    /// 最终是否绑定由 [`drive_and_align`] 两遍重放里的 `OracleView::deck_mismatch()` 决定，
+    /// 不读取 `manifest.json` 的 `deck_bound`。
     pub fn resolve_deck(
         &self,
         timeline: &[TimelineLine<'_>],
         spec: &GameSpec,
         variant: Option<&str>,
-        deck_bound_hint: bool,
         db: &CardDb,
     ) -> Option<BoundDeck> {
-        if variant == Some("nodeck") || !deck_bound_hint {
+        if variant == Some("nodeck") {
             return None;
         }
         if let Some(d) = &self.fixture_deck {
@@ -191,19 +195,41 @@ impl LoadedSource {
     }
 
     /// 按 `(source_file, 1-based line_no)` 取原始日志行文本（用于差异报告附带日志原文）。
+    /// 每个源首次访问时只建一次行起始偏移索引，后续按行号 O(1) 切片。
     pub fn raw_log_line(&self, source_file: &str, line_no: u32) -> Option<String> {
-        if line_no == 0 {
+        let idx = (line_no as usize).checked_sub(1)?;
+        let (bytes, cache) = if source_file == "LoadingScreen.log" {
+            (&self.loading_bytes, &self.loading_line_starts)
+        } else {
+            (&self.power_bytes, &self.power_line_starts)
+        };
+        let starts = cache.get_or_init(|| build_line_starts(bytes));
+        let &start = starts.get(idx)?;
+        if start > bytes.len() {
             return None;
         }
-        let bytes = if source_file == "LoadingScreen.log" {
-            &self.loading_bytes
-        } else {
-            &self.power_bytes
+        let end = match starts.get(idx + 1) {
+            Some(&next_start) => next_start.saturating_sub(1),
+            None => bytes.len(),
         };
-        let raw = bytes.split(|&b| b == b'\n').nth((line_no - 1) as usize)?;
+        let raw = bytes.get(start..end)?;
         let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
         Some(String::from_utf8_lossy(trimmed).into_owned())
     }
+}
+
+fn build_line_starts(bytes: &[u8]) -> Vec<usize> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut starts = Vec::new();
+    starts.push(0);
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            starts.push(i + 1);
+        }
+    }
+    starts
 }
 
 fn lex_power_lines<'a>(
@@ -242,9 +268,68 @@ struct DriverCheckpoint {
     out_of_block: usize,
 }
 
-/// 驱动单局重放并对账（单遍执行，不偷看 Oracle `rewind` 标记；严格照抄 `runPass` `:499-631`）。
+/// 驱动单局重放并对账（含 `deckMismatch` 两遍重放；严格照抄 `GoldenOracleExportTests.swift:499-631` 与 `:1182-1190`）：
+///
+/// 1. 先用 `make_engine()` 构造干净引擎并带 `deck` 重放第一遍（单遍执行，不偷看 Oracle `rewind` 标记）；
+/// 2. 若 `deck.is_some()` 且局末 `engine.view().deck_mismatch().is_some()`，作废第一遍全部暂存采样、
+///    差异与结构状态，再用 `make_engine()` 构造全新干净引擎以 `deck = None` 重跑第二遍；
+/// 3. 最终对账结果完全来自有效那一遍。
 #[allow(clippy::too_many_arguments)]
-pub fn drive_and_align(
+pub fn drive_and_align<E, F>(
+    timeline: &[TimelineLine<'_>],
+    spec: &GameSpec,
+    power_file_name: &str,
+    slug: &str,
+    variant: Option<&str>,
+    deck: Option<&BoundDeck>,
+    match_info: Option<&MatchInfo>,
+    mut make_engine: F,
+    oracle: &OracleGame,
+    scope: &DiffScope,
+    all_diffs: bool,
+) -> AlignOutcome
+where
+    E: ReplayEngine,
+    F: FnMut() -> E,
+{
+    let mut engine = make_engine();
+    let (outcome, mismatch) = drive_single_pass(
+        timeline,
+        spec,
+        power_file_name,
+        slug,
+        variant,
+        deck,
+        match_info,
+        &mut engine,
+        oracle,
+        scope,
+        all_diffs,
+    );
+    if deck.is_some() && mismatch.is_some() {
+        drop(outcome);
+        drop(engine);
+        let mut clean_engine = make_engine();
+        let (second_outcome, _) = drive_single_pass(
+            timeline,
+            spec,
+            power_file_name,
+            slug,
+            variant,
+            None,
+            match_info,
+            &mut clean_engine,
+            oracle,
+            scope,
+            all_diffs,
+        );
+        return second_outcome;
+    }
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_single_pass(
     timeline: &[TimelineLine<'_>],
     spec: &GameSpec,
     power_file_name: &str,
@@ -256,7 +341,7 @@ pub fn drive_and_align(
     oracle: &OracleGame,
     scope: &DiffScope,
     all_diffs: bool,
-) -> AlignOutcome {
+) -> (AlignOutcome, Option<String>) {
     let mut aligner = Aligner::new(oracle, scope, all_diffs);
     let baseline = if spec.is_practice() {
         BaselineMode::Adventure
@@ -434,11 +519,18 @@ pub fn drive_and_align(
         }
     }
 
+    // 对齐 GoldenOracleExportTests.swift:636-639：局末检测绑定卡组是否不符。
+    let mismatch = if deck.is_some() {
+        engine.view().deck_mismatch()
+    } else {
+        None
+    };
+
     // header 在整局跑完后才完整（build_number / game_type / format_type / player_id / opponent_id）。
     let header = engine.view().project_header(slug, variant);
     aligner.check_header(&header, power_file_name);
 
-    aligner.finish()
+    (aligner.finish(), mismatch)
 }
 
 /// 驱动产出的单条结构采样点（供无引擎结构自洽测试使用）。
@@ -1176,45 +1268,54 @@ fn run_single_game(
     let bytes = read_verified(&jsonl_path, Some(&mg.sha256), verify_sha256)?;
     let oracle_game = crate::record::parse_oracle_jsonl(&bytes, &mg.slug)?;
 
-    let (source, spec) = lookup_game_spec(sources, mg)?;
+    let (source, spec) = match lookup_game_spec(sources, mg) {
+        Ok(pair) => pair,
+        Err(OracleError::InvalidData(reason)) => {
+            return Ok(crate::report::GameReport::structural_error(
+                mg.slug.clone(),
+                reason,
+                started.elapsed().as_millis() as u64,
+            ));
+        }
+        Err(e) => return Err(e),
+    };
     if spec.segments.len() != mg.segments
         || spec.truncated != mg.truncated
         || spec.game_start_source() != mg.game_start_source
     {
-        return Err(OracleError::InvalidData(format!(
-            "{}: 对局切分与 manifest 不一致（segments {}/{}, truncated {}/{}, game_start_source {}/{}）",
-            mg.slug,
-            spec.segments.len(),
-            mg.segments,
-            spec.truncated,
-            mg.truncated,
-            spec.game_start_source(),
-            mg.game_start_source
-        )));
+        return Ok(crate::report::GameReport::structural_error(
+            mg.slug.clone(),
+            format!(
+                "对局切分与 manifest 不一致（segments {}/{}, truncated {}/{}, game_start_source {}/{}）",
+                spec.segments.len(),
+                mg.segments,
+                spec.truncated,
+                mg.truncated,
+                spec.game_start_source(),
+                mg.game_start_source
+            ),
+            started.elapsed().as_millis() as u64,
+        ));
     }
 
     let timeline = source.merged_timeline()?;
-    // 临时捷径：读取 manifest.deck_bound 决定是否绑定；T2-05 接入真引擎后改由两遍重放 + deckMismatch 判定。
-    let deck = source.resolve_deck(&timeline, spec, mg.variant.as_deref(), mg.deck_bound, db);
+    let deck = source.resolve_deck(&timeline, spec, mg.variant.as_deref(), db);
     let mi = crate::structure::match_info(spec, preferred_local_name);
 
     let mut outcome = match engine_kind {
-        EngineKind::Echo => {
-            let mut eng = crate::project::EchoEngine::new(&oracle_game);
-            drive_and_align(
-                &timeline,
-                spec,
-                &source.power_file_name,
-                &mg.slug,
-                mg.variant.as_deref(),
-                deck.as_ref(),
-                mi.as_ref(),
-                &mut eng,
-                &oracle_game,
-                scope,
-                all_diffs,
-            )
-        }
+        EngineKind::Echo => drive_and_align(
+            &timeline,
+            spec,
+            &source.power_file_name,
+            &mg.slug,
+            mg.variant.as_deref(),
+            deck.as_ref(),
+            mi.as_ref(),
+            || crate::project::EchoEngine::new(&oracle_game),
+            &oracle_game,
+            scope,
+            all_diffs,
+        ),
         EngineKind::Null => {
             let rewinds: Vec<OracleRewind> = oracle_game
                 .records
@@ -1224,7 +1325,6 @@ fn run_single_game(
                     _ => None,
                 })
                 .collect();
-            let mut eng = crate::project::NullEngine::new(rewinds);
             drive_and_align(
                 &timeline,
                 spec,
@@ -1233,7 +1333,7 @@ fn run_single_game(
                 mg.variant.as_deref(),
                 deck.as_ref(),
                 mi.as_ref(),
-                &mut eng,
+                || crate::project::NullEngine::new(rewinds.clone()),
                 &oracle_game,
                 scope,
                 all_diffs,
@@ -1500,6 +1600,8 @@ mod tests {
                 power_bytes: Vec::new(),
                 loading_bytes: Vec::new(),
                 decks_bytes: Vec::new(),
+                power_line_starts: OnceLock::new(),
+                loading_line_starts: OnceLock::new(),
                 clock: SessionClock::without_start(),
                 has_loading_screen: false,
                 games: vec![GameSpec {
@@ -1554,5 +1656,345 @@ mod tests {
             Err(OracleError::InvalidData(_))
         ));
         assert!(lookup_game_spec(&sources, &make_mg("fixtures/a.log", 1)).is_ok());
+    }
+
+    #[test]
+    fn raw_log_line_index_matches_split_across_edge_cases() {
+        let power = b"line1\r\nline2\nline3\n".to_vec();
+        let loading = b"ls1\r\nls2".to_vec();
+        let src = LoadedSource {
+            power_file_name: "Power.log".to_owned(),
+            power_bytes: power,
+            loading_bytes: loading,
+            decks_bytes: Vec::new(),
+            power_line_starts: OnceLock::new(),
+            loading_line_starts: OnceLock::new(),
+            clock: SessionClock::without_start(),
+            has_loading_screen: true,
+            games: Vec::new(),
+            fixture_deck: None,
+        };
+        assert_eq!(src.raw_log_line("Power.log", 0), None);
+        assert_eq!(src.raw_log_line("Power.log", 1).as_deref(), Some("line1"));
+        assert_eq!(src.raw_log_line("Power.log", 2).as_deref(), Some("line2"));
+        assert_eq!(src.raw_log_line("Power.log", 3).as_deref(), Some("line3"));
+        assert_eq!(src.raw_log_line("Power.log", 4).as_deref(), Some(""));
+        assert_eq!(src.raw_log_line("Power.log", 5), None);
+        assert_eq!(
+            src.raw_log_line("LoadingScreen.log", 1).as_deref(),
+            Some("ls1")
+        );
+        assert_eq!(
+            src.raw_log_line("LoadingScreen.log", 2).as_deref(),
+            Some("ls2")
+        );
+        assert_eq!(src.raw_log_line("LoadingScreen.log", 3), None);
+    }
+
+    #[test]
+    fn two_pass_replay_discards_first_pass_diffs_when_deck_mismatches() {
+        use std::borrow::Cow;
+        use std::sync::{Arc, Mutex};
+
+        use crate::project::{OracleView, PushOutcome};
+        use crate::record::{
+            OracleDeckCard, OracleGameEndSummary, OracleHeader, OracleRecord, OracleSampleMeta,
+            OracleState,
+        };
+        use hs_model::PlayerId;
+
+        struct MismatchTestEngine {
+            log: Arc<Mutex<Vec<bool>>>,
+            bound: bool,
+            block_depth: usize,
+            expected_state: OracleState,
+            expected_summary: OracleGameEndSummary,
+            expected_header: OracleHeader,
+        }
+
+        impl OracleView for MismatchTestEngine {
+            fn project_header(&self, slug: &str, variant: Option<&str>) -> Cow<'_, OracleHeader> {
+                let mut h = self.expected_header.clone();
+                h.slug = slug.to_owned();
+                h.variant = variant.map(str::to_owned);
+                // 第一遍带卡组时故意把 deck_bound 设为 true（与 Oracle 的 false 冲突）
+                h.deck_bound = self.bound;
+                Cow::Owned(h)
+            }
+
+            fn project_state(&self, segment: u32) -> Cow<'_, OracleState> {
+                let mut s = self.expected_state.clone();
+                s.segment = segment;
+                // 第一遍带卡组时故意产出错误的 turn，制造差异
+                if self.bound {
+                    s.turn = 999;
+                }
+                Cow::Owned(s)
+            }
+
+            fn project_game_end_summary(
+                &self,
+                segment: u32,
+                line_no: u32,
+            ) -> Cow<'_, OracleGameEndSummary> {
+                let mut s = self.expected_summary.clone();
+                s.segment = segment;
+                s.line_no = line_no;
+                Cow::Owned(s)
+            }
+
+            fn hand_inferred_player_id(&self) -> Option<PlayerId> {
+                Some(PlayerId(1))
+            }
+
+            fn deck_mismatch(&self) -> Option<String> {
+                if self.bound {
+                    Some("not in the bound deck: SC_000".to_owned())
+                } else {
+                    None
+                }
+            }
+        }
+
+        impl ReplayEngine for MismatchTestEngine {
+            fn reset(&mut self) {}
+            fn bind_deck(&mut self, deck: Option<&BoundDeck>) {
+                self.bound = deck.is_some();
+                self.log.lock().unwrap().push(self.bound);
+            }
+            fn on_synthetic_game_start(
+                &mut self,
+                _baseline: BaselineMode,
+                _time: hs_model::LogTime,
+            ) {
+            }
+            fn on_synthetic_reconnect(&mut self, _time: hs_model::LogTime) {}
+            fn apply_match_info(&mut self, _info: &MatchInfo) {}
+            fn in_block(&self) -> bool {
+                self.block_depth > 0
+            }
+            fn push(&mut self, line: &TimelineLine<'_>) -> PushOutcome {
+                let before = self.block_depth > 0;
+                if is_power_task_list(line) {
+                    if is_block_start(line) {
+                        self.block_depth += 1;
+                    } else if is_ptl_create_game(line) {
+                        self.block_depth = 0;
+                    } else if is_block_end(line) {
+                        self.block_depth = self.block_depth.saturating_sub(1);
+                    }
+                }
+                PushOutcome {
+                    in_block_before: before,
+                    in_block_after: self.block_depth > 0,
+                    rewind: None,
+                    game_complete: is_complete(line),
+                }
+            }
+            fn drain_deferred(&mut self) {}
+            fn view(&self) -> &dyn OracleView {
+                self
+            }
+        }
+
+        let log_text = synthetic_power_game("Local#1", "Opp#2", 1);
+        let clock = SessionClock::without_start();
+        let power = lex_power_lines(log_text.as_bytes(), &clock, "Power.log").unwrap();
+        let timeline: Vec<TimelineLine<'_>> = power.into_iter().map(TimelineLine::Power).collect();
+        let games = split_games(&timeline, false);
+        assert_eq!(games.len(), 1);
+        let spec = &games[0];
+
+        let expected_header = OracleHeader {
+            schema_version: "1.0".to_owned(),
+            slug: "mismatch_case".to_owned(),
+            deck_bound: false,
+            player_deck: None,
+            ..Default::default()
+        };
+        let expected_state = OracleState {
+            segment: 0,
+            turn: 1,
+            step: "MAIN_ACTION".to_owned(),
+            ..Default::default()
+        };
+        let expected_summary = OracleGameEndSummary {
+            line_no: 8,
+            segment: 0,
+            result: "WIN".to_owned(),
+            was_conceded: false,
+            turns: 1,
+        };
+        let oracle = OracleGame {
+            header: expected_header.clone(),
+            records: vec![
+                OracleRecord::State {
+                    meta: OracleSampleMeta {
+                        kind: SampleKind::Setup,
+                        line_no: 6,
+                        source_file: "Power.log".to_owned(),
+                        segment: 0,
+                    },
+                    state: Box::new(expected_state.clone()),
+                },
+                OracleRecord::State {
+                    meta: OracleSampleMeta {
+                        kind: SampleKind::BlockEnd,
+                        line_no: 7,
+                        source_file: "Power.log".to_owned(),
+                        segment: 0,
+                    },
+                    state: Box::new(expected_state.clone()),
+                },
+                OracleRecord::State {
+                    meta: OracleSampleMeta {
+                        kind: SampleKind::GameEndState,
+                        line_no: 8,
+                        source_file: "Power.log".to_owned(),
+                        segment: 0,
+                    },
+                    state: Box::new(expected_state.clone()),
+                },
+                OracleRecord::GameEndSummary(expected_summary.clone()),
+            ],
+        };
+
+        let candidate_deck = BoundDeck {
+            name: "test".to_owned(),
+            player_class: "mage".to_owned(),
+            hero_id: "HERO_08".to_owned(),
+            cards: vec![OracleDeckCard {
+                card_id: "CS2_231".to_owned(),
+                count: 1,
+            }],
+            sideboards: Vec::new(),
+        };
+
+        let bind_log = Arc::new(Mutex::new(Vec::new()));
+        let make_calls = Arc::new(Mutex::new(0usize));
+        let outcome = drive_and_align(
+            &timeline,
+            spec,
+            "Power.log",
+            "mismatch_case",
+            None,
+            Some(&candidate_deck),
+            None,
+            || {
+                *make_calls.lock().unwrap() += 1;
+                MismatchTestEngine {
+                    log: Arc::clone(&bind_log),
+                    bound: false,
+                    block_depth: 0,
+                    expected_state: expected_state.clone(),
+                    expected_summary: expected_summary.clone(),
+                    expected_header: expected_header.clone(),
+                }
+            },
+            &oracle,
+            &DiffScope::full_phase2(),
+            true,
+        );
+
+        assert_eq!(
+            *make_calls.lock().unwrap(),
+            2,
+            "不符时必须构造干净引擎跑两遍"
+        );
+        assert_eq!(
+            *bind_log.lock().unwrap(),
+            vec![true, false],
+            "第一遍带卡组、第二遍不绑卡组"
+        );
+        assert!(
+            outcome.is_ok(),
+            "第一遍的暂存差异必须全部作废，第二遍应 0 Diff：{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn single_game_split_mismatch_is_reported_as_structural_error_not_abort() {
+        let tmp = TempDirGuard::new("split-mismatch");
+        let oracle_dir = tmp.0.join("oracle");
+        std::fs::create_dir_all(oracle_dir.join("games")).unwrap();
+        let jsonl = concat!(
+            r#"{"kind":"header","schema_version":"1.0","slug":"g1","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#,
+            "\n"
+        );
+        std::fs::write(oracle_dir.join("games/g1.jsonl"), jsonl).unwrap();
+
+        let power = synthetic_power_game("A#1", "B#2", 1).into_bytes();
+        let clock = SessionClock::without_start();
+        let lines = lex_power_lines(&power, &clock, "a.log").unwrap();
+        let tl: Vec<TimelineLine<'_>> = lines.into_iter().map(TimelineLine::Power).collect();
+        let games = split_games(&tl, false);
+
+        let mut sources = BTreeMap::new();
+        sources.insert(
+            "fixtures/a.log".to_owned(),
+            LoadedSource {
+                power_file_name: "a.log".to_owned(),
+                power_bytes: power,
+                loading_bytes: Vec::new(),
+                decks_bytes: Vec::new(),
+                power_line_starts: OnceLock::new(),
+                loading_line_starts: OnceLock::new(),
+                clock,
+                has_loading_screen: false,
+                games,
+                fixture_deck: None,
+            },
+        );
+
+        // 故意把 manifest 的 segments 写成 99，与实际切分出的 1 段不符
+        let mg = ManifestGame {
+            slug: "g1".to_owned(),
+            file: "games/g1.jsonl".to_owned(),
+            sha256: String::new(),
+            source_type: "fixture".to_owned(),
+            source_path: "fixtures/a.log".to_owned(),
+            game_index: 1,
+            game_type: "GT_RANKED".to_owned(),
+            format_type: "FT_WILD".to_owned(),
+            build_number: 1,
+            game_start_source: "synthetic".to_owned(),
+            deck_bound: false,
+            deck_mismatch_reason: None,
+            truncated: false,
+            variant: None,
+            tags: Vec::new(),
+            segments: 99,
+            rewind_count: 0,
+            snapshot_count: 0,
+            deduped_snapshots: 0,
+            queued_action_warnings: 0,
+            warnings: Vec::new(),
+        };
+
+        let db = hs_carddb::db();
+        let rep = run_single_game(
+            &mg,
+            &oracle_dir,
+            &sources,
+            None,
+            EngineKind::Echo,
+            &DiffScope::full_phase2(),
+            false,
+            false,
+            db,
+        )
+        .expect("单局切分失配不应中止整次运行");
+
+        assert!(!rep.passed);
+        assert!(
+            rep.structural_error
+                .as_deref()
+                .is_some_and(|e| e.contains("segments")),
+            "期望记录为单局结构失配：{rep:?}"
+        );
+        let summary =
+            crate::report::RunReport::build("echo", &DiffScope::full_phase2(), vec![rep], 1);
+        assert_eq!(summary.structural_error_games, 1);
+        assert!(!summary.all_passed());
     }
 }

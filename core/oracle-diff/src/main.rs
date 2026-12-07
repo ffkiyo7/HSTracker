@@ -1,9 +1,9 @@
 //! Golden Oracle 全量对账 CLI（独立包，经 `scripts/build-rust.sh oracle-diff ...` 调用）。
 //!
-//! 退出码：
+//! 退出码（`T2-04.md` §3.10）：
 //! - `0`：全部选中对局 0 Diff（或 `-h` / `--help`）
-//! - `1`：存在差异 / 结构失配，或默认真引擎（`hs-engine`）尚未实现
-//! - `2`：语料目录 / `manifest.json` 缺失、SHA-256 校验失败或参数错误
+//! - `1`：存在差异 / 单局结构失配、默认真引擎（`hs-engine`）尚未实现，或其余校验/参数/数据错误
+//! - `2`：Oracle 语料目录或 `manifest.json` 缺失
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -38,8 +38,8 @@ oracle-diff — Golden Oracle 全量对账工具
 
 退出码：
   0  全部 0 Diff
-  1  存在差异 / 结构失配，或真引擎尚未实现
-  2  语料缺失、SHA-256 校验失败或用法错误
+  1  存在差异 / 结构失配、真引擎尚未实现，或其他校验/数据错误
+  2  Oracle 语料目录或 manifest.json 缺失
 "
 }
 
@@ -189,6 +189,18 @@ fn write_stdout_ignoring_pipe(text: &str) {
     }
 }
 
+/// 按 `T2-04.md` §3.10 映射错误退出码：退出 2 只留给语料目录或 `manifest.json` 缺失。
+fn exit_code_for_error(err: &OracleError) -> u8 {
+    match err {
+        OracleError::CorpusMissing { .. } => 2,
+        OracleError::EngineNotImplemented
+        | OracleError::Sha256Mismatch { .. }
+        | OracleError::InvalidData(_)
+        | OracleError::Io { .. }
+        | OracleError::Json { .. } => 1,
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config = match parse_args(&args) {
@@ -199,7 +211,7 @@ fn main() -> ExitCode {
         Ok(ParseOutcome::Run(cfg)) => cfg,
         Err(msg) => {
             eprintln!("oracle-diff: {msg}\n\n{}", usage());
-            return ExitCode::from(2);
+            return ExitCode::from(1);
         }
     };
 
@@ -219,17 +231,9 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         }
-        Err(OracleError::EngineNotImplemented) => {
-            eprintln!("oracle-diff: {}", OracleError::EngineNotImplemented);
-            ExitCode::from(1)
-        }
-        Err(err @ (OracleError::CorpusMissing { .. } | OracleError::Sha256Mismatch { .. })) => {
-            eprintln!("oracle-diff: {err}");
-            ExitCode::from(2)
-        }
         Err(err) => {
             eprintln!("oracle-diff: {err}");
-            ExitCode::from(2)
+            ExitCode::from(exit_code_for_error(&err))
         }
     }
 }
@@ -287,5 +291,29 @@ mod tests {
         assert!(parse_args(&args(&["--stage", "3-full"])).is_err());
         assert!(parse_args(&args(&["--sections", "nope"])).is_err());
         assert!(parse_args(&args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn exit_code_reserves_2_for_corpus_missing_only() {
+        assert_eq!(
+            exit_code_for_error(&OracleError::CorpusMissing {
+                path: std::path::PathBuf::from("/nonexistent"),
+                message: "missing".to_owned(),
+            }),
+            2
+        );
+        assert_eq!(exit_code_for_error(&OracleError::EngineNotImplemented), 1);
+        assert_eq!(
+            exit_code_for_error(&OracleError::InvalidData("bad split".to_owned())),
+            1
+        );
+        assert_eq!(
+            exit_code_for_error(&OracleError::Sha256Mismatch {
+                path: std::path::PathBuf::from("a.jsonl"),
+                expected: "aaa".to_owned(),
+                actual: "bbb".to_owned(),
+            }),
+            1
+        );
     }
 }

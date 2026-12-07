@@ -56,6 +56,21 @@ impl GameReport {
             elapsed_ms,
         }
     }
+
+    /// 构造单局结构失配报告（如对局切分与 manifest 不一致、manifest 局号非法等），
+    /// 供整次运行继续汇总、落盘 `last.json` 并按退出码 1 返回。
+    pub fn structural_error(slug: String, reason: String, elapsed_ms: u64) -> Self {
+        Self {
+            slug,
+            passed: false,
+            structural_error: Some(reason),
+            diffs: Vec::new(),
+            matched_written: 0,
+            matched_deduped: 0,
+            matched_rewinds: 0,
+            elapsed_ms,
+        }
+    }
 }
 
 /// 按 `field_path` 汇总的差异局数条目。

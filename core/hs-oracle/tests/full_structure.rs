@@ -9,7 +9,7 @@ use hs_oracle::driver::verify_corpus_structure;
 use hs_oracle::manifest::default_oracle_dir;
 
 #[test]
-#[ignore]
+#[ignore = "全量档：校验 78 份 Oracle 结构自洽（933 MB），由 scripts/test.sh 或 --ignored 执行"]
 fn all_78_oracle_games_structure_self_consistent() {
     let oracle_dir = default_oracle_dir();
     let started = Instant::now();

@@ -259,6 +259,14 @@ pub trait OracleView {
     -> Cow<'_, OracleGameEndSummary>;
     /// 首张可见手牌出现后推导出的我方 `PlayerId`，供 78 局身份硬断言（README 退出标准 4）。
     fn hand_inferred_player_id(&self) -> Option<PlayerId>;
+    /// 检测已绑定卡组是否与对局中观测到的牌库初始卡牌不符
+    /// （逐条对齐 `GoldenOracleExportTests.swift:645-668` `deckMismatch(_:)`）。
+    ///
+    /// 若不符，返回原因字符串（如 `"not in the bound deck: SC_000"`），驱动层将按
+    /// `GoldenOracleExportTests.swift:1182-1190` 作废第一遍暂存采样与差异、从干净状态去掉卡组重跑第二遍；
+    /// 返回 `None` 表示相符或未绑定卡组。`EchoEngine` / `NullEngine` 替身无实体状态，恒返回 `None`；
+    /// 真引擎自 T2-05 起实现本方法。
+    fn deck_mismatch(&self) -> Option<String>;
 }
 
 /// 驱动与引擎之间的唯一接口（`T2-04.md` §3.2）。
@@ -286,7 +294,10 @@ pub trait ReplayEngine {
     /// 返回状态投影视图。
     fn view(&self) -> &dyn OracleView;
 
-    /// 供替身（如 [`EchoEngine`]）感知当前采样点的默认空钩子；真引擎不实现此方法。
+    /// **替身专用测试钩子（真引擎不得依赖）**：
+    ///
+    /// 供 `EchoEngine` 等测试替身感知当前采样点，默认空实现；真引擎（`hs-engine`）必须沿用默认空实现，
+    /// 不得覆盖或依赖此钩子。T2-05 接入真引擎后再将该钩子迁移到替身专用 trait。
     fn on_sample_point(&mut self, _segment: u32, _line_no: u32, _kind: SampleKind) {}
 }
 
@@ -478,6 +489,10 @@ impl OracleView for EchoEngine<'_> {
             .filter(|&id| id > 0)
             .map(PlayerId)
     }
+
+    fn deck_mismatch(&self) -> Option<String> {
+        None
+    }
 }
 
 impl ReplayEngine for EchoEngine<'_> {
@@ -613,6 +628,10 @@ impl OracleView for NullEngine {
     }
 
     fn hand_inferred_player_id(&self) -> Option<PlayerId> {
+        None
+    }
+
+    fn deck_mismatch(&self) -> Option<String> {
         None
     }
 }
