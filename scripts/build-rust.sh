@@ -6,9 +6,11 @@
 #   test [参数]        cargo test --workspace（快档）；参数里有 -p/--package 时只测指定 crate；
 #                      全量档另加 `-- --ignored`
 #   oracle-diff ...    cargo run --release -p xtask -- oracle-diff ...（全量档，T2-04）
-#   bench ...          cargo bench --workspace（参数里有 -p/--package 时只跑指定 crate）
+#   bench ...          cargo bench --workspace（参数里有 -p/--package 时只跑指定 crate）；
+#                      其中 lex_power 只量 GM7 默认文件并报告，不做门槛判定
 #   bench lex-power [Power.log]
-#                      hs-log 词法基准：内存中 5 次取中位数，> 20 ms 退出 1；不给路径用 GM7 上 28 MB 那份
+#                      hs-log 词法基准验收（经 --gate 传路径）：内存中 5 次取中位数，> 20 ms 退出 1、
+#                      读不到文件退出 2；不给路径用 GM7 上 28 MB 那份
 #   lex-stats [会话目录 | Power.log ...]
 #                      hs-log 词法统计（release）：事件分类、过滤占比、Unknown、时间倒退；
 #                      不给参数扫 GM7 raw/ 全部会话 + 仓库 15 份 fixture
@@ -146,7 +148,9 @@ case "$cmd" in
         go_offline
         if [ "${1:-}" = "lex-power" ]; then
             shift
-            exec cargo bench --offline --locked -p hs-log --bench lex_power -- "$@"
+            [ $# -le 1 ] || die 2 "bench lex-power 只接受一个 Power.log 路径，收到 $# 个参数。"
+            power="${1:-$GM7_ROOT/hstracker-corpus/raw/Hearthstone_2026_12_03_23_55_37/Power.log}"
+            exec cargo bench --offline --locked -p hs-log --bench lex_power -- --gate "$power"
         fi
         exec cargo bench --offline --locked $(scope "$@") "$@"
         ;;
