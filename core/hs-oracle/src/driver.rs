@@ -1265,8 +1265,29 @@ fn run_single_game(
 ) -> Result<crate::report::GameReport, OracleError> {
     let started = std::time::Instant::now();
     let jsonl_path = oracle_dir.join(&mg.file);
-    let bytes = read_verified(&jsonl_path, Some(&mg.sha256), verify_sha256)?;
-    let oracle_game = crate::record::parse_oracle_jsonl(&bytes, &mg.slug)?;
+    let bytes = match read_verified(&jsonl_path, Some(&mg.sha256), verify_sha256) {
+        Ok(b) => b,
+        Err(OracleError::CorpusMissing { path, message }) => {
+            return Err(OracleError::CorpusMissing { path, message });
+        }
+        Err(err) => {
+            return Ok(crate::report::GameReport::structural_error(
+                mg.slug.clone(),
+                format!("读取/校验 Oracle JSONL 失败：{err}"),
+                started.elapsed().as_millis() as u64,
+            ));
+        }
+    };
+    let oracle_game = match crate::record::parse_oracle_jsonl(&bytes, &mg.slug) {
+        Ok(g) => g,
+        Err(err) => {
+            return Ok(crate::report::GameReport::structural_error(
+                mg.slug.clone(),
+                format!("解析 Oracle JSONL 失败：{err}"),
+                started.elapsed().as_millis() as u64,
+            ));
+        }
+    };
 
     let (source, spec) = match lookup_game_spec(sources, mg) {
         Ok(pair) => pair,
@@ -1996,5 +2017,148 @@ mod tests {
             crate::report::RunReport::build("echo", &DiffScope::full_phase2(), vec![rep], 1);
         assert_eq!(summary.structural_error_games, 1);
         assert!(!summary.all_passed());
+    }
+
+    #[test]
+    fn bad_jsonl_and_sha_mismatch_do_not_abort_other_games() {
+        let tmp = TempDirGuard::new("bad-jsonl");
+        let oracle_dir = tmp.0.join("oracle");
+        std::fs::create_dir_all(oracle_dir.join("games")).unwrap();
+
+        let good_jsonl = concat!(
+            r#"{"kind":"header","schema_version":"1.0","slug":"good","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#,
+            "\n",
+            r#"{"kind":"setup","line_no":6,"source_file":"a.log","segment":0,"turn":1,"step":"MAIN_ACTION","entities":[],"opponent_hand":[],"player_tracker":{"mode":"flat","groups":null,"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}},"opponent_tracker":{"cards":[],"groups":null,"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}}}"#,
+            "\n",
+            r#"{"kind":"block_end","line_no":7,"source_file":"a.log","segment":0,"turn":1,"step":"MAIN_ACTION","entities":[],"opponent_hand":[],"player_tracker":{"mode":"flat","groups":null,"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}},"opponent_tracker":{"cards":[],"groups":null,"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}}}"#,
+            "\n",
+            r#"{"kind":"game_end_state","line_no":8,"source_file":"a.log","segment":0,"turn":1,"step":"MAIN_ACTION","entities":[],"opponent_hand":[],"player_tracker":{"mode":"flat","groups":null,"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}},"opponent_tracker":{"cards":[],"groups":null,"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":0,"hand":0,"has_coin":false,"game_started":false}}}"#,
+            "\n",
+            r#"{"kind":"game_end_summary","line_no":8,"segment":0,"result":"WIN","was_conceded":false,"turns":1}"#,
+            "\n",
+        );
+        let bad_json = b"{broken json line\n";
+        let good_sha = crate::sha256::hex_digest(good_jsonl.as_bytes());
+        let bad_json_sha = crate::sha256::hex_digest(bad_json);
+
+        std::fs::write(oracle_dir.join("games/good.jsonl"), good_jsonl).unwrap();
+        std::fs::write(oracle_dir.join("games/bad_sha.jsonl"), good_jsonl).unwrap();
+        std::fs::write(oracle_dir.join("games/bad_json.jsonl"), bad_json).unwrap();
+
+        let power = synthetic_power_game("A#1", "B#2", 1).into_bytes();
+        let clock = SessionClock::without_start();
+        let lines = lex_power_lines(&power, &clock, "a.log").unwrap();
+        let tl: Vec<TimelineLine<'_>> = lines.into_iter().map(TimelineLine::Power).collect();
+        let games = split_games(&tl, false);
+
+        let mut sources = BTreeMap::new();
+        sources.insert(
+            "fixtures/a.log".to_owned(),
+            LoadedSource {
+                power_file_name: "a.log".to_owned(),
+                power_bytes: power,
+                loading_bytes: Vec::new(),
+                decks_bytes: Vec::new(),
+                power_line_starts: OnceLock::new(),
+                loading_line_starts: OnceLock::new(),
+                clock,
+                has_loading_screen: false,
+                games,
+                fixture_deck: None,
+            },
+        );
+
+        let make_mg = |slug: &str, file: &str, sha: String| ManifestGame {
+            slug: slug.to_owned(),
+            file: file.to_owned(),
+            sha256: sha,
+            source_type: "fixture".to_owned(),
+            source_path: "fixtures/a.log".to_owned(),
+            game_index: 1,
+            game_type: "GT_RANKED".to_owned(),
+            format_type: "FT_WILD".to_owned(),
+            build_number: 1,
+            game_start_source: "synthetic".to_owned(),
+            deck_bound: false,
+            deck_mismatch_reason: None,
+            truncated: false,
+            variant: None,
+            tags: Vec::new(),
+            segments: 1,
+            rewind_count: 0,
+            snapshot_count: 3,
+            deduped_snapshots: 0,
+            queued_action_warnings: 0,
+            warnings: Vec::new(),
+        };
+
+        let db = hs_carddb::db();
+        let scope = DiffScope::full_phase2();
+        let r_good = run_single_game(
+            &make_mg("good", "games/good.jsonl", good_sha),
+            &oracle_dir,
+            &sources,
+            None,
+            EngineKind::Echo,
+            &scope,
+            false,
+            true,
+            db,
+        )
+        .unwrap();
+        let r_bad_sha = run_single_game(
+            &make_mg("bad_sha", "games/bad_sha.jsonl", "deadbeef".to_owned()),
+            &oracle_dir,
+            &sources,
+            None,
+            EngineKind::Echo,
+            &scope,
+            false,
+            true,
+            db,
+        )
+        .unwrap();
+        let r_bad_json = run_single_game(
+            &make_mg("bad_json", "games/bad_json.jsonl", bad_json_sha),
+            &oracle_dir,
+            &sources,
+            None,
+            EngineKind::Echo,
+            &scope,
+            false,
+            true,
+            db,
+        )
+        .unwrap();
+
+        assert!(r_good.passed, "正常局应继续通过：{r_good:?}");
+        assert!(
+            r_bad_sha
+                .structural_error
+                .as_deref()
+                .is_some_and(|e| e.contains("SHA-256")),
+            "SHA 不符应记为单局失配：{r_bad_sha:?}"
+        );
+        assert!(
+            r_bad_json
+                .structural_error
+                .as_deref()
+                .is_some_and(|e| e.contains("解析 Oracle JSONL 失败")),
+            "坏 JSONL 应记为单局失配：{r_bad_json:?}"
+        );
+
+        let summary =
+            crate::report::RunReport::build("echo", &scope, vec![r_good, r_bad_sha, r_bad_json], 5);
+        assert_eq!(summary.total_games, 3);
+        assert_eq!(summary.passed_games, 1);
+        assert_eq!(summary.structural_error_games, 2);
+        assert!(!summary.all_passed());
+
+        let summary_path = tmp.0.join("last.json");
+        summary.write_json_summary(&summary_path).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&summary_path).unwrap()).unwrap();
+        assert_eq!(written["passed_games"], 1);
+        assert_eq!(written["structural_error_games"], 2);
     }
 }

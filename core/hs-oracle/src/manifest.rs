@@ -280,7 +280,35 @@ pub fn load_manifest(oracle_dir: &Path) -> Result<Manifest, OracleError> {
     Ok(manifest)
 }
 
-/// 读取文件并按模式校验：全量档校验 SHA-256，快档只校验非空（文件大小 > 0）。
+fn check_sha256(
+    path: &Path,
+    bytes: &[u8],
+    expected_sha256: Option<&str>,
+) -> Result<(), OracleError> {
+    let expected = expected_sha256.ok_or_else(|| {
+        OracleError::InvalidData(format!(
+            "已开启 SHA-256 校验，但 manifest 缺少期望哈希：{}",
+            path.display()
+        ))
+    })?;
+    if expected.is_empty() {
+        return Err(OracleError::InvalidData(format!(
+            "已开启 SHA-256 校验，但 manifest 中期望哈希为空：{}",
+            path.display()
+        )));
+    }
+    let actual = sha256::hex_digest(bytes);
+    if actual != expected {
+        return Err(OracleError::Sha256Mismatch {
+            path: path.to_path_buf(),
+            expected: expected.to_owned(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// 读取文件并按模式校验：全量档强制校验 SHA-256（缺期望哈希直接报错），快档只校验非空（文件大小 > 0）。
 pub fn read_verified(
     path: &Path,
     expected_sha256: Option<&str>,
@@ -296,20 +324,13 @@ pub fn read_verified(
             path.display()
         )));
     }
-    if verify_sha256 && let Some(expected) = expected_sha256 {
-        let actual = sha256::hex_digest(&bytes);
-        if actual != expected {
-            return Err(OracleError::Sha256Mismatch {
-                path: path.to_path_buf(),
-                expected: expected.to_owned(),
-                actual,
-            });
-        }
+    if verify_sha256 {
+        check_sha256(path, &bytes, expected_sha256)?;
     }
     Ok(bytes)
 }
 
-/// 读取可为空的文件（如某些 GM7 会话的 0 字节 `LoadingScreen.log`），按需校验 SHA-256。
+/// 读取可为空的文件（如某些 GM7 会话的 0 字节 `LoadingScreen.log`），按需校验 SHA-256（开启时缺期望哈希直接报错）。
 pub fn read_verified_allow_empty(
     path: &Path,
     expected_sha256: Option<&str>,
@@ -319,15 +340,8 @@ pub fn read_verified_allow_empty(
         path: path.to_path_buf(),
         source,
     })?;
-    if verify_sha256 && let Some(expected) = expected_sha256 {
-        let actual = sha256::hex_digest(&bytes);
-        if actual != expected {
-            return Err(OracleError::Sha256Mismatch {
-                path: path.to_path_buf(),
-                expected: expected.to_owned(),
-                actual,
-            });
-        }
+    if verify_sha256 {
+        check_sha256(path, &bytes, expected_sha256)?;
     }
     Ok(bytes)
 }
@@ -342,4 +356,53 @@ pub fn load_fixture_deck_file(path: &Path) -> Result<OracleDeckFile, OracleError
         context: path.display().to_string(),
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_sha256_errors_when_expected_hash_is_missing_or_empty() {
+        let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = base.join(format!("hs-oracle-manifest-sha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.log");
+        let content = b"hello oracle\n";
+        std::fs::write(&file, content).unwrap();
+        let good_hash = sha256::hex_digest(content);
+
+        // 开启校验但缺期望哈希 -> 必须报错，不得静默放行
+        assert!(matches!(
+            read_verified(&file, None, true),
+            Err(OracleError::InvalidData(_))
+        ));
+        assert!(matches!(
+            read_verified(&file, Some(""), true),
+            Err(OracleError::InvalidData(_))
+        ));
+        assert!(matches!(
+            read_verified_allow_empty(&file, None, true),
+            Err(OracleError::InvalidData(_))
+        ));
+
+        // 哈希不匹配 -> Sha256Mismatch
+        assert!(matches!(
+            read_verified(&file, Some("0000"), true),
+            Err(OracleError::Sha256Mismatch { .. })
+        ));
+
+        // 哈希匹配 -> 通过
+        assert_eq!(
+            read_verified(&file, Some(&good_hash), true).unwrap(),
+            content
+        );
+        // 快档（verify_sha256 == false）即使无期望哈希也放行（只查非空）
+        assert_eq!(read_verified(&file, None, false).unwrap(), content);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
