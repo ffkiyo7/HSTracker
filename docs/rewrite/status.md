@@ -36,14 +36,15 @@
 
 - [x] **T2-04 Oracle 对账工具：`hs-oracle` + 独立包 `oracle-diff`（12-07）**
   - 结构：`core/hs-oracle`（`manifest` / `structure` / `driver` / `record` / `project` / `align` / `diff` / `report`）+ 独立 CLI 包 `core/oracle-diff`（`scripts/build-rust.sh oracle-diff` 调用 `cargo run --release -p oracle-diff -- "$@"`），`xtask` 保持零 workspace 依赖；`hs-model` / `hs-log` / `hs-engine` / `hs-carddb` 保持运行期零 `serde`；未新增 crates.io 依赖（复用 `Cargo.lock` 与 GM7 缓存中的 `serde` derive 及 `hs-carddb-data/build_support/sha256.rs`）。
-  - 移植与对齐：逐条移植 `GoldenOracleExportTests.swift` 对局切分（`OracleStructure.games`）、`runPass` 生命周期时序（`createIndex` 先 `reset + bind_deck`，首条块外 `BLOCK_START` 前才调合成开局/重连与 `apply_match_info`）、`MatchInfo` 补齐与 `gm7Deck` 选牌，以及 `GoldenOracleSerializer.swift` 的 `CREATED_BY_` base64 JSON 规范化；单层扁平 `RawRecord` 配合 `IgnoredAny` 流式跳过阶段 3 / 永久排除面板；`PHASE2_EXCLUDED` 常量单测强制与 `stage2/README.md` §4.2 表格一致。核实到旧版 `Game.reset()` 不清空 `powerGameStateParser.currentBlock`、仅在 `PowerTaskList` `CREATE_GAME` 处归零（`fixture__2026-09-20-bug-t11` 重连段首条 `block_end` 由此触发），已在驱动与块深度追踪器中对齐。
-  - 验证结果：
-    - 结构自洽（`test -p hs-oracle -- --ignored`）：78 份 Oracle 全部 **15,481 条**记录按顺序出现、**236 个**强制点一一对应，对局切分（局数、`segments`、`truncated`、`game_start_source`）与 `manifest.json` 100% 一致；
-    - `oracle-diff --engine echo`（release、多线程 LPT 调度、含全量 SHA-256 校验）：**78 份 0 Diff**，热缓存耗时 **~1.1–1.4 s**（≤ 15 s 预算；机读摘要落 `/Volumes/GM7/rust/tmp/oracle-diff/last.json`）；
+  - 移植与对齐：逐条移植 `GoldenOracleExportTests.swift` 对局切分（`OracleStructure.games`）、`runPass` 生命周期时序（`createIndex` 先 `reset + bind_deck`，首条块外 `BLOCK_START` 前才调合成开局/重连与 `apply_match_info`）、`MatchInfo` 补齐（`preferred_local_name` 始终按 `oracle-inputs.json` 全部 fixture + 全部 GM7 会话统计，不随快档或 `--slugs` 子集变化）与 `gm7Deck` 选牌，以及 `GoldenOracleSerializer.swift` 的 `CREATED_BY_` base64 JSON 规范化。核实到旧版 `Game.reset()` 不清空 `powerGameStateParser.currentBlock`、仅在 `PowerTaskList` `CREATE_GAME` 处归零（`fixture__2026-09-20-bug-t11` 重连段首条 `block_end` 由此触发），已在驱动与块深度追踪器中对齐；Rewind 检查点不设固定上限、按 `(segment, play_line_no)` 回滚，不静默丢检查点。
+  - 字段覆盖与替身边界：阶段 2 全部 record 结构体与 `RawRecord` 启用 `#[serde(deny_unknown_fields)]`，投影排除清单 7 项（含 `opponent_tracker.related_cards`）均以显式 `IgnoredAny` 字段流式跳过，78 份 Oracle 全量解析通过（机械保证无未建模的阶段 2 字段）；`PHASE2_EXCLUDED` 常量单测强制与 `stage2/README.md` §4.2 表格一致；`opponent_tracker.package_cards` / `package_label` 单独直接断言构筑不变式 `[]` / `""`。**Echo 替身能力边界**：`EchoEngine` 直接回放 Oracle 自身快照，只验证解析、对齐、比对链路，不验证引擎投影（投影逻辑由 T2-05 起的真引擎覆盖）。
+  - 验证结果（均来自最终 commit 的实测）：
+    - 结构自洽（`test -p hs-oracle -- --ignored`）：78 份 Oracle 全部 **15,481 条**记录按顺序出现、**236 个**强制点一一对应，对局切分（局数、`segments`、`truncated`、`game_start_source`）与 `manifest.json` 100% 一致（耗时约 **1.5 s**）；
+    - `oracle-diff --engine echo`（release、多线程 LPT 调度、含全量 SHA-256 校验与 `deny_unknown_fields` 严格解析）：**78 份 0 Diff**，热缓存耗时约 **1.3–1.5 s**（≤ 15 s 预算；机读摘要落 `/Volumes/GM7/rust/tmp/oracle-diff/last.json`）；
     - `oracle-diff --engine null`：78 份均按 T2-04 §3.8 格式输出首差异与 `field_path` 汇总表，无 panic；`--slugs fixture__2026-10-05-g7-rewind --all | head -50` 无断管 panic；
-    - 默认 `oracle-diff`（不带 `--engine`）：报「引擎未实现」并退出 1（`scripts/test.sh` 最后一步按设计保持红灯，待 T2-07 转绿）；
+    - 默认 `oracle-diff`（不带 `--engine`）：先判引擎再加载 manifest，无论语料是否存在（含 `HSTRACKER_ORACLE_DIR=/nonexistent`）均报「引擎未实现」并退出 1（`scripts/test.sh` 最后一步按设计保持红灯，待 T2-07 转绿）；
     - 语料缺失（`HSTRACKER_ORACLE_DIR=/nonexistent`）：全量档 `oracle-diff --engine echo` 退出 2，快档打印 `ORACLE SKIPPED` 并通过（仓库 15 份 fixture 驱动自检仍照跑）；
-    - 快档（`scripts/build-rust.sh test` 全 workspace，含 16 份 fixture 对账，热缓存、不含编译）：总耗时 **~2.3 s**（≤ 3 s 预算），其中 fixture 档 16 份对账测试耗时 **~0.24 s**（16 份 Echo 对账本体 **~0.15 s**）；`clippy --workspace --all-targets -- -D warnings`、`fmt --all -- --check`、`xtask sync-cards --check` 全部退出 0。
+    - 快档（`scripts/build-rust.sh test` 全 workspace，含 16 份 fixture 结构自洽 + Echo 对账 + Null 冒烟，热缓存、不含编译）：总耗时约 **1.6–1.9 s**（≤ 3 s 预算），其中 `fixture_tier` 集成测试耗时约 **0.5 s**（16 份结构自洽 3,119 条记录 / 48 个强制点约 **0.10 s**，16 份 Echo 对账含全集 `preferred_local_name` 约 **0.25 s**）；`clippy --workspace --all-targets -- -D warnings`、`fmt --all -- --check`、`xtask sync-cards --check` 全部退出 0。
 
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
@@ -99,8 +100,8 @@
 - deckstring 验收口径（12-07）：**接受仓库 4 份 9–10 月 fixture 卡组与 12 月 GM7 会话无重合套牌、无法互证**；deckstring 以 GM7 全部 61 局 `deck_bound` 且非变体局与 Oracle `header.player_deck` 100% 一致 + 单元测试为准（fixture `*.deck.json` 只在快档断言本身合法）；已同步更新 [stage2/T2-03.md](stage2/T2-03.md) 第 5 节。
 - `carddb.lock.toml` 新增 `log_enums_sha256` 字段（12-07）：**认可**把 6 个 Swift 日志枚举文件（`Zone` / `Step` / `PlayState` / `Mulligan` / `State` / `TagClass`）的拼接摘要写入 lock，`sync-cards --check` 据此防漏同步；`CardDefs.bin` 字节不受影响。
 - T2-04 `oracle-diff` 默认引擎（12-07）：不带 `--engine` 时默认走真引擎 `hs-engine`，T2-04 阶段明确报「引擎未实现」并退出 1；`scripts/test.sh` 不改为跑 `echo`，最后一步保持红灯直到 T2-07 转绿；`echo` / `null` 替身仅在点名 `--engine echo|null` 时启用。
-- T2-04 快档预算策略（12-07）：照 T2-04 §3.9 把 16 份 fixture 对账放进快档并实测；若全 workspace 快档超过 3 s 须带分项耗时停下汇报，不得自行挪档或放宽预算（实测总耗时约 2.3 s、fixture 对账约 0.24 s，满足 ≤ 3 s 预算）。
+- T2-04 快档预算策略（12-07）：照 T2-04 §3.9 把 16 份 fixture 对账（含结构自洽）放进快档并实测；若全 workspace 快档超过 3 s 须带分项耗时停下汇报，不得自行挪档或放宽预算（实测总耗时约 1.6–1.9 s、`fixture_tier` 约 0.5 s，满足 ≤ 3 s 预算）。
 - T2-04 文档与脚本同步（12-07）：将 `docs/rewrite/stage2/T2-04.md`（§3.1 / §3.10 / §4）、`docs/rewrite/blueprint.md`（第 149 行）与 `scripts/build-rust.sh`（第 8 / 74 / 163 行）中残留的 `xtask oracle-diff` 统一改为已拍板的独立包 `core/oracle-diff` 写法。
 
 ## 等你拍板的问题
-- 暂无（T2-02 审查提出的 3 项规格/架构问题均已拍板）。
+- **T2-04 卡组绑定的 `deckMismatch` 两遍重放临时捷径**：旧版导出器（`GoldenOracleExportTests.swift:1182-1190` 与 `:645` `deckMismatch()`）会先带套牌重放，再根据引擎实体状态检测套牌不符并在不符时去掉套牌重跑第二遍（`deck_bound` 是算出来的）。T2-04 尚无真引擎与实体状态，当前 `LoadedSource::resolve_deck` 暂时直接读取 `manifest.json` 的 `deck_bound` 作为是否绑定的输入开关。**影响面**：在 T2-05 接入真引擎前，`header.deck_bound` / `player_deck` 的比对为同义反复，且 `bug-t11` 这类套牌不符回退检测没有覆盖。请确认是否接受该临时捷径，待 T2-05 接入真引擎后在驱动层移植完整的两遍重放逻辑。

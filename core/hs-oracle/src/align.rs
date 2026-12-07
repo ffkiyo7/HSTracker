@@ -123,6 +123,7 @@ impl AlignOutcome {
 
 #[derive(Debug, Clone)]
 struct AlignCheckpoint {
+    segment: u32,
     play_line_no: u32,
     cursor: usize,
     last_state_idx: Option<usize>,
@@ -180,9 +181,10 @@ impl<'a> Aligner<'a> {
         committed_len == 0 && self.diffs.len() == committed_len
     }
 
-    /// 在 `BLOCK_START BlockType=PLAY` 行处理前记录检查点（不偷看是否会 rewind）。
-    pub fn on_play_block_start(&mut self, play_line_no: u32) {
+    /// 在 `BLOCK_START BlockType=PLAY` 行处理前记录检查点（不偷看是否会 rewind，不设固定上限、不丢弃检查点）。
+    pub fn on_play_block_start(&mut self, segment: u32, play_line_no: u32) {
         self.checkpoints.push(AlignCheckpoint {
+            segment,
             play_line_no,
             cursor: self.cursor,
             last_state_idx: self.last_state_idx,
@@ -192,10 +194,6 @@ impl<'a> Aligner<'a> {
             matched_deduped: self.matched_deduped,
             matched_rewinds: self.matched_rewinds,
         });
-        // 保留最近 32 步 PLAY 检查点即可覆盖任意 Rewind 深度。
-        if self.checkpoints.len() > 32 {
-            self.checkpoints.remove(0);
-        }
     }
 
     /// 比对 `header`（开局前或局末由驱动调用）。
@@ -377,12 +375,12 @@ impl<'a> Aligner<'a> {
         });
     }
 
-    /// 处理引擎发出的 `RewindEvent`：滚回 `play_line_no` 检查点、丢弃暂存采样，并比对 `rewind` 标记。
+    /// 处理引擎发出的 `RewindEvent`：滚回 `(segment, play_line_no)` 检查点、丢弃暂存采样，并比对 `rewind` 标记。
     pub fn on_rewind(&mut self, event: RewindEvent, source_file: &str) {
         let Some(pos) = self
             .checkpoints
             .iter()
-            .rposition(|cp| cp.play_line_no == event.play_line_no)
+            .rposition(|cp| cp.segment == event.segment && cp.play_line_no == event.play_line_no)
         else {
             if self.structural_error.is_none() {
                 self.structural_error = Some(StructuralMismatch::RewindMismatch {
@@ -646,7 +644,7 @@ mod tests {
         a.on_state_sample(0, 10, "Power.log", SampleKind::Setup, &state(0, 0));
         a.on_state_sample(0, 20, "Power.log", SampleKind::BlockEnd, &state(0, 1));
         // 在 play_line_no=25 之前打检查点
-        a.on_play_block_start(25);
+        a.on_play_block_start(0, 25);
         // 暂存样本（含 play_line_no 本身的 out_of_block 与区间内的 block_end，故意带差异）
         a.on_state_sample(0, 25, "Power.log", SampleKind::OutOfBlock, &state(0, 777));
         a.on_state_sample(0, 30, "Power.log", SampleKind::BlockEnd, &state(0, 888));

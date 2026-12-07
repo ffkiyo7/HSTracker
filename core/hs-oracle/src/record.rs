@@ -73,8 +73,20 @@ impl fmt::Display for SampleKind {
     }
 }
 
+/// 显式放行并流式跳过投影清单中已排除字段的零大小占位类型（零堆分配）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct IgnoredField;
+
+impl<'de> Deserialize<'de> for IgnoredField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let _ = IgnoredAny::deserialize(deserializer)?;
+        Ok(Self)
+    }
+}
+
 /// 卡组中的单条卡（`header.player_deck`）。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleDeckCard {
     /// `card_id`。
     pub card_id: String,
@@ -84,6 +96,7 @@ pub struct OracleDeckCard {
 
 /// 卡组中的单条备牌组（`header.player_deck.sideboards`）。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleDeckSideboard {
     /// 主人 `card_id`。
     pub owner_card_id: String,
@@ -93,6 +106,7 @@ pub struct OracleDeckSideboard {
 
 /// `header.player_deck` 的规范结构（对应 `OracleDecks.makePlainDeck`）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OraclePlainDeck {
     /// 职业名（小写，如 `"rogue"`）。
     pub player_class: String,
@@ -104,6 +118,7 @@ pub struct OraclePlainDeck {
 
 /// `kind = "header"` 记录。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleHeader {
     /// schema 版本（`"1.0"`）。
     pub schema_version: String,
@@ -152,6 +167,7 @@ pub enum OracleExtraInfo {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawExtraInfo {
     kind: String,
     #[serde(default)]
@@ -216,6 +232,7 @@ impl Serialize for OracleExtraInfo {
 
 /// 实体快照（全部 14 个字段）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleEntity {
     /// 实体 id。
     pub id: i64,
@@ -249,6 +266,7 @@ pub struct OracleEntity {
 
 /// 卡条单行（10 字段）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleCardRow {
     /// 规范化 `card_id`。
     pub card_id: String,
@@ -274,6 +292,7 @@ pub struct OracleCardRow {
 
 /// 牌库顶/底位置行（比 [`OracleCardRow`] 多 `deck_list_index`；不写 `flatten` 以保流式性能）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OraclePositionalCardRow {
     /// 规范化 `card_id`。
     pub card_id: String,
@@ -301,6 +320,7 @@ pub struct OraclePositionalCardRow {
 
 /// 分区卡条分组。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleCardZoneGroups {
     /// 牌库区。
     pub deck: Vec<OracleCardRow>,
@@ -312,6 +332,7 @@ pub struct OracleCardZoneGroups {
 
 /// 记牌器备牌组。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleSideboard {
     /// 主人 `card_id`。
     pub owner_card_id: String,
@@ -321,6 +342,7 @@ pub struct OracleSideboard {
 
 /// 记牌器计数摘要。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleTrackerCounts {
     /// 牌库剩余张数。
     pub deck: i64,
@@ -334,6 +356,7 @@ pub struct OracleTrackerCounts {
 
 /// 我方记牌器面板。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OraclePlayerTracker {
     /// `"zone_groups"` 或 `"flat"`。
     pub mode: String,
@@ -353,8 +376,9 @@ pub struct OraclePlayerTracker {
     pub counts: OracleTrackerCounts,
 }
 
-/// 对手记牌器面板（`related_cards` 属阶段 3，反序列化时经 `IgnoredAny` 自动跳过）。
+/// 对手记牌器面板（`related_cards` 属阶段 3，反序列化时经显式 `IgnoredAny` 字段流式跳过）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleOpponentTracker {
     /// 平铺行列表。
     pub cards: Vec<OracleCardRow>,
@@ -368,10 +392,14 @@ pub struct OracleOpponentTracker {
     pub godfrey_cards: Vec<OracleCardRow>,
     /// 计数摘要。
     pub counts: OracleTrackerCounts,
+    /// 阶段 3 面板（投影清单 `opponent_tracker.related_cards`），显式以 `IgnoredAny` 放行。
+    #[serde(default, skip_serializing, rename = "related_cards")]
+    _related_cards: IgnoredField,
 }
 
 /// 对手手牌单张（全部 8 个字段）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleOpponentHandCard {
     /// 实体 id。
     pub id: i64,
@@ -396,6 +424,7 @@ pub struct OracleOpponentHandCard {
 /// 阶段 3 面板（`secrets` / `counters` / `active_effects` / `highlights` / `related_cards`）
 /// 预留于此结构体扩展；当前阶段 2 在反序列化时直接通过 `IgnoredAny` 跳过。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleState {
     /// 分段号（0-based）。
     pub segment: u32,
@@ -428,6 +457,7 @@ pub struct OracleSampleMeta {
 
 /// `kind = "game_end_summary"` 记录。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleGameEndSummary {
     /// `STATE=COMPLETE` 行号。
     pub line_no: u32,
@@ -443,6 +473,7 @@ pub struct OracleGameEndSummary {
 
 /// `kind = "rewind"` 标记记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OracleRewind {
     /// 分段号。
     pub segment: u32,
@@ -506,8 +537,9 @@ pub enum OracleMetaRecord {
     Rewind(OracleRewind),
 }
 
-/// 单层扁平反序列化载体：不缓冲、流式跳过阶段 3 大字段。
+/// 单层扁平反序列化载体：不缓冲、流式跳过阶段 3 大字段，且严格拒绝任何未建模字段。
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRecord {
     kind: String,
     // header 字段
@@ -936,6 +968,33 @@ mod tests {
                 was_conceded: false,
                 turns: 5,
             })
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_fields_in_top_level_and_nested_records() {
+        let header = r#"{"kind":"header","schema_version":"1.0","slug":"s","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#;
+
+        let bad_top = format!(
+            "{header}\n{{\"kind\":\"rewind\",\"segment\":0,\"play_line_no\":1,\"rewind_line_no\":2,\"unmodeled_field\":123}}\n"
+        );
+        assert!(
+            matches!(
+                parse_oracle_jsonl(bad_top.as_bytes(), "bad_top"),
+                Err(OracleError::Json { .. })
+            ),
+            "顶层未建模字段必须被 deny_unknown_fields 拒绝"
+        );
+
+        let bad_opp = format!(
+            "{header}\n{{\"kind\":\"setup\",\"line_no\":10,\"source_file\":\"Power.log\",\"segment\":0,\"turn\":0,\"step\":\"INVALID\",\"entities\":[],\"opponent_hand\":[],\"player_tracker\":{{\"mode\":\"flat\",\"groups\":null,\"cards\":[],\"top\":[],\"bottom\":[],\"sideboards\":[],\"godfrey_cards\":[],\"counts\":{{\"deck\":30,\"hand\":0,\"has_coin\":false,\"game_started\":true}}}},\"opponent_tracker\":{{\"cards\":[],\"groups\":null,\"related_cards\":[],\"package_cards\":[],\"package_label\":\"\",\"godfrey_cards\":[],\"counts\":{{\"deck\":30,\"hand\":0,\"has_coin\":false,\"game_started\":true}},\"surprise\":true}}}}\n"
+        );
+        assert!(
+            matches!(
+                parse_oracle_jsonl(bad_opp.as_bytes(), "bad_opp"),
+                Err(OracleError::Json { .. })
+            ),
+            "opponent_tracker 中除 related_cards 外的未知字段必须被拒绝"
         );
     }
 }

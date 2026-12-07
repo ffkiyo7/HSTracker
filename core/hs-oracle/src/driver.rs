@@ -159,6 +159,13 @@ impl LoadedSource {
     }
 
     /// 解析指定对局要绑定的套牌（照抄 `GoldenOracleExporter.export` + `gm7Deck`）。
+    ///
+    /// **T2-04 临时捷径（待 T2-05 接入真引擎后移植两遍重放）**：
+    /// 旧版导出器（`GoldenOracleExportTests.swift:1182-1190` + `:645` `deckMismatch()`）会先带套牌重放，
+    /// 再根据实体状态判断套牌是否不符，若不符则去掉套牌重跑第二遍（`deck_bound` 是重放算出来的）。
+    /// T2-04 尚未实现真引擎、没有实体状态，因此这里直接读取 manifest 的 `deck_bound` 作为输入开关；
+    /// 这会使 `header.deck_bound` / `player_deck` 的比对在 T2-04 期间成为同义反复，且未覆盖 `bug-t11`
+    /// 这类不符回退检测。T2-05 接入真引擎后须移植完整的两遍重放逻辑并移除 `deck_bound_hint`。
     pub fn resolve_deck(
         &self,
         timeline: &[TimelineLine<'_>],
@@ -229,6 +236,7 @@ fn source_file_name<'a>(line: &TimelineLine<'_>, power_file_name: &'a str) -> &'
 
 #[derive(Debug, Clone, Copy)]
 struct DriverCheckpoint {
+    segment: u32,
     play_line_no: u32,
     setup_pending: bool,
     out_of_block: usize,
@@ -293,18 +301,16 @@ pub fn drive_and_align(
 
         // 3. PowerTaskList 行 vs 其他行
         if is_power_task_list(l) {
-            // 在 `PLAY` 块开始行进入采样判定之前保存驱动与对齐器检查点：
+            // 在 `PLAY` 块开始行进入采样判定之前保存驱动与对齐器检查点（不设上限、不丢弃）：
             // 若该 PLAY 块被回溯，落在本行上的暂存 out_of_block 也需一并丢弃。
             if is_play_block_start(l) {
                 driver_checkpoints.push(DriverCheckpoint {
+                    segment,
                     play_line_no: line_no,
                     setup_pending,
                     out_of_block,
                 });
-                if driver_checkpoints.len() > 32 {
-                    driver_checkpoints.remove(0);
-                }
-                aligner.on_play_block_start(line_no);
+                aligner.on_play_block_start(segment, line_no);
             }
 
             let before_outside = !engine.in_block();
@@ -354,7 +360,7 @@ pub fn drive_and_align(
             if let Some(rw) = outcome.rewind {
                 if let Some(pos) = driver_checkpoints
                     .iter()
-                    .rposition(|cp| cp.play_line_no == rw.play_line_no)
+                    .rposition(|cp| cp.segment == rw.segment && cp.play_line_no == rw.play_line_no)
                 {
                     let cp = driver_checkpoints[pos];
                     setup_pending = cp.setup_pending;
@@ -388,7 +394,7 @@ pub fn drive_and_align(
             if let Some(rw) = outcome.rewind {
                 if let Some(pos) = driver_checkpoints
                     .iter()
-                    .rposition(|cp| cp.play_line_no == rw.play_line_no)
+                    .rposition(|cp| cp.segment == rw.segment && cp.play_line_no == rw.play_line_no)
                 {
                     let cp = driver_checkpoints[pos];
                     setup_pending = cp.setup_pending;
@@ -885,13 +891,163 @@ pub fn load_sources_parallel(
     Ok(map)
 }
 
+/// 按全语料范围（全部 fixture + 全部 GM7 会话）统计 `preferred_local_name`
+/// （严格对齐 `GoldenOracleExportTests.swift:1340-1351`）。
+///
+/// 不随快档或 `--slugs` 子集变化；已加载在 `loaded_sources` 中的源直接复用其 `games`，
+/// 其余源并行只读切分后立即释放原始日志字节。
+pub fn compute_preferred_local_name(
+    repo_root: &Path,
+    corpus_root: &Path,
+    inputs: &OracleInputs,
+    loaded_sources: &BTreeMap<String, LoadedSource>,
+) -> Result<Option<String>, OracleError> {
+    enum MissingSource<'a> {
+        Fixture(&'a FixtureInput),
+        Session(&'a SessionInput),
+    }
+
+    let mut existing_games: Vec<&GameSpec> = Vec::new();
+    let mut missing: Vec<MissingSource<'_>> = Vec::new();
+
+    for f in &inputs.fixtures {
+        if let Some(src) = loaded_sources.get(&f.power) {
+            existing_games.extend(src.games.iter());
+        } else {
+            missing.push(MissingSource::Fixture(f));
+        }
+    }
+    for s in &inputs.gm7_sessions {
+        if let Some(src) = loaded_sources.get(&s.dir) {
+            existing_games.extend(src.games.iter());
+        } else {
+            missing.push(MissingSource::Session(s));
+        }
+    }
+
+    let mut extra_games: Vec<GameSpec> = Vec::new();
+    if !missing.is_empty() {
+        let threads = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+            .min(missing.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: std::sync::Mutex<Vec<Result<Vec<GameSpec>, OracleError>>> =
+            std::sync::Mutex::new(Vec::with_capacity(missing.len()));
+
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = missing.get(idx) else {
+                            break;
+                        };
+                        let res = match item {
+                            MissingSource::Fixture(f) => split_fixture_games_only(repo_root, f),
+                            MissingSource::Session(sess) => {
+                                split_session_games_only(corpus_root, sess)
+                            }
+                        };
+                        results.lock().unwrap().push(res);
+                    }
+                });
+            }
+        });
+
+        for item in results.into_inner().unwrap() {
+            extra_games.extend(item?);
+        }
+    }
+
+    Ok(crate::structure::most_frequent_name(
+        existing_games.into_iter().chain(extra_games.iter()),
+    ))
+}
+
+fn split_fixture_games_only(
+    repo_root: &Path,
+    fixture: &FixtureInput,
+) -> Result<Vec<GameSpec>, OracleError> {
+    let power_path = repo_root.join(&fixture.power);
+    let power_bytes = read_verified(&power_path, None, false)?;
+    let power_file_name = Path::new(&fixture.power)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Power.log");
+    let clock = SessionClock::without_start();
+    let lines = lex_power_lines(&power_bytes, &clock, power_file_name)?;
+    let timeline: Vec<TimelineLine<'_>> = lines.into_iter().map(TimelineLine::Power).collect();
+    Ok(split_games(&timeline, false))
+}
+
+fn split_session_games_only(
+    corpus_root: &Path,
+    session: &SessionInput,
+) -> Result<Vec<GameSpec>, OracleError> {
+    let dir_name = Path::new(&session.dir)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| OracleError::InvalidData(format!("无效会话目录：{}", session.dir)))?;
+    let (_, clock) = SessionClock::from_session_dir(dir_name)
+        .ok_or_else(|| OracleError::InvalidData(format!("会话目录名无法解析：{dir_name}")))?;
+
+    let mut power_bytes = Vec::new();
+    let mut loading_bytes = Vec::new();
+    for file in &session.files {
+        match file.role.as_str() {
+            "power" => {
+                let full = corpus_root.join(format!("{}/{}", session.dir, file.name));
+                power_bytes = read_verified_allow_empty(&full, None, false)?;
+            }
+            "loading_screen" => {
+                let full = corpus_root.join(format!("{}/{}", session.dir, file.name));
+                loading_bytes = read_verified_allow_empty(&full, None, false)?;
+            }
+            _ => {}
+        }
+    }
+    let power = lex_power_lines(&power_bytes, &clock, "Power.log")?;
+    let loading = lex_loading_lines(&loading_bytes, &clock)?;
+    let has_ls = !loading.is_empty();
+    let merged: Vec<TimelineLine<'_>> = merge_timeline(power, loading).collect();
+    Ok(split_games(&merged, has_ls))
+}
+
+/// 从已加载源集合中安全查找 `ManifestGame` 对应的源与 1-based 对局切分，坏数据一律返回 `OracleError`。
+fn lookup_game_spec<'a>(
+    sources: &'a BTreeMap<String, LoadedSource>,
+    mg: &ManifestGame,
+) -> Result<(&'a LoadedSource, &'a GameSpec), OracleError> {
+    let source = sources.get(&mg.source_path).ok_or_else(|| {
+        OracleError::InvalidData(format!("{}: 未加载源日志：{}", mg.slug, mg.source_path))
+    })?;
+    let idx = mg.game_index.checked_sub(1).ok_or_else(|| {
+        OracleError::InvalidData(format!(
+            "{}: manifest game_index 必须 >= 1，实际为 0",
+            mg.slug
+        ))
+    })?;
+    let spec = source.games.get(idx).ok_or_else(|| {
+        OracleError::InvalidData(format!(
+            "{}: 源 {} 只切出 {} 局，找不到第 {} 局",
+            mg.slug,
+            mg.source_path,
+            source.games.len(),
+            mg.game_index
+        ))
+    })?;
+    Ok((source, spec))
+}
+
 /// 并行执行批量 Oracle 对账（多线程 `std::thread::scope`，LPT 按文件大小降序调度）。
 pub fn run_reconciliation(config: &RunConfig) -> Result<crate::report::RunReport, OracleError> {
-    let total_start = std::time::Instant::now();
-    let manifest = crate::manifest::load_manifest(&config.oracle_dir)?;
+    // 先判断引擎是否已实现，再加载 manifest：保证未带 --engine 且语料缺失时也报「引擎未实现」退出 1。
     if config.engine == EngineKind::Real {
         return Err(OracleError::EngineNotImplemented);
     }
+    let total_start = std::time::Instant::now();
+    let manifest = crate::manifest::load_manifest(&config.oracle_dir)?;
 
     let repo_root = crate::manifest::find_repo_root()?;
     let corpus_root = crate::manifest::corpus_root_from_oracle_dir(&config.oracle_dir);
@@ -942,8 +1098,7 @@ pub fn run_reconciliation(config: &RunConfig) -> Result<crate::report::RunReport
         config.verify_sha256,
     )?;
 
-    let preferred_name =
-        crate::structure::most_frequent_name(sources.values().flat_map(|src| src.games.iter()));
+    let preferred_name = compute_preferred_local_name(&repo_root, &corpus_root, &inputs, &sources)?;
 
     // 按 JSONL 文件大小降序调度（LPT），消除 88.7 MB 大单局尾延迟。
     let mut order: Vec<(usize, u64)> = selected
@@ -1021,21 +1176,7 @@ fn run_single_game(
     let bytes = read_verified(&jsonl_path, Some(&mg.sha256), verify_sha256)?;
     let oracle_game = crate::record::parse_oracle_jsonl(&bytes, &mg.slug)?;
 
-    let source = sources
-        .get(&mg.source_path)
-        .ok_or_else(|| OracleError::InvalidData(format!("未加载源日志：{}", mg.source_path)))?;
-    let spec = source
-        .games
-        .get(mg.game_index.saturating_sub(1))
-        .ok_or_else(|| {
-            OracleError::InvalidData(format!(
-                "{}: 源 {} 只切出 {} 局，找不到第 {} 局",
-                mg.slug,
-                mg.source_path,
-                source.games.len(),
-                mg.game_index
-            ))
-        })?;
+    let (source, spec) = lookup_game_spec(sources, mg)?;
     if spec.segments.len() != mg.segments
         || spec.truncated != mg.truncated
         || spec.game_start_source() != mg.game_start_source
@@ -1053,6 +1194,7 @@ fn run_single_game(
     }
 
     let timeline = source.merged_timeline()?;
+    // 临时捷径：读取 manifest.deck_bound 决定是否绑定；T2-05 接入真引擎后改由两遍重放 + deckMismatch 判定。
     let deck = source.resolve_deck(&timeline, spec, mg.variant.as_deref(), mg.deck_bound, db);
     let mi = crate::structure::match_info(spec, preferred_local_name);
 
@@ -1179,8 +1321,7 @@ pub fn verify_corpus_structure(
                             verify_sha256,
                         )?;
                         let meta = crate::record::parse_oracle_meta(&bytes, &mg.slug)?;
-                        let src = &sources[&mg.source_path];
-                        let spec = &src.games[mg.game_index - 1];
+                        let (src, spec) = lookup_game_spec(&sources, mg)?;
                         let timeline = src.merged_timeline()?;
                         verify_structure_self_consistency(
                             &timeline,
@@ -1206,4 +1347,212 @@ pub fn verify_corpus_structure(
     }
 
     Ok((selected.len(), total_records, total_forced))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::{ExpectedCounts, SessionFileInput};
+
+    struct TempDirGuard(std::path::PathBuf);
+
+    impl TempDirGuard {
+        fn new(tag: &str) -> Self {
+            let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let dir = base.join(format!("hs-oracle-driver-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("创建临时测试目录");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn synthetic_power_game(p1: &str, p2: &str, minute: u32) -> String {
+        format!(
+            concat!(
+                "D 10:{m:02}:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n",
+                "D 10:{m:02}:00.0001000 GameState.DebugPrintGame() - GameType=GT_RANKED\n",
+                "D 10:{m:02}:00.0002000 GameState.DebugPrintGame() - PlayerID=1, PlayerName={p1}\n",
+                "D 10:{m:02}:00.0003000 GameState.DebugPrintGame() - PlayerID=2, PlayerName={p2}\n",
+                "D 10:{m:02}:00.0004000 PowerTaskList.DebugPrintPower() - CREATE_GAME\n",
+                "D 10:{m:02}:00.0005000 PowerTaskList.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=1 EffectCardId= EffectIndex=0 Target=0 SubOption=-1\n",
+                "D 10:{m:02}:00.0006000 PowerTaskList.DebugPrintPower() - BLOCK_END\n",
+                "D 10:{m:02}:00.0007000 PowerTaskList.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE\n",
+            ),
+            m = minute,
+            p1 = p1,
+            p2 = p2
+        )
+    }
+
+    #[test]
+    fn preferred_local_name_uses_all_sources_regardless_of_subset() {
+        let tmp = TempDirGuard::new("preferred-name");
+        let repo_root = tmp.0.join("repo");
+        let corpus_root = tmp.0.join("corpus");
+        let fixture_dir = repo_root.join("fixtures");
+        let session_dir = corpus_root.join("raw/Hearthstone_2026_12_01_10_00_00");
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+        std::fs::create_dir_all(&session_dir).unwrap();
+
+        // fixture 只有 1 局：Alice vs Bob（若只看这个子集，会选出 Alice）
+        let f_power = fixture_dir.join("f1.log");
+        let f_deck = fixture_dir.join("f1.deck.json");
+        std::fs::write(&f_power, synthetic_power_game("Alice#1", "Bob#2", 1)).unwrap();
+        std::fs::write(
+            &f_deck,
+            r#"{"name":"d","player_class":"mage","cards":[{"id":"CS2_231","count":1}]}"#,
+        )
+        .unwrap();
+
+        // GM7 会话有 2 局：Carol 出现 2 次（全集应选出 Carol#9）
+        let s_power = session_dir.join("Power.log");
+        let mut session_log = synthetic_power_game("Carol#9", "OppA#3", 2);
+        session_log.push_str(&synthetic_power_game("Carol#9", "OppB#4", 5));
+        std::fs::write(&s_power, session_log).unwrap();
+
+        let inputs = OracleInputs {
+            schema_version: "1.0".to_owned(),
+            fixtures: vec![FixtureInput {
+                name: "f1".to_owned(),
+                power: "fixtures/f1.log".to_owned(),
+                date: "2026-12-01".to_owned(),
+                deck: "fixtures/f1.deck.json".to_owned(),
+            }],
+            gm7_sessions: vec![SessionInput {
+                dir: "raw/Hearthstone_2026_12_01_10_00_00".to_owned(),
+                files: vec![SessionFileInput {
+                    name: "Power.log".to_owned(),
+                    role: "power".to_owned(),
+                }],
+            }],
+            nodeck_variants: Vec::new(),
+            expected: ExpectedCounts {
+                fixture_games: 1,
+                gm7_games: 2,
+                gm7_reconnect_segments: 0,
+                nodeck_variants: 0,
+            },
+        };
+
+        // 仅加载 fixture 子集（模拟快档或 --slugs 单个 fixture）
+        let mut subset_loaded = BTreeMap::new();
+        let loaded_f =
+            LoadedSource::load_fixture(&repo_root, &inputs.fixtures[0], None, false).unwrap();
+        // 确认单看子集名字确实不同
+        assert_eq!(
+            crate::structure::most_frequent_name(loaded_f.games.iter()).as_deref(),
+            Some("Alice#1")
+        );
+        subset_loaded.insert(inputs.fixtures[0].power.clone(), loaded_f);
+
+        let name_from_subset =
+            compute_preferred_local_name(&repo_root, &corpus_root, &inputs, &subset_loaded)
+                .unwrap();
+
+        // 全集全部已加载
+        let mut full_loaded = subset_loaded;
+        let loaded_s =
+            LoadedSource::load_gm7_session(&corpus_root, &inputs.gm7_sessions[0], None, false)
+                .unwrap();
+        full_loaded.insert(inputs.gm7_sessions[0].dir.clone(), loaded_s);
+        let name_from_full =
+            compute_preferred_local_name(&repo_root, &corpus_root, &inputs, &full_loaded).unwrap();
+
+        assert_eq!(name_from_subset.as_deref(), Some("Carol#9"));
+        assert_eq!(name_from_subset, name_from_full);
+    }
+
+    #[test]
+    fn real_engine_errors_before_manifest_lookup_when_corpus_missing() {
+        let cfg = RunConfig {
+            oracle_dir: std::path::PathBuf::from("/nonexistent/hstracker-oracle-dir"),
+            engine: EngineKind::Real,
+            scope: DiffScope::full_phase2(),
+            slugs: None,
+            source_type_filter: None,
+            all_diffs: false,
+            verify_sha256: true,
+        };
+        assert!(
+            matches!(
+                run_reconciliation(&cfg),
+                Err(OracleError::EngineNotImplemented)
+            ),
+            "默认真引擎在语料缺失时也必须优先报 EngineNotImplemented"
+        );
+    }
+
+    #[test]
+    fn lookup_game_spec_rejects_bad_manifest_indices_without_panic() {
+        let mut sources = BTreeMap::new();
+        sources.insert(
+            "fixtures/a.log".to_owned(),
+            LoadedSource {
+                power_file_name: "a.log".to_owned(),
+                power_bytes: Vec::new(),
+                loading_bytes: Vec::new(),
+                decks_bytes: Vec::new(),
+                clock: SessionClock::without_start(),
+                has_loading_screen: false,
+                games: vec![GameSpec {
+                    index: 1,
+                    segments: Vec::new(),
+                    entry_index: 0,
+                    end_index: 0,
+                    complete_index: None,
+                    truncated: false,
+                    real_loading_screen: false,
+                    game_type_name: None,
+                    players: Vec::new(),
+                }],
+                fixture_deck: None,
+            },
+        );
+
+        let make_mg = |source_path: &str, game_index: usize| ManifestGame {
+            slug: "bad".to_owned(),
+            file: "games/bad.jsonl".to_owned(),
+            sha256: String::new(),
+            source_type: "fixture".to_owned(),
+            source_path: source_path.to_owned(),
+            game_index,
+            game_type: "GT_RANKED".to_owned(),
+            format_type: "FT_WILD".to_owned(),
+            build_number: 258741,
+            game_start_source: "synthetic".to_owned(),
+            deck_bound: false,
+            deck_mismatch_reason: None,
+            truncated: false,
+            variant: None,
+            tags: Vec::new(),
+            segments: 1,
+            rewind_count: 0,
+            snapshot_count: 0,
+            deduped_snapshots: 0,
+            queued_action_warnings: 0,
+            warnings: Vec::new(),
+        };
+
+        assert!(matches!(
+            lookup_game_spec(&sources, &make_mg("fixtures/a.log", 0)),
+            Err(OracleError::InvalidData(_))
+        ));
+        assert!(matches!(
+            lookup_game_spec(&sources, &make_mg("fixtures/a.log", 2)),
+            Err(OracleError::InvalidData(_))
+        ));
+        assert!(matches!(
+            lookup_game_spec(&sources, &make_mg("fixtures/missing.log", 1)),
+            Err(OracleError::InvalidData(_))
+        ));
+        assert!(lookup_game_spec(&sources, &make_mg("fixtures/a.log", 1)).is_ok());
+    }
 }

@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use hs_oracle::driver::{
     EngineKind, LoadedSource, RunConfig, collect_sampling_points_block_depth, run_reconciliation,
+    verify_corpus_structure,
 };
 use hs_oracle::manifest::{default_oracle_dir, find_repo_root, load_oracle_inputs};
 use hs_oracle::project::DiffScope;
@@ -72,6 +73,20 @@ fn fixture_tier_oracle_reconciliation() {
         );
         return;
     }
+
+    let struct_started = Instant::now();
+    let (struct_games, struct_records, struct_forced) =
+        verify_corpus_structure(&oracle_dir, Some("fixture"), false)
+            .expect("快档 16 份 fixture 结构自洽校验失败");
+    let struct_ms = struct_started.elapsed().as_millis();
+    println!(
+        "FIXTURE TIER STRUCTURE: {struct_games} games, records={struct_records}, forced={struct_forced}, elapsed={struct_ms} ms"
+    );
+    assert_eq!(
+        struct_games, 16,
+        "fixture 档结构自洽应覆盖 16 份（含 1 份 nodeck 变体）"
+    );
+    assert!(struct_records > 0 && struct_forced > 0);
 
     let started = Instant::now();
     let cfg = RunConfig {

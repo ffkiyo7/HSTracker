@@ -4,7 +4,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::project::DiffScope;
-use crate::record::{OracleEntity, OracleGameEndSummary, OracleHeader, OracleRewind, OracleState};
+use crate::record::{
+    OracleCardRow, OracleCardZoneGroups, OracleEntity, OracleGameEndSummary, OracleHeader,
+    OracleOpponentTracker, OracleRewind, OracleState, OracleTrackerCounts,
+};
 
 /// 单条字段级差异。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -66,6 +69,41 @@ impl<'a> From<&'a OracleEntity> for CoreEntityRef<'a> {
             was_set_aside_at_setup: e.was_set_aside_at_setup,
         }
     }
+}
+
+/// `opponent_tracker` 除 `package_cards` / `package_label` 外的常规比对视图
+/// （`package_cards` / `package_label` 按 README §4.1「构筑下恒为 `[]` / `""`，直接断言」单独判定）。
+#[derive(Serialize)]
+struct OpponentTrackerBodyRef<'a> {
+    cards: &'a [OracleCardRow],
+    groups: Option<&'a OracleCardZoneGroups>,
+    godfrey_cards: &'a [OracleCardRow],
+    counts: &'a OracleTrackerCounts,
+}
+
+impl<'a> From<&'a OracleOpponentTracker> for OpponentTrackerBodyRef<'a> {
+    fn from(t: &'a OracleOpponentTracker) -> Self {
+        Self {
+            cards: &t.cards,
+            groups: t.groups.as_ref(),
+            godfrey_cards: &t.godfrey_cards,
+            counts: &t.counts,
+        }
+    }
+}
+
+fn opponent_tracker_body_eq(a: &OracleOpponentTracker, b: &OracleOpponentTracker) -> bool {
+    a.cards == b.cards
+        && a.groups == b.groups
+        && a.godfrey_cards == b.godfrey_cards
+        && a.counts == b.counts
+}
+
+fn opponent_tracker_packages_empty(a: &OracleOpponentTracker, b: &OracleOpponentTracker) -> bool {
+    a.package_cards.is_empty()
+        && a.package_label.is_empty()
+        && b.package_cards.is_empty()
+        && b.package_label.is_empty()
 }
 
 fn core_entity_eq(a: &OracleEntity, b: &OracleEntity) -> bool {
@@ -148,7 +186,8 @@ pub fn compare_state(
     }
     if all_eq
         && scope.includes_section("opponent_tracker")
-        && oracle.opponent_tracker != rust.opponent_tracker
+        && (!opponent_tracker_body_eq(&oracle.opponent_tracker, &rust.opponent_tracker)
+            || !opponent_tracker_packages_empty(&oracle.opponent_tracker, &rust.opponent_tracker))
     {
         all_eq = false;
     }
@@ -198,13 +237,64 @@ pub fn compare_state(
         diff_values("opponent_hand", &ov, &rv, scope, loc, all, out);
     }
 
-    if scope.includes_section("opponent_tracker")
-        && !stop(out)
-        && oracle.opponent_tracker != rust.opponent_tracker
-    {
-        let ov = serde_json::to_value(&oracle.opponent_tracker).unwrap_or(Value::Null);
-        let rv = serde_json::to_value(&rust.opponent_tracker).unwrap_or(Value::Null);
-        diff_values("opponent_tracker", &ov, &rv, scope, loc, all, out);
+    if scope.includes_section("opponent_tracker") && !stop(out) {
+        if !opponent_tracker_body_eq(&oracle.opponent_tracker, &rust.opponent_tracker) {
+            let ov = serde_json::to_value(OpponentTrackerBodyRef::from(&oracle.opponent_tracker))
+                .unwrap_or(Value::Null);
+            let rv = serde_json::to_value(OpponentTrackerBodyRef::from(&rust.opponent_tracker))
+                .unwrap_or(Value::Null);
+            diff_values("opponent_tracker", &ov, &rv, scope, loc, all, out);
+        }
+        // README §4.1：构筑下 opponent_tracker.package_cards / package_label 恒为 [] / ""，直接断言。
+        if !stop(out)
+            && (!oracle.opponent_tracker.package_cards.is_empty()
+                || !rust.opponent_tracker.package_cards.is_empty())
+        {
+            let ov = if oracle.opponent_tracker.package_cards.is_empty() {
+                "[]".to_owned()
+            } else {
+                format!(
+                    "[] (oracle 违反构筑不变式: {})",
+                    compact_json(
+                        &serde_json::to_value(&oracle.opponent_tracker.package_cards)
+                            .unwrap_or(Value::Null)
+                    )
+                )
+            };
+            let rv = compact_json(
+                &serde_json::to_value(&rust.opponent_tracker.package_cards).unwrap_or(Value::Null),
+            );
+            push_diff(
+                "opponent_tracker.package_cards".to_owned(),
+                ov,
+                rv,
+                scope,
+                loc,
+                out,
+            );
+        }
+        if !stop(out)
+            && (!oracle.opponent_tracker.package_label.is_empty()
+                || !rust.opponent_tracker.package_label.is_empty())
+        {
+            let ov = if oracle.opponent_tracker.package_label.is_empty() {
+                "\"\"".to_owned()
+            } else {
+                format!(
+                    "\"\" (oracle 违反构筑不变式: {})",
+                    compact_json(&Value::from(oracle.opponent_tracker.package_label.as_str()))
+                )
+            };
+            let rv = compact_json(&Value::from(rust.opponent_tracker.package_label.as_str()));
+            push_diff(
+                "opponent_tracker.package_label".to_owned(),
+                ov,
+                rv,
+                scope,
+                loc,
+                out,
+            );
+        }
     }
 
     if scope.includes_section("player_tracker")
@@ -461,5 +551,44 @@ mod tests {
         assert_eq!(diffs[0].field_path, "entities.len");
         assert_eq!(diffs[0].oracle_val, "2");
         assert_eq!(diffs[0].rust_val, "0");
+    }
+
+    #[test]
+    fn opponent_tracker_package_fields_are_asserted_empty_even_when_equal() {
+        let mut s = OracleState::default();
+        s.opponent_tracker.package_cards.push(OracleCardRow {
+            card_id: "CS2_231".to_owned(),
+            count: 1,
+            ..Default::default()
+        });
+        s.opponent_tracker.package_label = "Package".to_owned();
+
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "setup",
+            source_file: "Power.log",
+            line_no: 10,
+        };
+        let mut diffs = Vec::new();
+        // 即使两侧都填了相同非空值，直接断言构筑不变式 [] / "" 也必须报错。
+        compare_state(&s, &s, &DiffScope::full_phase2(), loc, true, &mut diffs);
+        assert_eq!(diffs.len(), 2, "期望同时报 package_cards 与 package_label");
+        assert_eq!(diffs[0].field_path, "opponent_tracker.package_cards");
+        assert_eq!(diffs[1].field_path, "opponent_tracker.package_label");
+
+        // 仅 Rust 侧非空时，oracle_val 明确提示期望 [] / ""。
+        let oracle_empty = OracleState::default();
+        let mut rust_only = Vec::new();
+        compare_state(
+            &oracle_empty,
+            &s,
+            &DiffScope::full_phase2(),
+            loc,
+            true,
+            &mut rust_only,
+        );
+        assert_eq!(rust_only.len(), 2);
+        assert_eq!(rust_only[0].oracle_val, "[]");
+        assert_eq!(rust_only[1].oracle_val, "\"\"");
     }
 }
