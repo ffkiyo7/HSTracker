@@ -146,7 +146,9 @@ core/
 ├── hs-storage       # SQLite 持久化（rusqlite 非 bundled，链接系统 libsqlite3.tbd）：卡组、备牌、对局战绩、分桶统计、局末小结
 ├── hs-app           # 运行时编排：单写者事件循环、三缓冲发布、catch_unwind 降级、冷查询分发
 ├── hs-ffi           # 唯一允许 unsafe 的薄壳：~8 个 extern "C" 函数 + seqlock 读取
-├── xtask            # 开发工程工具：sync-cards / gen-proto / audit / oracle-diff / hdt-diff
+├── xtask            # 开发工程工具：sync-cards / gen-proto / audit / hdt-diff（零 workspace 依赖）
+├── hs-oracle        # Golden Oracle 对账库（仅测试与 oracle-diff 用）
+├── oracle-diff      # Golden Oracle 全量对账独立 CLI 包
 └── (未来扩展) hs-red-dragon  # 仅依赖 hs-model + hs-carddb，跑在独立可取消搜索线程，绝不阻塞 hs-engine
 ```
 

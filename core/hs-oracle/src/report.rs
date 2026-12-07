@@ -1,0 +1,267 @@
+//! 人类可读差异报告、按 `field_path` 汇总表与 GM7 机读 JSON 摘要（`T2-04.md` §3.8）。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::OracleError;
+use crate::align::StructuralMismatch;
+use crate::diff::FieldDiff;
+use crate::manifest::gm7_root;
+use crate::project::{DiffScope, normalize_array_indices};
+
+/// 单局对账报告。
+#[derive(Debug, Clone, Serialize)]
+pub struct GameReport {
+    /// 对局 slug。
+    pub slug: String,
+    /// 是否 0 Diff（无结构错误且无字段差异）。
+    pub passed: bool,
+    /// 结构错误描述（优先于字段差异）。
+    pub structural_error: Option<String>,
+    /// 本局收集的字段差异（默认最多 1 条，`--all` 时全部）。
+    pub diffs: Vec<FieldDiff>,
+    /// 匹配的写盘快照数。
+    pub matched_written: usize,
+    /// 匹配的去重采样点数。
+    pub matched_deduped: usize,
+    /// 匹配的 Rewind 数。
+    pub matched_rewinds: usize,
+    /// 本局耗时（毫秒）。
+    pub elapsed_ms: u64,
+}
+
+impl GameReport {
+    /// 从对齐结果构造单局报告（同时回填日志原文）。
+    pub fn from_align(
+        slug: String,
+        structural_error: Option<StructuralMismatch>,
+        diffs: Vec<FieldDiff>,
+        matched_written: usize,
+        matched_deduped: usize,
+        matched_rewinds: usize,
+        elapsed_ms: u64,
+    ) -> Self {
+        let passed = structural_error.is_none() && diffs.is_empty();
+        Self {
+            slug,
+            passed,
+            structural_error: structural_error.map(|e| e.to_string()),
+            diffs,
+            matched_written,
+            matched_deduped,
+            matched_rewinds,
+            elapsed_ms,
+        }
+    }
+
+    /// 构造单局结构失配报告（如对局切分与 manifest 不一致、manifest 局号非法等），
+    /// 供整次运行继续汇总、落盘 `last.json` 并按退出码 1 返回。
+    pub fn structural_error(slug: String, reason: String, elapsed_ms: u64) -> Self {
+        Self {
+            slug,
+            passed: false,
+            structural_error: Some(reason),
+            diffs: Vec::new(),
+            matched_written: 0,
+            matched_deduped: 0,
+            matched_rewinds: 0,
+            elapsed_ms,
+        }
+    }
+}
+
+/// 按 `field_path` 汇总的差异局数条目。
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldPathSummary {
+    /// 归一化字段路径（数组下标归并为 `[*]`）。
+    pub field_path: String,
+    /// 涉及差异的局数。
+    pub game_count: usize,
+}
+
+/// 整次运行的汇总报告（同时用于 stdout 排版与 `last.json` 落盘）。
+#[derive(Debug, Clone, Serialize)]
+pub struct RunReport {
+    /// 使用的引擎名（`"echo"` / `"null"` / `"hs-engine"`）。
+    pub engine: String,
+    /// 口径预设（`"2-core"` / `"2-entities"` / `"2-full"`）。
+    pub stage: String,
+    /// 是否为完整阶段 2 退出口径。
+    pub is_full_phase2: bool,
+    /// 额外口径描述。
+    pub scope_desc: String,
+    /// 总局数。
+    pub total_games: usize,
+    /// 0 Diff 局数。
+    pub passed_games: usize,
+    /// 存在字段差异的局数（不含结构错误）。
+    pub diff_games: usize,
+    /// 存在结构错误的局数。
+    pub structural_error_games: usize,
+    /// 总耗时（毫秒）。
+    pub elapsed_ms: u64,
+    /// 按 `field_path` 汇总的差异局数（降序）。
+    pub by_field_path: Vec<FieldPathSummary>,
+    /// 各局明细（按 slug 排序）。
+    pub games: Vec<GameReport>,
+}
+
+impl RunReport {
+    /// 汇总全部对局结果。
+    pub fn build(
+        engine: &str,
+        scope: &DiffScope,
+        mut games: Vec<GameReport>,
+        elapsed_ms: u64,
+    ) -> Self {
+        games.sort_by(|a, b| a.slug.cmp(&b.slug));
+        let total_games = games.len();
+        let mut passed_games = 0usize;
+        let mut diff_games = 0usize;
+        let mut structural_error_games = 0usize;
+        let mut path_games: BTreeMap<String, usize> = BTreeMap::new();
+
+        for g in &games {
+            if g.passed {
+                passed_games += 1;
+            } else if g.structural_error.is_some() {
+                structural_error_games += 1;
+            } else {
+                diff_games += 1;
+            }
+            let mut seen_in_game: BTreeSet<String> = BTreeSet::new();
+            for d in &g.diffs {
+                let norm = normalize_array_indices(&d.field_path);
+                if seen_in_game.insert(norm.clone()) {
+                    *path_games.entry(norm).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let mut by_field_path: Vec<FieldPathSummary> = path_games
+            .into_iter()
+            .map(|(field_path, game_count)| FieldPathSummary {
+                field_path,
+                game_count,
+            })
+            .collect();
+        by_field_path.sort_by(|a, b| {
+            b.game_count
+                .cmp(&a.game_count)
+                .then_with(|| a.field_path.cmp(&b.field_path))
+        });
+
+        Self {
+            engine: engine.to_owned(),
+            stage: scope.preset.as_str().to_owned(),
+            is_full_phase2: scope.is_full_phase2(),
+            scope_desc: scope.describe(),
+            total_games,
+            passed_games,
+            diff_games,
+            structural_error_games,
+            elapsed_ms,
+            by_field_path,
+            games,
+        }
+    }
+
+    /// 是否全部 0 Diff。
+    pub fn all_passed(&self) -> bool {
+        self.passed_games == self.total_games
+            && self.diff_games == 0
+            && self.structural_error_games == 0
+    }
+
+    /// 排版人类可读报告（`T2-04.md` §3.8）。
+    pub fn format_human(&self) -> String {
+        let mut s = String::new();
+        if !self.is_full_phase2 {
+            let _ = writeln!(
+                s,
+                "⚠️  非完整口径（{}）——此结果不可作为阶段 2 退出 0 Diff 依据",
+                self.scope_desc
+            );
+        }
+
+        for g in &self.games {
+            if let Some(err) = &g.structural_error {
+                let _ = writeln!(s, "[STRUCTURAL] {} | {err}", g.slug);
+                continue;
+            }
+            for d in &g.diffs {
+                let _ = writeln!(
+                    s,
+                    "[DIFF] {} / seg={} / {} / {}:{} / {}",
+                    g.slug, d.segment, d.kind, d.source_file, d.line_no, d.field_path
+                );
+                let _ = writeln!(s, "  oracle: {}", truncate_val(&d.oracle_val, 240));
+                let _ = writeln!(s, "  rust:   {}", truncate_val(&d.rust_val, 240));
+                if let Some(line) = &d.log_line {
+                    let _ = writeln!(s, "  log:    {}", truncate_val(line, 240));
+                }
+            }
+        }
+
+        if !self.by_field_path.is_empty() {
+            let _ = writeln!(s, "\n差异字段汇总（按 field_path 统计局数）：");
+            let _ = writeln!(s, "  {:<44} {:>6}", "field_path", "局数");
+            let _ = writeln!(s, "  {:-<44} {:-<6}", "", "");
+            for row in &self.by_field_path {
+                let _ = writeln!(s, "  {:<44} {:>6}", row.field_path, row.game_count);
+            }
+        }
+
+        let _ = writeln!(
+            s,
+            "\noracle-diff 汇总（engine={}, {}）：共 {} 局，0 Diff {} 局，字段差异 {} 局，结构失配 {} 局，耗时 {:.2} s",
+            self.engine,
+            self.scope_desc,
+            self.total_games,
+            self.passed_games,
+            self.diff_games,
+            self.structural_error_games,
+            self.elapsed_ms as f64 / 1000.0
+        );
+        if !self.is_full_phase2 {
+            let _ = writeln!(s, "⚠️  非完整口径（{}）", self.scope_desc);
+        }
+        s
+    }
+
+    /// 将机读 JSON 摘要写入指定路径（默认 `$GM7_ROOT/rust/tmp/oracle-diff/last.json`）。
+    pub fn write_json_summary(&self, path: &Path) -> Result<(), OracleError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| OracleError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(|source| OracleError::Json {
+            context: path.display().to_string(),
+            source,
+        })?;
+        std::fs::write(path, json).map_err(|source| OracleError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+}
+
+/// 机读摘要默认输出路径（只落 GM7，绝不写进仓库）。
+pub fn default_summary_path() -> PathBuf {
+    gm7_root().join("rust/tmp/oracle-diff/last.json")
+}
+
+fn truncate_val(s: &str, max_chars: usize) -> String {
+    let mut it = s.chars();
+    let prefix: String = it.by_ref().take(max_chars).collect();
+    if it.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}

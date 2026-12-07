@@ -9,6 +9,7 @@ members = [
     "hs-proto",
     "hs-io",
     "hs-oracle",
+    "oracle-diff",
     "xtask",
 ]
 
@@ -25,11 +26,12 @@ hs-model = { path = "hs-model" }
 hs-log = { path = "hs-log" }
 hs-engine = { path = "hs-engine" }
 hs-proto = { path = "hs-proto" }
-# hs-io / hs-oracle 暂无下游引用（T2-02 起 xtask 不再链接 workspace crate，见 xtask/src/main.rs），
+hs-oracle = { path = "hs-oracle" }
+# hs-io 暂无下游引用（T2-02 起 xtask 不再链接 workspace crate，见 xtask/src/main.rs），
 # 未被引用的 workspace 依赖 cargo 会告警；有下游时再加回。
 
-# 仅测试 / xtask / hs-oracle（hs-model、hs-log、hs-engine、hs-carddb 保持零 serde；
-# 需要 `serde` derive 时再在这里加 `serde = "1"`，未被引用的 workspace 依赖 cargo 会告警）
+# 仅测试 / xtask / hs-oracle / oracle-diff（hs-model、hs-log、hs-engine、hs-carddb 保持零 serde）
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 仅 xtask sync-cards
 quick-xml = "0.42"
