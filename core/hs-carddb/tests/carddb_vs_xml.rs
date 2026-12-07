@@ -236,6 +236,7 @@ fn oracle_dir() -> PathBuf {
 }
 
 #[test]
+#[ignore = "全量档：扫描 78 份 Oracle（933 MB），由 scripts/test.sh 执行"]
 fn every_oracle_card_id_resolves() {
     let dir = oracle_dir().join("games");
     let Ok(entries) = std::fs::read_dir(&dir) else {

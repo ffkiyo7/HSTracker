@@ -16,8 +16,16 @@ pub(crate) fn warn_skip(what: &str) {
     eprintln!("\n⚠️⚠️⚠️  跳过：{what}  ⚠️⚠️⚠️\n");
 }
 
-/// 本仓库或主仓库根目录（worktree 时为 `git --git-common-dir` 的上级）下的 CardDefs.xml。
+/// 先查 GM7 `hstracker-corpus/carddefs/<build>/`，找不到再查本仓库或主仓库根目录
+/// （worktree 时为 `git --git-common-dir` 的上级）下的 `downloaded-frameworks/cards/<build>/CardDefs.xml`。
 pub(crate) fn find_card_defs_xml(build: u32) -> Option<PathBuf> {
+    let gm7 = std::env::var_os("HSTRACKER_GM7_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/Volumes/GM7"));
+    let gm7_xml = gm7.join(format!("hstracker-corpus/carddefs/{build}/CardDefs.xml"));
+    if gm7_xml.is_file() {
+        return Some(gm7_xml);
+    }
     let rel = format!("downloaded-frameworks/cards/{build}/CardDefs.xml");
     let local = repo_root().join(&rel);
     if local.is_file() {

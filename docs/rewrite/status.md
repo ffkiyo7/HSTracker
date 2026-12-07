@@ -69,8 +69,8 @@
 - 分支（12-07）：**直接在 `dev0923` 上推进**，不另拉重写分支；已同步更新 [blueprint.md](blueprint.md) D-12 与 [stage2/README.md](stage2/README.md) 第 7 节。
 - `docs/PLAN.md`（12-07）：**即刻停用**，今后只维护本页 `docs/rewrite/status.md`；已同步更新 [AGENTS.md](../../AGENTS.md) 与 [stage2/README.md](stage2/README.md) 第 7 节。
 - Rewind 同毫秒吞行（12-07）：若 T2-05 对账确实撞上旧版按时间区间误吞同毫秒正常行的 bug，**保留新版正确行为 + 登记为有意修复的新偏差**（不复刻旧 bug；出现时仍须给出具体复现行号与影响面，经核实后再写入对账白名单）；已同步更新 [stage2/T2-05.md](stage2/T2-05.md) 与 [stage2/README.md](stage2/README.md) 第 4.4 节。
-- 快档 / 全量档重 I/O 划分（12-07）：保持快档 ≤ 3 s（热缓存、不含编译），**把 78 局 Oracle 扫描和端到端真跑两遍 `sync-cards`（NFC 负向）挪到全量档（`scripts/test.sh` / `oracle-diff`）**，快档只留轻量单测和小样本；已同步更新 [stage2/README.md](stage2/README.md) 与 [stage2/T2-02.md](stage2/T2-02.md)（T2-02 现有测试待小改动归档）。
-- `sync-cards --fetch` 落盘位置（12-07）：**下载改存 GM7**（`/Volumes/GM7/hstracker-corpus/carddefs/<build>/CardDefs.xml`，严格遵循“下载只落 GM7”原则；离线查找先查 GM7 再回退仓库已有 `downloaded-frameworks/cards/<build>/`）；已同步更新 [stage2/T2-02.md](stage2/T2-02.md)（待小改动同步代码）。
+- 快档 / 全量档重 I/O 划分（12-07）：保持快档 ≤ 3 s（热缓存、不含编译），**把 78 局 Oracle 扫描和端到端真跑两遍 `sync-cards`（NFC 负向）挪到全量档（`scripts/test.sh` / `oracle-diff`）**，快档只留轻量单测和小样本；已同步更新 [stage2/README.md](stage2/README.md)、[stage2/T2-02.md](stage2/T2-02.md) 与代码（`#[ignore]` + `scripts/test.sh` 跑 `--ignored`，快档墙钟由 `2.2 s` 降至 **`0.83 s`**）。
+- `sync-cards --fetch` 落盘位置（12-07）：**下载改存 GM7**（`/Volumes/GM7/hstracker-corpus/carddefs/<build>/CardDefs.xml`，严格遵循“下载只落 GM7”原则；离线查找先查 GM7 再回退仓库已有 `downloaded-frameworks/cards/<build>/`）；已同步更新 [stage2/T2-02.md](stage2/T2-02.md) 与 `sync-cards` / 测试查找代码。
 - T2-04 `oracle-diff` 承载形态（12-07）：**单独拆成独立包 `core/oracle-diff`**，不挂回 `xtask`，保持 `xtask` 零 workspace 依赖随时可自举 `sync-cards`；`scripts/build-rust.sh oracle-diff` 改调 `oracle-diff` 包；已同步更新 [stage2/README.md](stage2/README.md) 与 [stage2/T2-04.md](stage2/T2-04.md)。
 
 ## 等你拍板的问题

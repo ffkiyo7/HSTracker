@@ -2,12 +2,13 @@
 //!
 //! 规格见 `docs/rewrite/stage2/T2-02.md`。默认完全离线：
 //! - build 号取 GM7 上炉石 `Info.plist` 的 `CFBundleVersion` 末段；
-//! - `CardDefs.xml` 先找本仓库 `downloaded-frameworks/cards/<build>/`，找不到再找主仓库根目录
-//!   （`git --git-common-dir` 的上级，worktree 内默认没有这个 gitignored 目录）；
+//! - `CardDefs.xml` 先找 GM7 `hstracker-corpus/carddefs/<build>/`，找不到再回退查本仓库或主仓库
+//!   根目录（`git --git-common-dir` 的上级）的 `downloaded-frameworks/cards/<build>/`；
 //! - 词条取 GM7 上 `Strings/zhCN/GLOBAL.txt`；枚举取仓库 `HSTracker/Logging/Enums/*.swift`。
 //!
-//! `--fetch` 是唯一联网路径：本地两处都找不到时，从 `HearthSim/hsdata` 拉对应 build 的
-//! `CardDefs.xml`（只连 github.com，本机代理在线时经代理），落到本仓库同一目录。
+//! `--fetch` 是唯一联网路径：本地候选路径都找不到时，从 `HearthSim/hsdata` 拉对应 build 的
+//! `CardDefs.xml`（只连 github.com，本机代理在线时经代理），**落盘到 GM7**
+//! （`/Volumes/GM7/hstracker-corpus/carddefs/<build>/CardDefs.xml`）。
 //! `--check` 只在内存里重算一遍，与磁盘上的 lock、`.bin`、生成物逐字节比对，不写文件。
 
 mod bin;
@@ -161,9 +162,10 @@ fn main_repo_root(repo: &Path) -> Option<PathBuf> {
     dir.parent().map(Path::to_path_buf)
 }
 
-fn xml_candidates(repo: &Path, build: u32) -> Vec<PathBuf> {
+fn xml_candidates(repo: &Path, gm7: &Path, build: u32) -> Vec<PathBuf> {
+    let gm7_path = gm7.join(format!("hstracker-corpus/carddefs/{build}/CardDefs.xml"));
     let rel = format!("downloaded-frameworks/cards/{build}/CardDefs.xml");
-    let mut out = vec![repo.join(&rel)];
+    let mut out = vec![gm7_path, repo.join(&rel)];
     if let Some(main) = main_repo_root(repo) {
         let p = main.join(&rel);
         if !out.contains(&p) {
@@ -295,7 +297,7 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
     let xml_path = match &opts.xml {
         Some(p) => p.clone(),
         None => {
-            let candidates = xml_candidates(&repo, build);
+            let candidates = xml_candidates(&repo, &gm7, build);
             match candidates.iter().find(|p| p.is_file()) {
                 Some(p) => p.clone(),
                 None if opts.fetch => {
@@ -548,5 +550,18 @@ mod tests {
         .unwrap();
         let err = check_nfc(&bad, 185).unwrap_err();
         assert!(err.contains("NFC") && err.contains("B enUS"), "{err}");
+    }
+
+    #[test]
+    fn xml_candidates_prefers_gm7_as_fetch_destination() {
+        let list = xml_candidates(Path::new("/tmp/repo"), Path::new("/Volumes/GM7"), 258741);
+        assert_eq!(
+            list[0],
+            PathBuf::from("/Volumes/GM7/hstracker-corpus/carddefs/258741/CardDefs.xml")
+        );
+        assert_eq!(
+            list[1],
+            PathBuf::from("/tmp/repo/downloaded-frameworks/cards/258741/CardDefs.xml")
+        );
     }
 }

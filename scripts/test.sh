@@ -4,9 +4,10 @@
 # 依次执行，任何一步失败即非零退出：
 #   1. 快档            scripts/build-rust.sh test
 #   2. 卡库新鲜度      scripts/build-rust.sh xtask sync-cards --check
-#   3. 协议            scripts/build-rust.sh xtask gen-proto --check 与 xtask proto-roundtrip
+#   3. 全量档重 I/O    scripts/build-rust.sh test -- --ignored
+#   4. 协议            scripts/build-rust.sh xtask gen-proto --check 与 xtask proto-roundtrip
 #                      （T2-08 落地 proto/schema.def 之前跳过并打印提示）
-#   4. 全量档          scripts/build-rust.sh oracle-diff --stage 2-full
+#   5. 全量档          scripts/build-rust.sh oracle-diff --stage 2-full
 #
 # GM7 或 Oracle 语料缺失时硬失败（退出 2），不做降级。
 #
@@ -58,6 +59,7 @@ run_step() {
 
 run_step "快档" "$BUILD_RUST" test
 run_step "卡库新鲜度" "$BUILD_RUST" xtask sync-cards --check
+run_step "全量档重 I/O 测试（ignored）" "$BUILD_RUST" test -- --ignored
 if [ -f "$REPO_ROOT/proto/schema.def" ]; then
     run_step "协议生成物新鲜度" "$BUILD_RUST" xtask gen-proto --check
     run_step "协议双向往返" "$BUILD_RUST" xtask proto-roundtrip

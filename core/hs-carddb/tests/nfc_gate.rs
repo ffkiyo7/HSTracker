@@ -58,6 +58,7 @@ impl Drop for TempDir {
 }
 
 #[test]
+#[ignore = "全量档：端到端真跑两遍 sync-cards（含 70 MB XML 副本），由 scripts/test.sh 执行"]
 fn sync_cards_rejects_non_nfc_card_name() {
     let build = hs_carddb::db().build();
     let Some(src) = support::find_card_defs_xml(build) else {
