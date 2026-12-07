@@ -5,7 +5,7 @@
 #   build              cargo build --workspace --all-targets
 #   test [参数]        cargo test --workspace（快档）；参数里有 -p/--package 时只测指定 crate；
 #                      全量档另加 `-- --ignored`
-#   oracle-diff ...    cargo run --release -p xtask -- oracle-diff ...（全量档，T2-04）
+#   oracle-diff ...    cargo run --release -p oracle-diff -- ...（全量档，T2-04）
 #   bench ...          cargo bench --workspace（参数里有 -p/--package 时只跑指定 crate）；
 #                      其中 lex_power 只量 GM7 默认文件并报告，不做门槛判定
 #   bench lex-power [Power.log]
@@ -71,7 +71,7 @@ setup_env() {
     export CARGO_TARGET_DIR="$RUST_ROOT/target/hstracker-core"
     export PATH="$RUST_ROOT/cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     export RUSTUP_AUTO_INSTALL=0
-    # Oracle 语料根目录（T2-04 起由 xtask / 快档 harness 读取），可外部覆盖。
+    # Oracle 语料根目录（T2-04 起由 oracle-diff / 快档 harness 读取），可外部覆盖。
     export HSTRACKER_ORACLE_DIR="${HSTRACKER_ORACLE_DIR:-$GM7_ROOT/hstracker-corpus/oracle}"
     export TMPDIR="$RUST_ROOT/tmp/"
     mkdir -p "$TMPDIR"
@@ -160,7 +160,7 @@ case "$cmd" in
         ;;
     oracle-diff)
         go_offline
-        exec cargo run --offline --locked --release -p xtask -- oracle-diff "$@"
+        exec cargo run --offline --locked --release -p oracle-diff -- "$@"
         ;;
     xtask)
         go_offline

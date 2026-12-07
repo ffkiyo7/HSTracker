@@ -1,0 +1,12 @@
+[package]
+name = "oracle-diff"
+version.workspace = true
+edition.workspace = true
+# 独立包：Golden Oracle 全量对账 CLI（12-07 拍板与 xtask 拆开，保持 xtask 零 workspace 依赖）
+publish = false
+
+[dependencies]
+hs-oracle.workspace = true
+
+[lints]
+workspace = true

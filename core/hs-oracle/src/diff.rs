@@ -1,0 +1,465 @@
+//! typed 相等快路径 + 失配时转 `serde_json::Value` 定位首差异或全差异路径（`T2-04.md` §3.6 / §3.8）。
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::project::DiffScope;
+use crate::record::{OracleEntity, OracleGameEndSummary, OracleHeader, OracleRewind, OracleState};
+
+/// 单条字段级差异。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FieldDiff {
+    /// 所属分段号。
+    pub segment: u32,
+    /// 记录种类（`"header"` / `"setup"` / `"block_end"` / `"game_end_summary"` / `"rewind"` 等）。
+    pub kind: String,
+    /// 源日志文件名。
+    pub source_file: String,
+    /// 源日志 1-based 行号（`header` 为 0）。
+    pub line_no: u32,
+    /// 差异字段路径（如 `entities[5].zone`、`header.build_number`、`entities.len`）。
+    pub field_path: String,
+    /// Oracle 值（紧凑 JSON）。
+    pub oracle_val: String,
+    /// Rust 引擎投影值（紧凑 JSON）。
+    pub rust_val: String,
+    /// 对应源日志行原文（若有）。
+    pub log_line: Option<String>,
+}
+
+/// 差异定位上下文。
+#[derive(Debug, Clone, Copy)]
+pub struct DiffLocation<'a> {
+    /// 分段号。
+    pub segment: u32,
+    /// 记录种类。
+    pub kind: &'a str,
+    /// 源文件名。
+    pub source_file: &'a str,
+    /// 行号。
+    pub line_no: u32,
+}
+
+/// T2-05 (`2-core`) 的实体基础 8 字段视图。
+#[derive(Serialize)]
+struct CoreEntityRef<'a> {
+    id: i64,
+    zone: &'a str,
+    zone_pos: i64,
+    controller: i64,
+    original_zone: Option<&'a str>,
+    original_controller: i64,
+    was_shuffled_into_deck: bool,
+    was_set_aside_at_setup: bool,
+}
+
+impl<'a> From<&'a OracleEntity> for CoreEntityRef<'a> {
+    fn from(e: &'a OracleEntity) -> Self {
+        Self {
+            id: e.id,
+            zone: &e.zone,
+            zone_pos: e.zone_pos,
+            controller: e.controller,
+            original_zone: e.original_zone.as_deref(),
+            original_controller: e.original_controller,
+            was_shuffled_into_deck: e.was_shuffled_into_deck,
+            was_set_aside_at_setup: e.was_set_aside_at_setup,
+        }
+    }
+}
+
+fn core_entity_eq(a: &OracleEntity, b: &OracleEntity) -> bool {
+    a.id == b.id
+        && a.zone == b.zone
+        && a.zone_pos == b.zone_pos
+        && a.controller == b.controller
+        && a.original_zone == b.original_zone
+        && a.original_controller == b.original_controller
+        && a.was_shuffled_into_deck == b.was_shuffled_into_deck
+        && a.was_set_aside_at_setup == b.was_set_aside_at_setup
+}
+
+/// 比对 `header` 记录（快路径直接 typed `==`，不等时才转 `Value`）。
+pub fn compare_header(
+    oracle: &OracleHeader,
+    rust: &OracleHeader,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    if !scope.includes_section("header") {
+        return;
+    }
+    if oracle == rust {
+        return;
+    }
+    let ov = serde_json::to_value(oracle).unwrap_or(Value::Null);
+    let rv = serde_json::to_value(rust).unwrap_or(Value::Null);
+    diff_values("header", &ov, &rv, scope, loc, all, out);
+}
+
+/// 比对状态快照记录（按 `scope` 只比对受管面板；快路径零 `Value` 分配）。
+pub fn compare_state(
+    oracle: &OracleState,
+    rust: &OracleState,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    // 1. 快速 typed 相等判定：完全相等直接返回。
+    let mut all_eq = true;
+    if scope.includes_section("segment") && oracle.segment != rust.segment {
+        all_eq = false;
+    }
+    if all_eq && scope.includes_section("turn") && oracle.turn != rust.turn {
+        all_eq = false;
+    }
+    if all_eq && scope.includes_section("step") && oracle.step != rust.step {
+        all_eq = false;
+    }
+    if all_eq && scope.includes_section("entities") {
+        let entities_eq = if scope.entity_core_only() {
+            oracle.entities.len() == rust.entities.len()
+                && oracle
+                    .entities
+                    .iter()
+                    .zip(&rust.entities)
+                    .all(|(a, b)| core_entity_eq(a, b))
+        } else {
+            oracle.entities == rust.entities
+        };
+        if !entities_eq {
+            all_eq = false;
+        }
+    }
+    if all_eq
+        && scope.includes_section("opponent_hand")
+        && oracle.opponent_hand != rust.opponent_hand
+    {
+        all_eq = false;
+    }
+    if all_eq
+        && scope.includes_section("player_tracker")
+        && oracle.player_tracker != rust.player_tracker
+    {
+        all_eq = false;
+    }
+    if all_eq
+        && scope.includes_section("opponent_tracker")
+        && oracle.opponent_tracker != rust.opponent_tracker
+    {
+        all_eq = false;
+    }
+    if all_eq {
+        return;
+    }
+
+    // 2. 慢路径：按字典序逐面板转 Value 定位差异（只在字段不等的面板上序列化）。
+    let start_len = out.len();
+    let stop = |out: &[FieldDiff]| !all && out.len() > start_len;
+
+    if scope.includes_section("entities") && !stop(out) {
+        let eq = if scope.entity_core_only() {
+            oracle.entities.len() == rust.entities.len()
+                && oracle
+                    .entities
+                    .iter()
+                    .zip(&rust.entities)
+                    .all(|(a, b)| core_entity_eq(a, b))
+        } else {
+            oracle.entities == rust.entities
+        };
+        if !eq {
+            let (ov, rv) = if scope.entity_core_only() {
+                let oa: Vec<CoreEntityRef<'_>> = oracle.entities.iter().map(Into::into).collect();
+                let ra: Vec<CoreEntityRef<'_>> = rust.entities.iter().map(Into::into).collect();
+                (
+                    serde_json::to_value(oa).unwrap_or(Value::Null),
+                    serde_json::to_value(ra).unwrap_or(Value::Null),
+                )
+            } else {
+                (
+                    serde_json::to_value(&oracle.entities).unwrap_or(Value::Null),
+                    serde_json::to_value(&rust.entities).unwrap_or(Value::Null),
+                )
+            };
+            diff_values("entities", &ov, &rv, scope, loc, all, out);
+        }
+    }
+
+    if scope.includes_section("opponent_hand")
+        && !stop(out)
+        && oracle.opponent_hand != rust.opponent_hand
+    {
+        let ov = serde_json::to_value(&oracle.opponent_hand).unwrap_or(Value::Null);
+        let rv = serde_json::to_value(&rust.opponent_hand).unwrap_or(Value::Null);
+        diff_values("opponent_hand", &ov, &rv, scope, loc, all, out);
+    }
+
+    if scope.includes_section("opponent_tracker")
+        && !stop(out)
+        && oracle.opponent_tracker != rust.opponent_tracker
+    {
+        let ov = serde_json::to_value(&oracle.opponent_tracker).unwrap_or(Value::Null);
+        let rv = serde_json::to_value(&rust.opponent_tracker).unwrap_or(Value::Null);
+        diff_values("opponent_tracker", &ov, &rv, scope, loc, all, out);
+    }
+
+    if scope.includes_section("player_tracker")
+        && !stop(out)
+        && oracle.player_tracker != rust.player_tracker
+    {
+        let ov = serde_json::to_value(&oracle.player_tracker).unwrap_or(Value::Null);
+        let rv = serde_json::to_value(&rust.player_tracker).unwrap_or(Value::Null);
+        diff_values("player_tracker", &ov, &rv, scope, loc, all, out);
+    }
+
+    if scope.includes_section("segment") && !stop(out) && oracle.segment != rust.segment {
+        let ov = Value::from(oracle.segment);
+        let rv = Value::from(rust.segment);
+        diff_values("segment", &ov, &rv, scope, loc, all, out);
+    }
+
+    if scope.includes_section("step") && !stop(out) && oracle.step != rust.step {
+        let ov = Value::from(oracle.step.as_str());
+        let rv = Value::from(rust.step.as_str());
+        diff_values("step", &ov, &rv, scope, loc, all, out);
+    }
+
+    if scope.includes_section("turn") && !stop(out) && oracle.turn != rust.turn {
+        let ov = Value::from(oracle.turn);
+        let rv = Value::from(rust.turn);
+        diff_values("turn", &ov, &rv, scope, loc, all, out);
+    }
+}
+
+/// 比对 `game_end_summary` 记录。
+pub fn compare_game_end_summary(
+    oracle: &OracleGameEndSummary,
+    rust: &OracleGameEndSummary,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    if !scope.includes_section("game_end_summary") {
+        return;
+    }
+    if oracle == rust {
+        return;
+    }
+    let ov = serde_json::to_value(oracle).unwrap_or(Value::Null);
+    let rv = serde_json::to_value(rust).unwrap_or(Value::Null);
+    diff_values("game_end_summary", &ov, &rv, scope, loc, all, out);
+}
+
+/// 比对 `rewind` 标记与 `RewindEvent`。
+pub fn compare_rewind(
+    oracle: &OracleRewind,
+    rust: &OracleRewind,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    if !scope.includes_section("rewind") {
+        return;
+    }
+    if oracle == rust {
+        return;
+    }
+    let ov = serde_json::to_value(oracle).unwrap_or(Value::Null);
+    let rv = serde_json::to_value(rust).unwrap_or(Value::Null);
+    diff_values("rewind", &ov, &rv, scope, loc, all, out);
+}
+
+fn push_diff(
+    path: String,
+    ov: String,
+    rv: String,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    out: &mut Vec<FieldDiff>,
+) {
+    if !scope.matches_field_path(&path) {
+        return;
+    }
+    out.push(FieldDiff {
+        segment: loc.segment,
+        kind: loc.kind.to_owned(),
+        source_file: loc.source_file.to_owned(),
+        line_no: loc.line_no,
+        field_path: path,
+        oracle_val: ov,
+        rust_val: rv,
+        log_line: None,
+    });
+}
+
+fn diff_values(
+    path: &str,
+    oracle: &Value,
+    rust: &Value,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    let start_len = out.len();
+    if oracle == rust {
+        return;
+    }
+    match (oracle, rust) {
+        (Value::Object(oa), Value::Object(ra)) => {
+            // serde_json::Map 使用 BTreeMap，键已排序；归并遍历两边所有键。
+            let mut keys: Vec<&str> = oa.keys().chain(ra.keys()).map(String::as_str).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            for k in keys {
+                if !all && out.len() > start_len {
+                    return;
+                }
+                let child = format!("{path}.{k}");
+                match (oa.get(k), ra.get(k)) {
+                    (Some(a), Some(b)) => diff_values(&child, a, b, scope, loc, all, out),
+                    (Some(a), None) => {
+                        push_diff(
+                            child,
+                            compact_json(a),
+                            "<missing>".to_owned(),
+                            scope,
+                            loc,
+                            out,
+                        );
+                    }
+                    (None, Some(b)) => {
+                        push_diff(
+                            child,
+                            "<missing>".to_owned(),
+                            compact_json(b),
+                            scope,
+                            loc,
+                            out,
+                        );
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        (Value::Array(oa), Value::Array(ra)) => {
+            let common = oa.len().min(ra.len());
+            for i in 0..common {
+                if !all && out.len() > start_len {
+                    return;
+                }
+                if oa[i] != ra[i] {
+                    let child = format!("{path}[{i}]");
+                    diff_values(&child, &oa[i], &ra[i], scope, loc, all, out);
+                }
+            }
+            if oa.len() != ra.len() && (all || out.len() == start_len) {
+                let len_path = format!("{path}.len");
+                push_diff(
+                    len_path,
+                    oa.len().to_string(),
+                    ra.len().to_string(),
+                    scope,
+                    loc,
+                    out,
+                );
+            }
+        }
+        _ => {
+            push_diff(
+                path.to_owned(),
+                compact_json(oracle),
+                compact_json(rust),
+                scope,
+                loc,
+                out,
+            );
+        }
+    }
+}
+
+fn compact_json(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "<serialize-error>".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::StagePreset;
+
+    #[test]
+    fn core_preset_ignores_non_core_entity_fields() {
+        let mut o = OracleState::default();
+        o.entities.push(OracleEntity {
+            id: 1,
+            card_id: "CS2_231".to_owned(),
+            latest_card_id: "CS2_231".to_owned(),
+            zone: "HAND".to_owned(),
+            zone_pos: 1,
+            controller: 1,
+            original_zone: Some("DECK".to_owned()),
+            original_controller: 1,
+            created: true,
+            hidden: true,
+            ..Default::default()
+        });
+        let mut r = o.clone();
+        r.entities[0].card_id = String::new();
+        r.entities[0].created = false;
+        r.entities[0].hidden = false;
+
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "block_end",
+            source_file: "Power.log",
+            line_no: 100,
+        };
+        let core = DiffScope {
+            preset: StagePreset::Stage2Core,
+            ..Default::default()
+        };
+        let mut diffs = Vec::new();
+        compare_state(&o, &r, &core, loc, true, &mut diffs);
+        assert!(diffs.is_empty(), "2-core 不应报非基础字段差异：{diffs:?}");
+
+        let entities = DiffScope {
+            preset: StagePreset::Stage2Entities,
+            ..Default::default()
+        };
+        compare_state(&o, &r, &entities, loc, false, &mut diffs);
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].field_path, "entities[0].card_id");
+    }
+
+    #[test]
+    fn array_length_mismatch_reports_len_cleanly() {
+        let mut o = OracleState::default();
+        o.entities.push(OracleEntity {
+            id: 1,
+            ..Default::default()
+        });
+        o.entities.push(OracleEntity {
+            id: 2,
+            ..Default::default()
+        });
+        let r = OracleState::default();
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "setup",
+            source_file: "Power.log",
+            line_no: 10,
+        };
+        let mut diffs = Vec::new();
+        compare_state(&o, &r, &DiffScope::full_phase2(), loc, false, &mut diffs);
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].field_path, "entities.len");
+        assert_eq!(diffs[0].oracle_val, "2");
+        assert_eq!(diffs[0].rust_val, "0");
+    }
+}
