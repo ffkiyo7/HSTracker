@@ -34,10 +34,10 @@ git -C "$wt" diff "$base" "$sha" > "$in/diff.patch"
 sid=$(uuidgen | tr 'A-Z' 'a-z')
 cd "$wt"
 
-echo "第一轮（盲审）：$base..$sha"
+echo "第一轮（盲审）：${base}..${sha}"
 claude -p --model "$model" --effort "$effort" --tools "Read,Grep,Glob" \
-  --permission-prompts none --add-dir "$in" --session-id "$sid" "你是独立审查者，只读。当前目录是待审代码的 worktree，commit $sha。
-审查材料在 $in：goal.md 是用户原话和验收要求；diff.patch 是 $base..$sha 的改动；verify.log 是执行者的验证输出，可能没有。
+  --permission-prompts none --add-dir "$in" --session-id "$sid" "你是独立审查者，只读。当前目录是待审代码的 worktree，commit ${sha}。
+审查材料在 ${in}：goal.md 是用户原话和验收要求；diff.patch 是 ${base}..${sha} 的改动；verify.log 是执行者的验证输出，可能没有。
 实现计划故意不给你。
 
 按 AGENTS.md 的约束审这个 diff：bug、边界情况、线程和时序、是否超出 goal 的范围、是否真的满足 goal、有没有靠跳过或改测试来通过。
