@@ -35,8 +35,10 @@ dependencies = [
 name = "hs-log"
 version = "0.1.0"
 dependencies = [
+ "hs-carddb",
  "hs-model",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]

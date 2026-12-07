@@ -3,9 +3,15 @@
 #
 # 用法：scripts/build-rust.sh <子命令> [参数]
 #   build              cargo build --workspace --all-targets
-#   test               cargo test --workspace（快档）
+#   test [参数]        cargo test --workspace（快档）；参数里有 -p/--package 时只测指定 crate；
+#                      全量档另加 `-- --ignored`
 #   oracle-diff ...    cargo run --release -p xtask -- oracle-diff ...（全量档，T2-04）
-#   bench ...          cargo bench --workspace
+#   bench ...          cargo bench --workspace（参数里有 -p/--package 时只跑指定 crate）
+#   bench lex-power [Power.log]
+#                      hs-log 词法基准：内存中 5 次取中位数，> 20 ms 退出 1；不给路径用 GM7 上 28 MB 那份
+#   lex-stats [会话目录 | Power.log ...]
+#                      hs-log 词法统计（release）：事件分类、过滤占比、Unknown、时间倒退；
+#                      不给参数扫 GM7 raw/ 全部会话 + 仓库 15 份 fixture
 #   xtask ...          cargo run -p xtask -- ...
 #   tree ...           cargo tree ...
 #   cargo <sub> ...    任意 cargo 子命令透传（同样带环境与离线参数）
@@ -79,6 +85,18 @@ go_offline() {
     export CARGO_NET_OFFLINE=true
 }
 
+# 包范围：参数里（`--` 之前）点名了 -p / --package 就不再加 --workspace。
+scope() {
+    local a
+    for a in "$@"; do
+        case "$a" in
+            --) break ;;
+            -p|--package|-p*|--package=*) return 0 ;;
+        esac
+    done
+    echo "--workspace"
+}
+
 # 组件（clippy / rustfmt）没装时降级：打印醒目提示并跳过，不联网安装。
 # 先把列表存进变量再匹配：直接 `| grep -q` 在 pipefail 下会因 rustup 收到 EPIPE 而误判未安装。
 has_component() {
@@ -122,11 +140,19 @@ case "$cmd" in
         ;;
     test)
         go_offline
-        exec cargo test --offline --locked --workspace "$@"
+        exec cargo test --offline --locked $(scope "$@") "$@"
         ;;
     bench)
         go_offline
-        exec cargo bench --offline --locked --workspace "$@"
+        if [ "${1:-}" = "lex-power" ]; then
+            shift
+            exec cargo bench --offline --locked -p hs-log --bench lex_power -- "$@"
+        fi
+        exec cargo bench --offline --locked $(scope "$@") "$@"
+        ;;
+    lex-stats)
+        go_offline
+        exec cargo run --offline --locked --release -p hs-log --example lex_stats -- "$@"
         ;;
     oracle-diff)
         go_offline

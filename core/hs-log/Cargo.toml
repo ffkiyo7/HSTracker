@@ -8,5 +8,14 @@ publish.workspace = true
 hs-model.workspace = true
 memchr.workspace = true
 
+# 仅测试 / example / bench：读 Oracle 与 fixture 清单、dbfId → card_id。运行期零 serde。
+[dev-dependencies]
+hs-carddb.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "lex_power"
+harness = false
+
 [lints]
 workspace = true
