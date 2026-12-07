@@ -15,3 +15,5 @@ global_txt_sha256 = "0fa4ca7c3c41e6da658f34fc4d7b8d01c8ce4642230019a6f6c79387e00
 info_plist_sha256 = "cdc12315948c9bdd95b39eca792ce52bead93dbd6a558c6c8fa51f98dda0d971"
 # HSTracker/Logging/Enums/*.swift（8 个文件按固定顺序拼接）
 swift_enums_sha256 = "79360a52cce4452585a710d9d511a548a184c565c8b22c3e33aa1efc827784f7"
+# HSTracker/Logging/Enums/{Zone,Step,PlayState,Mulligan,State,TagClass}.swift（按此顺序拼接，生成 hs-model 日志枚举）
+log_enums_sha256 = "2b8d5ed97e932dd0a5151af97deb41cb74d0fe6e7d92eec30ecbf3fe8c898d7a"

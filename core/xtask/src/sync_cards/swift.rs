@@ -68,6 +68,34 @@ pub(crate) const SOURCE_FILES: &[&str] = &[
     "HSTracker/Logging/Enums/MultiClassGroup.swift",
 ];
 
+/// 日志取值枚举源文件（相对仓库根），顺序固定，用于 lock 里的摘要；生成到 `hs-model`。
+///
+/// 旧版 `TagChangeHandler.parseTag` 按这些枚举的 `init?(rawString:)` 解析 `value=`
+/// （`CardType` 已在 [`SOURCE_FILES`] 里，生成在 `hs-carddb`）。
+pub(crate) const LOG_ENUM_FILES: &[(&str, &str)] = &[
+    ("HSTracker/Logging/Enums/Zone.swift", "Zone"),
+    ("HSTracker/Logging/Enums/Step.swift", "Step"),
+    ("HSTracker/Logging/Enums/PlayState.swift", "PlayState"),
+    ("HSTracker/Logging/Enums/Mulligan.swift", "Mulligan"),
+    ("HSTracker/Logging/Enums/State.swift", "State"),
+    ("HSTracker/Logging/Enums/TagClass.swift", "TagClass"),
+];
+
+/// 解析 [`LOG_ENUM_FILES`]；`sources` 与之一一对应。只收 `Int` 枚举。
+pub(crate) fn parse_log_enums(sources: &[String]) -> Result<Vec<SwiftEnum>, String> {
+    if sources.len() != LOG_ENUM_FILES.len() {
+        return Err(format!("需要 {} 个日志枚举源文件", LOG_ENUM_FILES.len()));
+    }
+    let mut out = Vec::new();
+    for (src, (_, name)) in sources.iter().zip(LOG_ENUM_FILES) {
+        if !find_enum(src, name)?.0 {
+            return Err(format!("{name} 不是 Int 枚举"));
+        }
+        out.push(parse_enum(src, name)?);
+    }
+    Ok(out)
+}
+
 impl SwiftEnums {
     /// `sources` 与 [`SOURCE_FILES`] 一一对应。
     pub(crate) fn parse(sources: &[String]) -> Result<Self, String> {

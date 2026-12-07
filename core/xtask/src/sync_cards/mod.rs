@@ -1,4 +1,5 @@
-//! `xtask sync-cards`：本机卡牌数据 → `CardDefs.bin` + `carddb.lock.toml` + `hs-carddb/src/generated/`。
+//! `xtask sync-cards`：本机卡牌数据 → `CardDefs.bin` + `carddb.lock.toml` + `hs-carddb/src/generated/`
+//! + `hs-model/src/generated/log_enums.rs`（日志 `value=` 按名解析用的枚举，T2-03）。
 //!
 //! 规格见 `docs/rewrite/stage2/T2-02.md`。默认完全离线：
 //! - build 号取 GM7 上炉石 `Info.plist` 的 `CFBundleVersion` 末段；
@@ -331,7 +332,18 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
         );
     }
 
+    let mut log_enum_sources = Vec::new();
+    let mut log_enum_concat = Vec::new();
+    for (rel, _) in swift::LOG_ENUM_FILES {
+        let bytes = read(&repo.join(rel))?;
+        log_enum_concat.extend_from_slice(&bytes);
+        log_enum_sources.push(
+            String::from_utf8(bytes).map_err(|_| Failure::Data(format!("{rel} 不是 UTF-8")))?,
+        );
+    }
+
     let enums = swift::SwiftEnums::parse(&swift_sources)?;
+    let log_enums = swift::parse_log_enums(&log_enum_sources)?;
     let interp = cards::Interpreter::new(&enums)?;
     let xml_text = std::str::from_utf8(&xml_bytes)
         .map_err(|_| Failure::Data(format!("{} 不是合法 UTF-8", xml_path.display())))?;
@@ -375,6 +387,11 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
             "HSTracker/Logging/Enums/*.swift（8 个文件按固定顺序拼接）".to_owned(),
             sha256::hex_digest(&swift_concat),
         ),
+        (
+            "log_enums_sha256",
+            "HSTracker/Logging/Enums/{Zone,Step,PlayState,Mulligan,State,TagClass}.swift（按此顺序拼接，生成 hs-model 日志枚举）".to_owned(),
+            sha256::hex_digest(&log_enum_concat),
+        ),
     ];
     let inputs: Vec<(&str, &str, String)> = inputs
         .iter()
@@ -385,12 +402,14 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
     let enums_rs = codegen::enums_rs(&enums, interp.mechanic_table())?;
     let cards_rs = codegen::cards_rs(&cards_out)?;
     let mod_rs = codegen::mod_rs(build, cards_out.len(), &bin_sha);
+    let log_enums_rs = codegen::log_enums_rs(&log_enums)?;
 
-    let (bin_path, lock_path, gen_dir) = match &opts.out_dir {
+    let (bin_path, lock_path, gen_dir, model_gen_dir) = match &opts.out_dir {
         Some(d) => (
             d.join("CardDefs.bin"),
             d.join("carddb.lock.toml"),
             d.join("generated"),
+            d.join("hs-model-generated"),
         ),
         None => {
             let core = repo.join("core");
@@ -398,6 +417,7 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
                 core.join("hs-carddb-data/data/CardDefs.bin"),
                 core.join("hs-carddb-data/carddb.lock.toml"),
                 core.join("hs-carddb/src/generated"),
+                core.join("hs-model/src/generated"),
             )
         }
     };
@@ -410,6 +430,10 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
             (gen_dir.join("mod.rs"), mod_rs.into_bytes()),
             (gen_dir.join("enums.rs"), enums_rs.into_bytes()),
             (gen_dir.join("cards.rs"), cards_rs.into_bytes()),
+            (
+                model_gen_dir.join("log_enums.rs"),
+                log_enums_rs.into_bytes(),
+            ),
         ],
         build,
         card_count: cards_out.len(),

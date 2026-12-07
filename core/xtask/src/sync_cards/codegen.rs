@@ -54,7 +54,13 @@ fn value_u32(e: &SwiftEnum, name: &str, v: i64) -> Result<u32, String> {
     u32::try_from(v).map_err(|_| format!("{}.{name} = {v} 不在 u32 范围", e.name))
 }
 
-fn gen_simple_enum(out: &mut String, rust: &str, e: &SwiftEnum, doc: &str) -> Result<(), String> {
+fn gen_simple_enum(
+    out: &mut String,
+    rust: &str,
+    e: &SwiftEnum,
+    doc: &str,
+    log_names: bool,
+) -> Result<(), String> {
     let names = variant_names(e)?;
     let values: Vec<u32> = e
         .cases
@@ -88,8 +94,113 @@ fn gen_simple_enum(out: &mut String, rust: &str, e: &SwiftEnum, doc: &str) -> Re
     for (n, (s, _)) in names.iter().zip(&e.cases) {
         let _ = writeln!(out, "            Self::{n} => Some(\"{s}\"),");
     }
-    out.push_str("            Self::Other(_) => None,\n        }\n    }\n}\n\n");
+    out.push_str("            Self::Other(_) => None,\n        }\n    }\n");
+    if log_names {
+        gen_log_name_lookup(out, rust, e, &names)?;
+    }
+    out.push_str("}\n\n");
     Ok(())
+}
+
+/// 日志名查找用的哈希：FNV-1a（32 位）作用于 ASCII 小写后的字节，再折叠高 16 位。
+/// 生成器与生成代码（[`LOG_NAME_HASH_FN`]）必须逐位一致。
+fn log_name_hash(name: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h ^= u32::from(b.to_ascii_lowercase());
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h ^ (h >> 16)
+}
+
+/// 生成代码里的同一个哈希函数（每个生成文件各放一份）。
+const LOG_NAME_HASH_FN: &str =
+    "/// 日志名查找用的哈希：FNV-1a（32 位）作用于 ASCII 小写后的字节，再折叠高 16 位。
+#[inline]
+fn log_name_hash(name: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for &b in name.as_bytes() {
+        h ^= b.to_ascii_lowercase() as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h ^ (h >> 16)
+}
+";
+
+/// `from_log_name`：照抄 Swift `init?(rawString:)` 的按名部分（`rawString.lowercased()` 等于
+/// `"\(case)"`）。开放寻址哈希表在生成期建好，运行期一次哈希加一次比较，不分配内存。
+/// Swift case 名里带大写字母的永远匹配不上（输入已被小写），这里同样不收。
+fn gen_log_name_lookup(
+    out: &mut String,
+    rust: &str,
+    e: &SwiftEnum,
+    names: &[String],
+) -> Result<(), String> {
+    let entries: Vec<(&str, &str)> = e
+        .cases
+        .iter()
+        .zip(names)
+        .filter(|((s, _), _)| !s.bytes().any(|b| b.is_ascii_uppercase()))
+        .map(|((s, _), n)| (s.as_str(), n.as_str()))
+        .collect();
+    let size = (entries.len() * 4).next_power_of_two().max(16);
+    let mask = size - 1;
+    let mut slots = vec![0u16; size];
+    for (i, (s, _)) in entries.iter().enumerate() {
+        let mut h = log_name_hash(s) as usize & mask;
+        while slots[h] != 0 {
+            h = (h + 1) & mask;
+        }
+        slots[h] = u16::try_from(i + 1).map_err(|_| format!("{} 的 case 太多", e.name))?;
+    }
+    let upper = rust_const_name(rust);
+    out.push_str("\n    /// 按日志里的名字取枚举，语义同 Swift `init?(rawString:)` 的按名部分：ASCII 小写后\n");
+    out.push_str(
+        "    /// 等于 Swift case 名。只认名字；数字退回由调用方按 `from_u32` 判断是否已知值。\n",
+    );
+    let _ = writeln!(
+        out,
+        "    pub fn from_log_name(name: &str) -> Option<Self> {{"
+    );
+    let _ = writeln!(
+        out,
+        "        const NAMES: [(&str, {rust}); {}] = [",
+        entries.len()
+    );
+    for (s, n) in &entries {
+        let _ = writeln!(out, "            (\"{s}\", {rust}::{n}),");
+    }
+    out.push_str("        ];\n");
+    let _ = writeln!(out, "        const {upper}_SLOTS: [u16; {size}] = [");
+    for chunk in slots.chunks(16) {
+        let row: Vec<String> = chunk.iter().map(u16::to_string).collect();
+        let _ = writeln!(out, "            {},", row.join(", "));
+    }
+    out.push_str("        ];\n");
+    let _ = writeln!(
+        out,
+        "        let mut h = log_name_hash(name) as usize & {mask};"
+    );
+    out.push_str("        loop {\n");
+    let _ = writeln!(out, "            let slot = {upper}_SLOTS[h] as usize;");
+    out.push_str("            if slot == 0 {\n                return None;\n            }\n");
+    out.push_str("            let (case, value) = NAMES[slot - 1];\n");
+    out.push_str("            if case.eq_ignore_ascii_case(name) {\n                return Some(value);\n            }\n");
+    let _ = writeln!(out, "            h = (h + 1) & {mask};");
+    out.push_str("        }\n    }\n");
+    Ok(())
+}
+
+/// `GameTag` → `GAME_TAG`
+fn rust_const_name(rust: &str) -> String {
+    let mut s = String::new();
+    for (i, c) in rust.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            s.push('_');
+        }
+        s.push(c.to_ascii_uppercase());
+    }
+    s
 }
 
 fn gen_card_set(out: &mut String, enums: &SwiftEnums) -> Result<(), String> {
@@ -211,7 +322,9 @@ pub(crate) fn enums_rs(
         ),
     ];
     for (rust, e, doc) in simple {
-        gen_simple_enum(&mut out, rust, e, doc)?;
+        // 日志里按名解析的只有 `GameTag`（`tag=`）与 `CardType`（`CARDTYPE` 的 `value=`）。
+        let log_names = matches!(rust, "GameTag" | "CardType");
+        gen_simple_enum(&mut out, rust, e, doc, log_names)?;
     }
     gen_card_set(&mut out, enums)?;
     out.push_str("/// 旧版 `Database.mechanics`：机制标签号 → 机制名，按标签号升序。\n");
@@ -219,7 +332,22 @@ pub(crate) fn enums_rs(
     for (id, name) in mechanics {
         let _ = writeln!(out, "    ({id}, \"{name}\"),");
     }
-    out.push_str("];\n");
+    out.push_str("];\n\n");
+    out.push_str(LOG_NAME_HASH_FN);
+    Ok(out)
+}
+
+/// `hs-model/src/generated/log_enums.rs`：日志 `value=` 按名解析用的领域枚举。
+pub(crate) fn log_enums_rs(enums: &[SwiftEnum]) -> Result<String, String> {
+    let mut out = String::from(HEADER);
+    out.push_str("//\n// 来源：`HSTracker/Logging/Enums/{Zone,Step,PlayState,Mulligan,State,TagClass}.swift`。\n// 旧版 `TagChangeHandler.parseTag` 按这些枚举的 `init?(rawString:)` 解析对应标签的 `value=`。\n\n");
+    for e in enums {
+        let doc = format!("Swift `{0}`（`{0}.swift`），值 = rawValue。", e.name);
+        gen_simple_enum(&mut out, &e.name, e, &doc, true)?;
+    }
+    out.truncate(out.trim_end().len());
+    out.push_str("\n\n");
+    out.push_str(LOG_NAME_HASH_FN);
     Ok(out)
 }
 
@@ -303,5 +431,16 @@ mod tests {
         assert!(ident("self").is_err());
         assert!(ident("1abc").is_err());
         assert!(ident("A-B").is_err());
+        assert_eq!(rust_const_name("GameTag"), "GAME_TAG");
+        assert_eq!(rust_const_name("Zone"), "ZONE");
+    }
+
+    #[test]
+    fn log_name_hash_is_case_insensitive() {
+        assert_eq!(
+            log_name_hash("ZONE_POSITION"),
+            log_name_hash("zone_position")
+        );
+        assert_ne!(log_name_hash("zone"), log_name_hash("step"));
     }
 }
