@@ -22,9 +22,12 @@ pub struct EntityInfo {
     pub original_controller: i64,
     /// 由效果生成。
     pub created: bool,
-    /// 被弃掉。
+    /// 被弃掉。T2-05 只在 `zoneChangeFromOther`（DECK → SETASIDE → HAND）里照旧版清零；
+    /// 置 `true`（`Player.handDiscard`，`Player.swift:984`）与 `createInDeck` 的清零
+    /// （`Player.swift:877-879`）归 T2-06——不在 `2-core` 口径内。
     pub discarded: bool,
-    /// 回到手牌。
+    /// 回到牌库。T2-05 不写；置 `true`（`Player.handToDeck` / `boardToDeck`，`Player.swift:907,920`）
+    /// 归 T2-06——不在 `2-core` 口径内。
     pub returned: bool,
     /// 对我方隐藏。
     pub hidden: bool,

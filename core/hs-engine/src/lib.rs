@@ -113,8 +113,9 @@ pub struct Engine {
     /// 最近一次排空前的状态：仅当排空真的跑了检查、且下一行是 PLAY 块开始时用作检查点
     /// （旧版回溯重放会连同该行的采样与排空一起跳过）。
     pre_drain: Option<Box<GameState>>,
-    /// Rewind 回滚后还要跳过的块层数（`TIME_000tb` 的 POWER 块 + 其直接父块，按 `BLOCK_END` 计）。
-    rewind_tail_depth: u32,
+    /// Rewind 回滚后还要跳过的块层数（`TIME_000tb` 的 POWER 块 + 其直接父块，按 `BLOCK_END` 计；
+    /// POWER 块在顶层时只有它自己）。`Reset` 与任何 `CREATE_GAME` 行清零。
+    rewind_tail_depth: usize,
 }
 
 impl Engine {
@@ -143,9 +144,16 @@ impl Engine {
         self.state.in_block()
     }
 
-    /// 是否正在跳过被回溯的 Rewind 触发块尾巴（下一条 `Power.log` 行会被跳过）。
+    /// 是否正处在被回溯的 Rewind 触发块尾巴里。
     pub fn skipping_rewound_tail(&self) -> bool {
         self.rewind_tail_depth > 0
+    }
+
+    /// 这一行喂进来时会不会被当作 Rewind 尾巴跳过（驱动据此决定不采样、不计数）。
+    /// 尾巴里出现 `CREATE_GAME`（新对局 / 重连）时尾巴作废，该行照常处理。
+    pub fn skips_rewound_tail_line(&self, line: &TimelineLine<'_>) -> bool {
+        self.rewind_tail_depth > 0
+            && matches!(line, TimelineLine::Power(l) if !l.content.contains("CREATE_GAME"))
     }
 
     /// 喂一个输入。
@@ -156,7 +164,11 @@ impl Engine {
         let keeps_pre_drain = matches!(input, InputEvent::DrainDeferred | InputEvent::Line(_));
         match input {
             InputEvent::Line(line) => skipped = self.push_line(line, &mut events),
-            InputEvent::Reset => lifecycle::reset(&mut self.state),
+            InputEvent::Reset => {
+                // 重连 / 新对局可能恰好落在尾巴里：不能把新分段的开局行当尾巴吞掉。
+                self.rewind_tail_depth = 0;
+                lifecycle::reset(&mut self.state);
+            }
             InputEvent::BindDeck(deck) => self.state.bound_deck = deck.cloned(),
             InputEvent::SyntheticGameStart { baseline, time } => {
                 lifecycle::synthetic_game_start(&mut self.state, baseline, time);
@@ -196,6 +208,13 @@ impl Engine {
     fn push_line(&mut self, line: &TimelineLine<'_>, events: &mut Vec<EngineEvent>) -> bool {
         let pre_drain = self.pre_drain.take();
         if self.rewind_tail_depth > 0
+            && let TimelineLine::Power(l) = line
+            && l.content.contains("CREATE_GAME")
+        {
+            // GameState / PowerTaskList 的 `CREATE_GAME`：新对局或重连开始，尾巴作废，本行照常处理。
+            self.rewind_tail_depth = 0;
+        }
+        if self.skips_rewound_tail_line(line)
             && let TimelineLine::Power(l) = line
         {
             // 旧版按时间闭区间跳行，会连带吞掉 Rewind 行之后同毫秒的触发块收尾；这里按块结构等价跳过：
@@ -239,8 +258,10 @@ impl Engine {
         if std::mem::take(&mut self.state.rewind_requested)
             && let Some(cp) = self.checkpoints.pop_latest()
         {
+            // 恢复检查点之前取当前块深度：POWER 块在顶层（无父块）时只跳到它自己的 `BLOCK_END`，
+            // 不越界吞掉下一个顶层块。
+            self.rewind_tail_depth = self.state.parser.blocks.depth().min(2);
             self.state = cp.state;
-            self.rewind_tail_depth = 2;
             events.push(EngineEvent::Rewind {
                 segment: cp.segment,
                 play_line_no: cp.play_line_no,

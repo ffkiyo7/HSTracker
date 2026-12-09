@@ -400,7 +400,7 @@ fn drive_single_pass(
         }
 
         // 3. 已回溯的 Rewind 触发块尾巴：旧版 `isRewound` 跳过的行，不采样、不计块外行数。
-        if matches!(l, TimelineLine::Power(_)) && engine.skipping_rewound_tail() {
+        if engine.skips_rewound_tail_line(l) {
             engine.push(l);
             continue;
         }

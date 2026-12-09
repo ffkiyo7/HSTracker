@@ -213,8 +213,8 @@ impl ReplayEngine for EngineAdapter {
         self
     }
 
-    fn skipping_rewound_tail(&self) -> bool {
-        self.engine.skipping_rewound_tail()
+    fn skips_rewound_tail_line(&self, line: &TimelineLine<'_>) -> bool {
+        self.engine.skips_rewound_tail_line(line)
     }
 }
 

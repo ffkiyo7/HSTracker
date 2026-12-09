@@ -293,11 +293,11 @@ pub trait ReplayEngine {
     fn drain_deferred(&mut self);
     /// 返回状态投影视图。
     fn view(&self) -> &dyn OracleView;
-    /// 下一条 `Power.log` 行是否属于已回溯的 Rewind 触发块尾巴（引擎会跳过它）。
+    /// 这一行是否属于已回溯的 Rewind 触发块尾巴（引擎会跳过它）。
     ///
     /// 对应旧版 `LogReaderManager.isRewound` 跳过的行：驱动对这些行既不采样也不计块外行数。
-    /// 替身不跳行，沿用默认 `false`。
-    fn skipping_rewound_tail(&self) -> bool {
+    /// 尾巴里的 `CREATE_GAME`（新对局 / 重连）不算尾巴。替身不跳行，沿用默认 `false`。
+    fn skips_rewound_tail_line(&self, _line: &TimelineLine<'_>) -> bool {
         false
     }
 }
@@ -398,8 +398,8 @@ impl ReplayEngine for EngineRef<'_> {
         self.base_ref().view()
     }
 
-    fn skipping_rewound_tail(&self) -> bool {
-        self.base_ref().skipping_rewound_tail()
+    fn skips_rewound_tail_line(&self, line: &TimelineLine<'_>) -> bool {
+        self.base_ref().skips_rewound_tail_line(line)
     }
 }
 

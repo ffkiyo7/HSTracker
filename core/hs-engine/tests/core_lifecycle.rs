@@ -241,6 +241,198 @@ fn zone_latches_mark_shuffled_copies_and_entering_play() {
 }
 
 #[test]
+fn set_aside_at_setup_latch_sets_then_clears_on_entering_deck() {
+    // 开局阶段（STEP 仍为 INVALID）直接创建进 SETASIDE：置位。
+    let mut text = header();
+    text += &full_entity(
+        10,
+        "SETASIDE",
+        "",
+        1,
+        &[("ZONE", "SETASIDE"), ("CONTROLLER", "1")],
+    );
+    // 下一条非创建行在双方已定时先排空创建期队列。
+    text += &full_entity(11, "DECK", "", 1, &[]);
+    let mut engine = started_engine(&header());
+    let lines = lex(&text);
+    feed(&mut engine, &lines[lex(&header()).len()..]);
+    let e = engine.state().entities.get(10).unwrap();
+    assert_eq!(e.info.original_zone, Some(Zone::Deck));
+    assert!(e.was_set_aside_at_setup, "开局进 SETASIDE 应置位");
+
+    // 之后真的进了牌库：清零。
+    let to_deck = ptl(
+        "    TAG_CHANGE Entity=[entityName=X id=10 zone=SETASIDE zonePos=0 cardId= player=1] tag=ZONE value=DECK ",
+    );
+    feed(&mut engine, &lex(&to_deck));
+    let e = engine.state().entities.get(10).unwrap();
+    assert_eq!(e.tag(GameTag::Zone), i64::from(Zone::Deck.to_u32()));
+    assert!(!e.was_set_aside_at_setup, "进 DECK 后应清零");
+}
+
+// ---------------------------------------------------------------- Rewind 尾巴边界
+
+const EFFECT: &str = "EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 ";
+
+/// 开局 + 一个完整的顶层 PLAY 块（70 从手牌进场）。
+fn play_block_prefix() -> String {
+    let mut text = header();
+    text += &ptl("    TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION ");
+    text += &full_entity(
+        70,
+        "HAND",
+        "CS2_231",
+        1,
+        &[("ZONE", "HAND"), ("CONTROLLER", "1")],
+    );
+    text += &ptl(&format!(
+        "BLOCK_START BlockType=PLAY Entity=[entityName=X id=70 zone=HAND zonePos=1 cardId=CS2_231 player=1] {EFFECT}"
+    ));
+    text += &ptl(
+        "    TAG_CHANGE Entity=[entityName=X id=70 zone=HAND zonePos=1 cardId=CS2_231 player=1] tag=ZONE value=PLAY ",
+    );
+    text += &ptl("BLOCK_END");
+    text
+}
+
+fn rewind_power_start(indent: &str) -> String {
+    ptl(&format!(
+        "{indent}BLOCK_START BlockType=POWER Entity=[entityName=X id=90 zone=PLAY zonePos=0 cardId=TIME_000tb player=1] {EFFECT}"
+    ))
+}
+
+fn zone_of(engine: &Engine, id: u32) -> i64 {
+    engine.state().entities.get(id).unwrap().tag(GameTag::Zone)
+}
+
+#[test]
+fn rewind_from_top_level_power_block_skips_only_its_own_block() {
+    let prefix = play_block_prefix();
+    let mut text = prefix.clone();
+    // TIME_000tb 的 POWER 块在顶层（块深度 1，无父块）。
+    text += &rewind_power_start("");
+    text += &ptl(
+        "    TAG_CHANGE Entity=[entityName=X id=70 zone=PLAY zonePos=1 cardId=CS2_231 player=1] tag=ZONE value=GRAVEYARD ",
+    );
+    text += &ptl("BLOCK_END");
+    // 下一个顶层块：必须照常处理。
+    text += &ptl(&format!(
+        "BLOCK_START BlockType=TRIGGER Entity=[entityName=X id=70 zone=HAND zonePos=1 cardId=CS2_231 player=1] {EFFECT}TriggerKeyword=TAG_NOT_SET"
+    ));
+    text += &ptl(
+        "    TAG_CHANGE Entity=[entityName=X id=70 zone=HAND zonePos=1 cardId=CS2_231 player=1] tag=COST value=7 ",
+    );
+    text += &ptl("BLOCK_END");
+    let lines = lex(&text);
+    let n = lex(&prefix).len();
+    let mut engine = started_engine("");
+    feed(&mut engine, &lines[..n]);
+    assert_eq!(zone_of(&engine, 70), i64::from(Zone::Play.to_u32()));
+
+    let out = engine.step(InputEvent::Line(&lines[n]));
+    assert!(
+        out.events
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Rewind { .. })),
+        "顶层 TIME_000tb POWER 块应触发 Rewind"
+    );
+    assert_eq!(
+        zone_of(&engine, 70),
+        i64::from(Zone::Hand.to_u32()),
+        "回滚到 PLAY 之前"
+    );
+    assert!(engine.skipping_rewound_tail());
+
+    // POWER 块自身的内容与 BLOCK_END 被跳过，之后尾巴结束。
+    for l in &lines[n + 1..n + 3] {
+        assert!(engine.skips_rewound_tail_line(l));
+        assert!(engine.step(InputEvent::Line(l)).skipped);
+    }
+    assert!(
+        !engine.skipping_rewound_tail(),
+        "只跳到 POWER 块自己的 BLOCK_END"
+    );
+    assert_eq!(zone_of(&engine, 70), i64::from(Zone::Hand.to_u32()));
+
+    // 下一个顶层块不被吞。
+    let out = engine.step(InputEvent::Line(&lines[n + 3]));
+    assert!(!out.skipped && !out.in_block_before && out.in_block_after);
+    let out = engine.step(InputEvent::Line(&lines[n + 4]));
+    assert!(!out.skipped);
+    assert_eq!(
+        engine.state().entities.get(70).unwrap().tag(GameTag::Cost),
+        7
+    );
+    let out = engine.step(InputEvent::Line(&lines[n + 5]));
+    assert!(!out.skipped && out.in_block_before && !out.in_block_after);
+}
+
+/// 开局 + PLAY 块 + 顶层 TRIGGER 里嵌套的 TIME_000tb POWER 块（回滚后尾巴深度 2），再喂一行尾巴。
+/// 返回停在尾巴中间的引擎。
+fn engine_in_rewind_tail() -> Engine {
+    let mut text = play_block_prefix();
+    text += &ptl(&format!(
+        "BLOCK_START BlockType=TRIGGER Entity=[entityName=X id=70 zone=PLAY zonePos=1 cardId=CS2_231 player=1] {EFFECT}TriggerKeyword=TAG_NOT_SET"
+    ));
+    text += &rewind_power_start("    ");
+    text += &ptl(
+        "        TAG_CHANGE Entity=[entityName=X id=70 zone=PLAY zonePos=1 cardId=CS2_231 player=1] tag=COST value=9 ",
+    );
+    let lines = lex(&text);
+    let mut engine = started_engine("");
+    let mut rewinds = 0;
+    let mut skipped = 0;
+    for l in &lines {
+        let out = engine.step(InputEvent::Line(l));
+        rewinds += out
+            .events
+            .iter()
+            .filter(|e| matches!(e, EngineEvent::Rewind { .. }))
+            .count();
+        skipped += usize::from(out.skipped);
+    }
+    assert_eq!((rewinds, skipped), (1, 1));
+    assert!(engine.skipping_rewound_tail(), "POWER 与父块都还没关");
+    engine
+}
+
+#[test]
+fn create_game_in_rewind_tail_clears_it_and_is_processed() {
+    let mut engine = engine_in_rewind_tail();
+    let text = header();
+    let lines = lex(&text);
+    // GameState / PowerTaskList 的 CREATE_GAME 都不算尾巴：新对局 / 重连的开局行照常处理。
+    for l in &lines {
+        assert!(!engine.skips_rewound_tail_line(l));
+        assert!(!engine.step(InputEvent::Line(l)).skipped);
+    }
+    assert!(!engine.skipping_rewound_tail());
+    assert!(
+        engine.state().parser.blocks.is_empty(),
+        "PowerTaskList CREATE_GAME 走了 parser reset，清空了尾巴里的块栈"
+    );
+    // 之后的 BLOCK_END 不再被当尾巴吞掉。
+    let end_text = ptl("BLOCK_END");
+    let end = lex(&end_text).pop().unwrap();
+    assert!(!engine.step(InputEvent::Line(&end)).skipped);
+}
+
+#[test]
+fn reset_in_rewind_tail_clears_it() {
+    let mut engine = engine_in_rewind_tail();
+    engine.step(InputEvent::Reset);
+    assert!(!engine.skipping_rewound_tail());
+    // 重连分段首行（这里是一个块外的 BLOCK_START）照常处理。
+    let text = ptl(&format!(
+        "BLOCK_START BlockType=TRIGGER Entity=[entityName=X id=70 zone=PLAY zonePos=1 cardId=CS2_231 player=1] {EFFECT}TriggerKeyword=TAG_NOT_SET"
+    ));
+    let line = lex(&text).pop().unwrap();
+    assert!(!engine.skips_rewound_tail_line(&line));
+    let out = engine.step(InputEvent::Line(&line));
+    assert!(!out.skipped && out.in_block_after);
+}
+
+#[test]
 fn session_state_is_mutually_exclusive() {
     let mut engine = Engine::new();
     assert_eq!(engine.state().session, SessionState::Idle);
@@ -315,7 +507,7 @@ fn replay(timeline: &[TimelineLine<'_>], skip: &[(u32, u32)]) -> Run {
             engine.step(InputEvent::Line(l));
             continue;
         };
-        if engine.skipping_rewound_tail() {
+        if engine.skips_rewound_tail_line(l) {
             let out = engine.step(InputEvent::Line(l));
             assert!(out.skipped);
             run.tails.last_mut().unwrap().push(n);
