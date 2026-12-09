@@ -6,6 +6,7 @@
 #[path = "../../hs-carddb-data/build_support/sha256.rs"]
 pub(crate) mod sha256;
 
+pub mod adapter;
 pub mod align;
 pub mod diff;
 pub mod driver;
@@ -34,8 +35,6 @@ pub enum OracleError {
         /// 可读说明。
         message: String,
     },
-    /// 默认真引擎尚未实现（T2-04 阶段，CLI 映射到退出码 1）。
-    EngineNotImplemented,
     /// 文件 SHA-256 与 manifest 不一致（CLI 映射到退出码 2）。
     Sha256Mismatch {
         /// 出错文件路径。
@@ -69,9 +68,6 @@ impl fmt::Display for OracleError {
             Self::CorpusMissing { path, message } => {
                 write!(f, "Oracle 语料缺失（{}）：{message}", path.display())
             }
-            Self::EngineNotImplemented => f.write_str(
-                "引擎未实现：hs-engine 由 T2-05 起落地；当前阶段可用 `--engine echo` 或 `--engine null` 验证对账工具",
-            ),
             Self::Sha256Mismatch {
                 path,
                 expected,

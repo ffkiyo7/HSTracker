@@ -293,12 +293,114 @@ pub trait ReplayEngine {
     fn drain_deferred(&mut self);
     /// 返回状态投影视图。
     fn view(&self) -> &dyn OracleView;
-
-    /// **替身专用测试钩子（真引擎不得依赖）**：
+    /// 下一条 `Power.log` 行是否属于已回溯的 Rewind 触发块尾巴（引擎会跳过它）。
     ///
-    /// 供 `EchoEngine` 等测试替身感知当前采样点，默认空实现；真引擎（`hs-engine`）必须沿用默认空实现，
-    /// 不得覆盖或依赖此钩子。T2-05 接入真引擎后再将该钩子迁移到替身专用 trait。
+    /// 对应旧版 `LogReaderManager.isRewound` 跳过的行：驱动对这些行既不采样也不计块外行数。
+    /// 替身不跳行，沿用默认 `false`。
+    fn skipping_rewound_tail(&self) -> bool {
+        false
+    }
+}
+
+/// 替身专用接口（T2-05 起从 [`ReplayEngine`] 迁出）：只有测试替身能感知采样点。
+///
+/// 真引擎（`hs-engine` 适配器）只实现 [`ReplayEngine`]，驱动经 [`EngineRef::Real`] 调用时
+/// 根本不会发出采样钩子，类型上杜绝真引擎依赖采样语义。
+pub trait StandInEngine: ReplayEngine {
+    /// 驱动在每个采样点（排空延迟检查之前）通知替身，默认空实现。
     fn on_sample_point(&mut self, _segment: u32, _line_no: u32, _kind: SampleKind) {}
+}
+
+/// 驱动持有的引擎引用：真引擎与替身分两条路，只有替身收到采样钩子。
+#[derive(Debug)]
+pub enum EngineRef<'e> {
+    /// 真引擎。
+    Real(&'e mut dyn ReplayEngine),
+    /// 测试替身。
+    StandIn(&'e mut dyn StandInEngine),
+}
+
+impl std::fmt::Debug for dyn ReplayEngine + '_ {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("dyn ReplayEngine")
+    }
+}
+
+impl std::fmt::Debug for dyn StandInEngine + '_ {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("dyn StandInEngine")
+    }
+}
+
+/// 能交给驱动的引擎：声明自己是真引擎还是替身。
+pub trait AsEngineRef {
+    /// 取驱动用的引用。
+    fn engine_ref(&mut self) -> EngineRef<'_>;
+}
+
+impl EngineRef<'_> {
+    fn base(&mut self) -> &mut dyn ReplayEngine {
+        match self {
+            Self::Real(e) => &mut **e,
+            Self::StandIn(e) => &mut **e,
+        }
+    }
+
+    fn base_ref(&self) -> &dyn ReplayEngine {
+        match self {
+            Self::Real(e) => &**e,
+            Self::StandIn(e) => &**e,
+        }
+    }
+
+    /// 采样钩子：只转给替身，真引擎什么也收不到。
+    pub fn on_sample_point(&mut self, segment: u32, line_no: u32, kind: SampleKind) {
+        if let Self::StandIn(e) = self {
+            e.on_sample_point(segment, line_no, kind);
+        }
+    }
+}
+
+impl ReplayEngine for EngineRef<'_> {
+    fn reset(&mut self) {
+        self.base().reset();
+    }
+
+    fn bind_deck(&mut self, deck: Option<&BoundDeck>) {
+        self.base().bind_deck(deck);
+    }
+
+    fn on_synthetic_game_start(&mut self, baseline: BaselineMode, time: LogTime) {
+        self.base().on_synthetic_game_start(baseline, time);
+    }
+
+    fn on_synthetic_reconnect(&mut self, time: LogTime) {
+        self.base().on_synthetic_reconnect(time);
+    }
+
+    fn apply_match_info(&mut self, info: &MatchInfo) {
+        self.base().apply_match_info(info);
+    }
+
+    fn in_block(&self) -> bool {
+        self.base_ref().in_block()
+    }
+
+    fn push(&mut self, line: &TimelineLine<'_>) -> PushOutcome {
+        self.base().push(line)
+    }
+
+    fn drain_deferred(&mut self) {
+        self.base().drain_deferred();
+    }
+
+    fn view(&self) -> &dyn OracleView {
+        self.base_ref().view()
+    }
+
+    fn skipping_rewound_tail(&self) -> bool {
+        self.base_ref().skipping_rewound_tail()
+    }
 }
 
 /// 供 `EchoEngine` / `NullEngine` 共用的轻量块深度 + Rewind 追踪器。
@@ -512,6 +614,18 @@ impl ReplayEngine for EchoEngine<'_> {
         self.tracker.in_block()
     }
 
+    fn push(&mut self, line: &TimelineLine<'_>) -> PushOutcome {
+        self.push_line(line)
+    }
+
+    fn drain_deferred(&mut self) {}
+
+    fn view(&self) -> &dyn OracleView {
+        self
+    }
+}
+
+impl StandInEngine for EchoEngine<'_> {
     fn on_sample_point(&mut self, segment: u32, line_no: u32, kind: SampleKind) {
         if let Some(OracleRecord::State { meta, .. }) = self.oracle.records.get(self.cursor)
             && meta.segment == segment
@@ -526,8 +640,16 @@ impl ReplayEngine for EchoEngine<'_> {
         // 非强制点被去重（或正处于待回溯的暂存区间内）：回放最近一条已写盘状态。
         self.active_state_idx = self.last_state_idx;
     }
+}
 
-    fn push(&mut self, line: &TimelineLine<'_>) -> PushOutcome {
+impl AsEngineRef for EchoEngine<'_> {
+    fn engine_ref(&mut self) -> EngineRef<'_> {
+        EngineRef::StandIn(self)
+    }
+}
+
+impl EchoEngine<'_> {
+    fn push_line(&mut self, line: &TimelineLine<'_>) -> PushOutcome {
         if is_play_block_start(line) {
             // 若采样钩子在本行已触发，此处注意：driver 会在 `on_sample_point` 前先通知检查点，
             // 但 EchoEngine 自己记的检查点在 `push` 时仍可按 line_no 回滚到上一个未越过 play_line_no 的位置。
@@ -557,12 +679,6 @@ impl ReplayEngine for EchoEngine<'_> {
                 .retain(|&(pl, _, _)| pl < rw.play_line_no);
         }
         outcome
-    }
-
-    fn drain_deferred(&mut self) {}
-
-    fn view(&self) -> &dyn OracleView {
-        self
     }
 }
 
@@ -661,6 +777,14 @@ impl ReplayEngine for NullEngine {
 
     fn view(&self) -> &dyn OracleView {
         self
+    }
+}
+
+impl StandInEngine for NullEngine {}
+
+impl AsEngineRef for NullEngine {
+    fn engine_ref(&mut self) -> EngineRef<'_> {
+        EngineRef::StandIn(self)
     }
 }
 

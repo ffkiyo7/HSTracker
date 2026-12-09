@@ -29,6 +29,10 @@ pub struct GameReport {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
+    /// 是否做了身份硬断言（引擎推断出我方 id 且 Oracle `header.player_id > 0`）。
+    pub identity_checked: bool,
+    /// 身份硬断言是否通过（未比对时为 `false`）。
+    pub identity_ok: bool,
     /// 本局耗时（毫秒）。
     pub elapsed_ms: u64,
 }
@@ -53,8 +57,18 @@ impl GameReport {
             matched_written,
             matched_deduped,
             matched_rewinds,
+            identity_checked: false,
+            identity_ok: false,
             elapsed_ms,
         }
+    }
+
+    /// 记录身份硬断言结果。
+    #[must_use]
+    pub fn with_identity(mut self, identity: Option<crate::driver::IdentityCheck>) -> Self {
+        self.identity_checked = identity.is_some();
+        self.identity_ok = identity.is_some_and(|i| i.ok);
+        self
     }
 
     /// 构造单局结构失配报告（如对局切分与 manifest 不一致、manifest 局号非法等），
@@ -68,6 +82,8 @@ impl GameReport {
             matched_written: 0,
             matched_deduped: 0,
             matched_rewinds: 0,
+            identity_checked: false,
+            identity_ok: false,
             elapsed_ms,
         }
     }
@@ -101,6 +117,10 @@ pub struct RunReport {
     pub diff_games: usize,
     /// 存在结构错误的局数。
     pub structural_error_games: usize,
+    /// 做了身份硬断言的局数。
+    pub identity_checked_games: usize,
+    /// 身份硬断言通过的局数。
+    pub identity_ok_games: usize,
     /// 总耗时（毫秒）。
     pub elapsed_ms: u64,
     /// 按 `field_path` 汇总的差异局数（降序）。
@@ -163,6 +183,8 @@ impl RunReport {
             passed_games,
             diff_games,
             structural_error_games,
+            identity_checked_games: games.iter().filter(|g| g.identity_checked).count(),
+            identity_ok_games: games.iter().filter(|g| g.identity_ok).count(),
             elapsed_ms,
             by_field_path,
             games,
@@ -226,6 +248,13 @@ impl RunReport {
             self.structural_error_games,
             self.elapsed_ms as f64 / 1000.0
         );
+        if self.identity_checked_games > 0 {
+            let _ = writeln!(
+                s,
+                "身份硬断言：比对 {} 局，通过 {} 局（共 {} 局）",
+                self.identity_checked_games, self.identity_ok_games, self.total_games
+            );
+        }
         if !self.is_full_phase2 {
             let _ = writeln!(s, "⚠️  非完整口径（{}）", self.scope_desc);
         }

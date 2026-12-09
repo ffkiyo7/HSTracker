@@ -17,7 +17,7 @@ use crate::manifest::{
     FixtureInput, ManifestGame, OracleInputs, SessionInput, load_fixture_deck_file, read_verified,
     read_verified_allow_empty,
 };
-use crate::project::{BaselineMode, DiffScope, ReplayEngine};
+use crate::project::{AsEngineRef, BaselineMode, DiffScope, EngineRef, ReplayEngine};
 use crate::record::{OracleGame, OracleMetaRecord, OracleRewind, SampleKind};
 use crate::structure::{
     BoundDeck, GameSpec, MatchInfo, is_block_end, is_block_start, is_complete, is_play_block_start,
@@ -266,6 +266,7 @@ struct DriverCheckpoint {
     play_line_no: u32,
     setup_pending: bool,
     out_of_block: usize,
+    deck_checked: bool,
 }
 
 /// 驱动单局重放并对账（含 `deckMismatch` 两遍重放；严格照抄 `GoldenOracleExportTests.swift:499-631` 与 `:1182-1190`）：
@@ -274,6 +275,10 @@ struct DriverCheckpoint {
 /// 2. 若 `deck.is_some()` 且局末 `engine.view().deck_mismatch().is_some()`，作废第一遍全部暂存采样、
 ///    差异与结构状态，再用 `make_engine()` 构造全新干净引擎以 `deck = None` 重跑第二遍；
 /// 3. 最终对账结果完全来自有效那一遍。
+///
+/// 真引擎经 [`EngineRef::Real`] 驱动，不会收到采样钩子；只有替身（[`EngineRef::StandIn`]）收到。
+/// 有效那一遍里首次出现的 `hand_inferred_player_id` 与 Oracle `header.player_id`（> 0 时）比对，
+/// 不一致记为结构失配（README 退出标准 4 的身份硬断言）。
 #[allow(clippy::too_many_arguments)]
 pub fn drive_and_align<E, F>(
     timeline: &[TimelineLine<'_>],
@@ -289,7 +294,7 @@ pub fn drive_and_align<E, F>(
     all_diffs: bool,
 ) -> AlignOutcome
 where
-    E: ReplayEngine,
+    E: AsEngineRef,
     F: FnMut() -> E,
 {
     let mut engine = make_engine();
@@ -301,7 +306,7 @@ where
         variant,
         deck,
         match_info,
-        &mut engine,
+        engine.engine_ref(),
         oracle,
         scope,
         all_diffs,
@@ -318,7 +323,7 @@ where
             variant,
             None,
             match_info,
-            &mut clean_engine,
+            clean_engine.engine_ref(),
             oracle,
             scope,
             all_diffs,
@@ -337,11 +342,13 @@ fn drive_single_pass(
     variant: Option<&str>,
     deck: Option<&BoundDeck>,
     match_info: Option<&MatchInfo>,
-    engine: &mut dyn ReplayEngine,
+    mut engine_ref: EngineRef<'_>,
     oracle: &OracleGame,
     scope: &DiffScope,
     all_diffs: bool,
 ) -> (AlignOutcome, Option<String>) {
+    let is_real = matches!(engine_ref, EngineRef::Real(_));
+    let engine = &mut engine_ref;
     let mut aligner = Aligner::new(oracle, scope, all_diffs);
     let baseline = if spec.is_practice() {
         BaselineMode::Adventure
@@ -354,6 +361,10 @@ fn drive_single_pass(
     let mut out_of_block: usize = 0;
     let mut driver_checkpoints: Vec<DriverCheckpoint> = Vec::new();
     let mut completed = false;
+    // 对齐 GoldenOracleExportTests.swift:536-542：重连会重建全部实体，卡组只在首段结束时检查一次。
+    let mut deck_checked = false;
+    let mut mismatch: Option<String> = None;
+    let mut inferred_player_id: Option<hs_model::PlayerId> = None;
 
     for (offset, l) in timeline[spec.entry_index..spec.end_index]
         .iter()
@@ -371,6 +382,10 @@ fn drive_single_pass(
             engine.drain_deferred();
             let state = engine.view().project_state(segment);
             aligner.on_state_sample(segment, line_no, sfile, SampleKind::SegmentEnd, &state);
+            if deck.is_some() && !deck_checked {
+                mismatch = engine.view().deck_mismatch();
+                deck_checked = true;
+            }
             segment += 1;
             setup_pending = true;
             out_of_block = 0;
@@ -384,7 +399,13 @@ fn drive_single_pass(
             }
         }
 
-        // 3. PowerTaskList 行 vs 其他行
+        // 3. 已回溯的 Rewind 触发块尾巴：旧版 `isRewound` 跳过的行，不采样、不计块外行数。
+        if matches!(l, TimelineLine::Power(_)) && engine.skipping_rewound_tail() {
+            engine.push(l);
+            continue;
+        }
+
+        // 4. PowerTaskList 行 vs 其他行
         if is_power_task_list(l) {
             // 在 `PLAY` 块开始行进入采样判定之前保存驱动与对齐器检查点（不设上限、不丢弃）：
             // 若该 PLAY 块被回溯，落在本行上的暂存 out_of_block 也需一并丢弃。
@@ -394,6 +415,7 @@ fn drive_single_pass(
                     play_line_no: line_no,
                     setup_pending,
                     out_of_block,
+                    deck_checked,
                 });
                 aligner.on_play_block_start(segment, line_no);
             }
@@ -442,6 +464,9 @@ fn drive_single_pass(
             }
 
             let outcome = engine.push(l);
+            if inferred_player_id.is_none() {
+                inferred_player_id = engine.view().hand_inferred_player_id();
+            }
             if let Some(rw) = outcome.rewind {
                 if let Some(pos) = driver_checkpoints
                     .iter()
@@ -450,6 +475,10 @@ fn drive_single_pass(
                     let cp = driver_checkpoints[pos];
                     setup_pending = cp.setup_pending;
                     out_of_block = cp.out_of_block;
+                    if !cp.deck_checked {
+                        deck_checked = false;
+                        mismatch = None;
+                    }
                     driver_checkpoints.truncate(pos);
                 }
                 aligner.on_rewind(rw, sfile);
@@ -476,6 +505,9 @@ fn drive_single_pass(
             }
         } else {
             let outcome = engine.push(l);
+            if inferred_player_id.is_none() {
+                inferred_player_id = engine.view().hand_inferred_player_id();
+            }
             if let Some(rw) = outcome.rewind {
                 if let Some(pos) = driver_checkpoints
                     .iter()
@@ -484,6 +516,10 @@ fn drive_single_pass(
                     let cp = driver_checkpoints[pos];
                     setup_pending = cp.setup_pending;
                     out_of_block = cp.out_of_block;
+                    if !cp.deck_checked {
+                        deck_checked = false;
+                        mismatch = None;
+                    }
                     driver_checkpoints.truncate(pos);
                 }
                 aligner.on_rewind(rw, sfile);
@@ -519,18 +555,61 @@ fn drive_single_pass(
         }
     }
 
-    // 对齐 GoldenOracleExportTests.swift:636-639：局末检测绑定卡组是否不符。
-    let mismatch = if deck.is_some() {
-        engine.view().deck_mismatch()
-    } else {
-        None
-    };
+    // 对齐 GoldenOracleExportTests.swift:636-639：首段没检查过的，局末检测绑定卡组是否不符。
+    if deck.is_some() && !deck_checked {
+        mismatch = engine.view().deck_mismatch();
+    }
 
     // header 在整局跑完后才完整（build_number / game_type / format_type / player_id / opponent_id）。
     let header = engine.view().project_header(slug, variant);
     aligner.check_header(&header, power_file_name);
 
-    (aligner.finish(), mismatch)
+    let mut outcome = aligner.finish();
+    // 身份硬断言只针对真引擎：替身没有实体状态，谈不上「推断」。
+    if is_real {
+        outcome.identity = check_identity(inferred_player_id, oracle.header.player_id);
+    }
+    if let Some(IdentityCheck {
+        inferred,
+        oracle_player_id,
+        ok: false,
+    }) = outcome.identity
+        && outcome.structural_error.is_none()
+    {
+        outcome.structural_error = Some(crate::align::StructuralMismatch::IdentityMismatch {
+            inferred,
+            oracle_player_id,
+        });
+    }
+    (outcome, mismatch)
+}
+
+/// 身份硬断言结果（README 退出标准 4）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdentityCheck {
+    /// 引擎首张可见手牌推断出的我方 `PlayerId`（`None` 表示没推断出来）。
+    pub inferred: Option<u8>,
+    /// Oracle `header.player_id`。
+    pub oracle_player_id: i64,
+    /// 是否一致。
+    pub ok: bool,
+}
+
+/// 只有 Oracle 自身没有确定的我方 id（`<= 0`）时不比（`None`）；
+/// Oracle 有 id 而引擎没推断出来，与推断错误同等记为失败（`inferred = None`）。
+fn check_identity(
+    inferred: Option<hs_model::PlayerId>,
+    oracle_player_id: i64,
+) -> Option<IdentityCheck> {
+    if oracle_player_id <= 0 {
+        return None;
+    }
+    let inferred = inferred.map(|p| p.0);
+    Some(IdentityCheck {
+        inferred,
+        oracle_player_id,
+        ok: inferred.is_some_and(|i| i64::from(i) == oracle_player_id),
+    })
 }
 
 /// 驱动产出的单条结构采样点（供无引擎结构自洽测试使用）。
@@ -860,7 +939,7 @@ pub fn find_session_input<'a>(
 /// 对账引擎选择。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
-    /// 默认真引擎 `hs-engine`（T2-04 阶段未实现，报错退出 1）。
+    /// 默认真引擎 `hs-engine`（T2-05 起经 [`crate::adapter::EngineAdapter`] 接入）。
     Real,
     /// 替身 1：回放 Oracle 自身（期望 78 份 0 Diff）。
     Echo,
@@ -1134,10 +1213,6 @@ fn lookup_game_spec<'a>(
 
 /// 并行执行批量 Oracle 对账（多线程 `std::thread::scope`，LPT 按文件大小降序调度）。
 pub fn run_reconciliation(config: &RunConfig) -> Result<crate::report::RunReport, OracleError> {
-    // 先判断引擎是否已实现，再加载 manifest：保证未带 --engine 且语料缺失时也报「引擎未实现」退出 1。
-    if config.engine == EngineKind::Real {
-        return Err(OracleError::EngineNotImplemented);
-    }
     let total_start = std::time::Instant::now();
     let manifest = crate::manifest::load_manifest(&config.oracle_dir)?;
 
@@ -1360,13 +1435,26 @@ fn run_single_game(
                 all_diffs,
             )
         }
-        EngineKind::Real => return Err(OracleError::EngineNotImplemented),
+        EngineKind::Real => drive_and_align(
+            &timeline,
+            spec,
+            &source.power_file_name,
+            &mg.slug,
+            mg.variant.as_deref(),
+            deck.as_ref(),
+            mi.as_ref(),
+            crate::adapter::EngineAdapter::new,
+            &oracle_game,
+            scope,
+            all_diffs,
+        ),
     };
 
     for d in &mut outcome.diffs {
         d.log_line = source.raw_log_line(&d.source_file, d.line_no);
     }
 
+    let identity = outcome.identity;
     Ok(crate::report::GameReport::from_align(
         mg.slug.clone(),
         outcome.structural_error,
@@ -1375,7 +1463,8 @@ fn run_single_game(
         outcome.matched_deduped,
         outcome.matched_rewinds,
         started.elapsed().as_millis() as u64,
-    ))
+    )
+    .with_identity(identity))
 }
 
 /// 批量无引擎结构自洽检验（支持按 `source_type_filter` 跑 fixture 16 份或全量 78 份）。
@@ -1592,7 +1681,7 @@ mod tests {
     }
 
     #[test]
-    fn real_engine_errors_before_manifest_lookup_when_corpus_missing() {
+    fn real_engine_reports_corpus_missing_when_oracle_dir_absent() {
         let cfg = RunConfig {
             oracle_dir: std::path::PathBuf::from("/nonexistent/hstracker-oracle-dir"),
             engine: EngineKind::Real,
@@ -1602,12 +1691,13 @@ mod tests {
             all_diffs: false,
             verify_sha256: true,
         };
+        // T2-05 起真引擎已接入：语料缺失时与替身一样报 CorpusMissing（CLI 退出 2）。
         assert!(
             matches!(
                 run_reconciliation(&cfg),
-                Err(OracleError::EngineNotImplemented)
+                Err(OracleError::CorpusMissing { .. })
             ),
-            "默认真引擎在语料缺失时也必须优先报 EngineNotImplemented"
+            "真引擎在语料缺失时必须报 CorpusMissing"
         );
     }
 
@@ -1815,6 +1905,12 @@ mod tests {
             fn drain_deferred(&mut self) {}
             fn view(&self) -> &dyn OracleView {
                 self
+            }
+        }
+
+        impl crate::project::AsEngineRef for MismatchTestEngine {
+            fn engine_ref(&mut self) -> crate::project::EngineRef<'_> {
+                crate::project::EngineRef::Real(self)
             }
         }
 
