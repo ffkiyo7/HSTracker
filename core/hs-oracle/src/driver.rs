@@ -17,8 +17,10 @@ use crate::manifest::{
     FixtureInput, ManifestGame, OracleInputs, SessionInput, load_fixture_deck_file, read_verified,
     read_verified_allow_empty,
 };
-use crate::project::{AsEngineRef, BaselineMode, DiffScope, EngineRef, ReplayEngine};
-use crate::record::{OracleGame, OracleMetaRecord, OracleRewind, SampleKind};
+use crate::project::{AsEngineRef, BaselineMode, DiffScope, EngineRef, ReplayEngine, RewindEvent};
+use crate::record::{
+    OracleGame, OracleGameEndSummary, OracleMetaRecord, OracleRewind, OracleState, SampleKind,
+};
 use crate::structure::{
     BoundDeck, GameSpec, MatchInfo, is_block_end, is_block_start, is_complete, is_play_block_start,
     is_power_task_list, is_ptl_create_game, select_gm7_deck, split_games,
@@ -274,11 +276,11 @@ struct DriverCheckpoint {
 /// 1. 先用 `make_engine()` 构造干净引擎并带 `deck` 重放第一遍（单遍执行，不偷看 Oracle `rewind` 标记）；
 /// 2. 若 `deck.is_some()` 且局末 `engine.view().deck_mismatch().is_some()`，作废第一遍全部暂存采样、
 ///    差异与结构状态，再用 `make_engine()` 构造全新干净引擎以 `deck = None` 重跑第二遍；
-/// 3. 最终对账结果完全来自有效那一遍。
+/// 3. 最终对账结果完全来自有效那一遍；两遍的卡组判定过程记在 [`AlignOutcome::deck_pass`]。
 ///
 /// 真引擎经 [`EngineRef::Real`] 驱动，不会收到采样钩子；只有替身（[`EngineRef::StandIn`]）收到。
 /// 有效那一遍里首次出现的 `hand_inferred_player_id` 与 Oracle `header.player_id`（> 0 时）比对，
-/// 不一致记为结构失配（README 退出标准 4 的身份硬断言）。
+/// 不一致或没推断出来都记为结构失配（README 退出标准 4 的身份硬断言）。
 #[allow(clippy::too_many_arguments)]
 pub fn drive_and_align<E, F>(
     timeline: &[TimelineLine<'_>],
@@ -297,59 +299,210 @@ where
     E: AsEngineRef,
     F: FnMut() -> E,
 {
-    let mut engine = make_engine();
-    let (outcome, mismatch) = drive_single_pass(
+    let (mut engine, mut aligner, pass, deck_pass) = run_passes(
         timeline,
         spec,
         power_file_name,
-        slug,
-        variant,
         deck,
         match_info,
-        engine.engine_ref(),
-        oracle,
-        scope,
-        all_diffs,
+        &mut make_engine,
+        || Aligner::new(oracle, scope, all_diffs),
     );
-    if deck.is_some() && mismatch.is_some() {
-        drop(outcome);
-        drop(engine);
-        let mut clean_engine = make_engine();
-        let (second_outcome, _) = drive_single_pass(
-            timeline,
-            spec,
-            power_file_name,
-            slug,
-            variant,
-            None,
-            match_info,
-            clean_engine.engine_ref(),
-            oracle,
-            scope,
-            all_diffs,
-        );
-        return second_outcome;
+    let engine_ref = engine.engine_ref();
+    let is_real = matches!(engine_ref, EngineRef::Real(_));
+    // header 在整局跑完后才完整（build_number / game_type / format_type / player_id / opponent_id）。
+    let header = engine_ref.view().project_header(slug, variant);
+    aligner.check_header(&header, power_file_name);
+    drop(header);
+
+    let mut outcome = aligner.finish();
+    outcome.deck_pass = deck_pass;
+    // 身份硬断言只针对真引擎：替身没有实体状态，谈不上「推断」。
+    if is_real {
+        outcome.identity = check_identity(pass.inferred_player_id, oracle.header.player_id);
+    }
+    if let Some(IdentityCheck {
+        inferred,
+        oracle_player_id,
+        ok: false,
+    }) = outcome.identity
+        && outcome.structural_error.is_none()
+    {
+        outcome.structural_error = Some(crate::align::StructuralMismatch::IdentityMismatch {
+            inferred,
+            oracle_player_id,
+        });
     }
     outcome
 }
 
-#[allow(clippy::too_many_arguments)]
-fn drive_single_pass(
+/// 卡组绑定两遍重放的过程记录（引擎实测，不读 `manifest.json`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeckPass {
+    /// 第一遍是否绑定了候选卡组。
+    pub deck_bound: bool,
+    /// 第一遍引擎 `OracleView::deck_mismatch()` 的返回值（没绑卡组时为 `None`）。
+    pub first_pass_mismatch: Option<String>,
+    /// 是否因不符作废第一遍、解绑卡组从干净引擎重跑了第二遍。
+    pub replayed_without_deck: bool,
+}
+
+/// 不对账、只跑引擎的两遍重放：与 [`drive_and_align`] 共用同一套生命周期时序与两遍判定，
+/// 用于在没有 Oracle 语料时直接检验引擎的卡组判定（`deck_mismatch`）。
+pub fn replay_deck_check<E, F>(
     timeline: &[TimelineLine<'_>],
     spec: &GameSpec,
     power_file_name: &str,
-    slug: &str,
-    variant: Option<&str>,
+    deck: Option<&BoundDeck>,
+    match_info: Option<&MatchInfo>,
+    mut make_engine: F,
+) -> DeckPass
+where
+    E: AsEngineRef,
+    F: FnMut() -> E,
+{
+    let (_, _, _, deck_pass) = run_passes(
+        timeline,
+        spec,
+        power_file_name,
+        deck,
+        match_info,
+        &mut make_engine,
+        || NoSink,
+    );
+    deck_pass
+}
+
+/// 两遍重放的公共骨架：返回有效那一遍的引擎、采样接收方与结论。
+fn run_passes<E, F, S, G>(
+    timeline: &[TimelineLine<'_>],
+    spec: &GameSpec,
+    power_file_name: &str,
+    deck: Option<&BoundDeck>,
+    match_info: Option<&MatchInfo>,
+    make_engine: &mut F,
+    mut make_sink: G,
+) -> (E, S, PassOutput, DeckPass)
+where
+    E: AsEngineRef,
+    F: FnMut() -> E,
+    S: PassSink,
+    G: FnMut() -> S,
+{
+    let mut engine = make_engine();
+    let mut sink = make_sink();
+    let first = drive_single_pass(
+        timeline,
+        spec,
+        power_file_name,
+        deck,
+        match_info,
+        engine.engine_ref(),
+        &mut sink,
+    );
+    let mut deck_pass = DeckPass {
+        deck_bound: deck.is_some(),
+        first_pass_mismatch: first.mismatch.clone(),
+        replayed_without_deck: false,
+    };
+    if deck.is_some() && first.mismatch.is_some() {
+        drop(sink);
+        drop(engine);
+        let mut clean_engine = make_engine();
+        let mut clean_sink = make_sink();
+        let second = drive_single_pass(
+            timeline,
+            spec,
+            power_file_name,
+            None,
+            match_info,
+            clean_engine.engine_ref(),
+            &mut clean_sink,
+        );
+        deck_pass.replayed_without_deck = true;
+        return (clean_engine, clean_sink, second, deck_pass);
+    }
+    (engine, sink, first, deck_pass)
+}
+
+/// 单遍重放的结论。
+#[derive(Debug)]
+struct PassOutput {
+    mismatch: Option<String>,
+    inferred_player_id: Option<hs_model::PlayerId>,
+}
+
+/// 单遍重放的采样接收方：对账用 [`Aligner`]；只要引擎结论时用 [`NoSink`]。
+trait PassSink {
+    fn on_state_sample(
+        &mut self,
+        segment: u32,
+        line_no: u32,
+        source_file: &str,
+        kind: SampleKind,
+        state: &OracleState,
+    );
+    fn on_play_block_start(&mut self, segment: u32, play_line_no: u32);
+    fn on_rewind(&mut self, event: RewindEvent, source_file: &str);
+    fn on_game_end_summary(
+        &mut self,
+        segment: u32,
+        line_no: u32,
+        source_file: &str,
+        summary: &OracleGameEndSummary,
+    );
+}
+
+impl PassSink for Aligner<'_> {
+    fn on_state_sample(
+        &mut self,
+        segment: u32,
+        line_no: u32,
+        source_file: &str,
+        kind: SampleKind,
+        state: &OracleState,
+    ) {
+        Aligner::on_state_sample(self, segment, line_no, source_file, kind, state);
+    }
+    fn on_play_block_start(&mut self, segment: u32, play_line_no: u32) {
+        Aligner::on_play_block_start(self, segment, play_line_no);
+    }
+    fn on_rewind(&mut self, event: RewindEvent, source_file: &str) {
+        Aligner::on_rewind(self, event, source_file);
+    }
+    fn on_game_end_summary(
+        &mut self,
+        segment: u32,
+        line_no: u32,
+        source_file: &str,
+        summary: &OracleGameEndSummary,
+    ) {
+        Aligner::on_game_end_summary(self, segment, line_no, source_file, summary);
+    }
+}
+
+/// 什么都不收：只跑引擎。
+#[derive(Debug)]
+struct NoSink;
+
+impl PassSink for NoSink {
+    fn on_state_sample(&mut self, _: u32, _: u32, _: &str, _: SampleKind, _: &OracleState) {}
+    fn on_play_block_start(&mut self, _: u32, _: u32) {}
+    fn on_rewind(&mut self, _: RewindEvent, _: &str) {}
+    fn on_game_end_summary(&mut self, _: u32, _: u32, _: &str, _: &OracleGameEndSummary) {}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_single_pass<S: PassSink>(
+    timeline: &[TimelineLine<'_>],
+    spec: &GameSpec,
+    power_file_name: &str,
     deck: Option<&BoundDeck>,
     match_info: Option<&MatchInfo>,
     mut engine_ref: EngineRef<'_>,
-    oracle: &OracleGame,
-    scope: &DiffScope,
-    all_diffs: bool,
-) -> (AlignOutcome, Option<String>) {
-    let is_real = matches!(engine_ref, EngineRef::Real(_));
+    sink: &mut S,
+) -> PassOutput {
     let engine = &mut engine_ref;
-    let mut aligner = Aligner::new(oracle, scope, all_diffs);
     let baseline = if spec.is_practice() {
         BaselineMode::Adventure
     } else {
@@ -381,7 +534,7 @@ fn drive_single_pass(
             engine.on_sample_point(segment, line_no, SampleKind::SegmentEnd);
             engine.drain_deferred();
             let state = engine.view().project_state(segment);
-            aligner.on_state_sample(segment, line_no, sfile, SampleKind::SegmentEnd, &state);
+            sink.on_state_sample(segment, line_no, sfile, SampleKind::SegmentEnd, &state);
             if deck.is_some() && !deck_checked {
                 mismatch = engine.view().deck_mismatch();
                 deck_checked = true;
@@ -417,7 +570,7 @@ fn drive_single_pass(
                     out_of_block,
                     deck_checked,
                 });
-                aligner.on_play_block_start(segment, line_no);
+                sink.on_play_block_start(segment, line_no);
             }
 
             let before_outside = !engine.in_block();
@@ -437,20 +590,14 @@ fn drive_single_pass(
                     engine.on_sample_point(segment, line_no, SampleKind::Setup);
                     engine.drain_deferred();
                     let state = engine.view().project_state(segment);
-                    aligner.on_state_sample(segment, line_no, sfile, SampleKind::Setup, &state);
+                    sink.on_state_sample(segment, line_no, sfile, SampleKind::Setup, &state);
                     setup_pending = false;
                     out_of_block = 0;
                 } else if out_of_block > 0 {
                     engine.on_sample_point(segment, line_no, SampleKind::OutOfBlock);
                     engine.drain_deferred();
                     let state = engine.view().project_state(segment);
-                    aligner.on_state_sample(
-                        segment,
-                        line_no,
-                        sfile,
-                        SampleKind::OutOfBlock,
-                        &state,
-                    );
+                    sink.on_state_sample(segment, line_no, sfile, SampleKind::OutOfBlock, &state);
                     out_of_block = 0;
                 }
             }
@@ -460,7 +607,7 @@ fn drive_single_pass(
                 engine.on_sample_point(segment, line_no, SampleKind::GameEndState);
                 engine.drain_deferred();
                 let state = engine.view().project_state(segment);
-                aligner.on_state_sample(segment, line_no, sfile, SampleKind::GameEndState, &state);
+                sink.on_state_sample(segment, line_no, sfile, SampleKind::GameEndState, &state);
             }
 
             let outcome = engine.push(l);
@@ -481,7 +628,7 @@ fn drive_single_pass(
                     }
                     driver_checkpoints.truncate(pos);
                 }
-                aligner.on_rewind(rw, sfile);
+                sink.on_rewind(rw, sfile);
                 continue;
             }
 
@@ -490,7 +637,7 @@ fn drive_single_pass(
                 engine.on_sample_point(segment, line_no, SampleKind::BlockEnd);
                 engine.drain_deferred();
                 let state = engine.view().project_state(segment);
-                aligner.on_state_sample(segment, line_no, sfile, SampleKind::BlockEnd, &state);
+                sink.on_state_sample(segment, line_no, sfile, SampleKind::BlockEnd, &state);
                 out_of_block = 0;
             } else if before_outside && after_outside && !is_bs {
                 out_of_block += 1;
@@ -499,7 +646,7 @@ fn drive_single_pass(
             if complete_line {
                 engine.drain_deferred();
                 let summary = engine.view().project_game_end_summary(segment, line_no);
-                aligner.on_game_end_summary(segment, line_no, sfile, &summary);
+                sink.on_game_end_summary(segment, line_no, sfile, &summary);
                 completed = true;
                 break;
             }
@@ -522,7 +669,7 @@ fn drive_single_pass(
                     }
                     driver_checkpoints.truncate(pos);
                 }
-                aligner.on_rewind(rw, sfile);
+                sink.on_rewind(rw, sfile);
                 continue;
             }
             if let TimelineLine::LoadingScreen(ls) = l {
@@ -551,7 +698,7 @@ fn drive_single_pass(
             engine.on_sample_point(segment, line_no, SampleKind::Eof);
             engine.drain_deferred();
             let state = engine.view().project_state(segment);
-            aligner.on_state_sample(segment, line_no, sfile, SampleKind::Eof, &state);
+            sink.on_state_sample(segment, line_no, sfile, SampleKind::Eof, &state);
         }
     }
 
@@ -560,28 +707,10 @@ fn drive_single_pass(
         mismatch = engine.view().deck_mismatch();
     }
 
-    // header 在整局跑完后才完整（build_number / game_type / format_type / player_id / opponent_id）。
-    let header = engine.view().project_header(slug, variant);
-    aligner.check_header(&header, power_file_name);
-
-    let mut outcome = aligner.finish();
-    // 身份硬断言只针对真引擎：替身没有实体状态，谈不上「推断」。
-    if is_real {
-        outcome.identity = check_identity(inferred_player_id, oracle.header.player_id);
+    PassOutput {
+        mismatch,
+        inferred_player_id,
     }
-    if let Some(IdentityCheck {
-        inferred,
-        oracle_player_id,
-        ok: false,
-    }) = outcome.identity
-        && outcome.structural_error.is_none()
-    {
-        outcome.structural_error = Some(crate::align::StructuralMismatch::IdentityMismatch {
-            inferred,
-            oracle_player_id,
-        });
-    }
-    (outcome, mismatch)
 }
 
 /// 身份硬断言结果（README 退出标准 4）。
@@ -1455,6 +1584,7 @@ fn run_single_game(
     }
 
     let identity = outcome.identity;
+    let deck_pass = outcome.deck_pass;
     Ok(crate::report::GameReport::from_align(
         mg.slug.clone(),
         outcome.structural_error,
@@ -1464,7 +1594,8 @@ fn run_single_game(
         outcome.matched_rewinds,
         started.elapsed().as_millis() as u64,
     )
-    .with_identity(identity))
+    .with_identity(identity)
+    .with_deck_pass(deck_pass))
 }
 
 /// 批量无引擎结构自洽检验（支持按 `source_type_filter` 跑 fixture 16 份或全量 78 份）。

@@ -3,16 +3,23 @@
 //! 1. `repo_fixtures_driver_self_check`：仅读仓库内 15 份 fixture 日志与卡组 JSON，不依赖 GM7，
 //!    GM7 未挂载时也照常运行；
 //! 2. `fixture_tier_oracle_reconciliation`：只跑 `source_type == "fixture"` 的 16 份 Oracle 对账
-//!    （只校非空文件大小、不校 SHA-256）。GM7 / 语料缺失时打印 `ORACLE SKIPPED: ...` 并跳过通过。
+//!    （只校非空文件大小、不校 SHA-256）。GM7 / 语料缺失时打印 `ORACLE SKIPPED: ...` 并跳过通过；
+//! 3. `real_engine_deck_mismatch_both_directions`：只读仓库内 fixture，不依赖 GM7，用真引擎走驱动的
+//!    两遍重放骨架，正反两方向实测 `deck_mismatch()`。
 
 use std::time::Instant;
 
+use hs_oracle::adapter::EngineAdapter;
 use hs_oracle::driver::{
-    EngineKind, LoadedSource, RunConfig, collect_sampling_points_block_depth, run_reconciliation,
-    verify_corpus_structure,
+    DeckPass, EngineKind, LoadedSource, RunConfig, collect_sampling_points_block_depth,
+    replay_deck_check, run_reconciliation, verify_corpus_structure,
 };
 use hs_oracle::manifest::{default_oracle_dir, find_repo_root, load_oracle_inputs};
 use hs_oracle::project::DiffScope;
+use hs_oracle::structure::match_info;
+
+/// `bug-t11` 的测试套牌缺 `SC_000`：真引擎第一遍必须判出这条不符。
+const T11_MISMATCH: &str = "not in the bound deck: SC_000";
 
 #[test]
 fn repo_fixtures_driver_self_check() {
@@ -58,6 +65,63 @@ fn repo_fixtures_driver_self_check() {
         assert!(!plain.cards.is_empty(), "fixture {} 卡组为空", f.name);
     }
     assert_eq!(total_games, inputs.expected.fixture_games);
+}
+
+#[test]
+fn real_engine_deck_mismatch_both_directions() {
+    let repo = find_repo_root().expect("定位仓库根目录");
+    let inputs = load_oracle_inputs(&repo).expect("读取 oracle-inputs.json");
+    let db = hs_carddb::db();
+    let check = |name: &str| -> DeckPass {
+        let f = inputs
+            .fixtures
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("找不到 fixture {name}"));
+        let src = LoadedSource::load_fixture(&repo, f, None, false).expect("加载 fixture");
+        let timeline = src.merged_timeline().expect("构建时间轴");
+        assert_eq!(src.games.len(), 1, "{name} 应只有 1 局");
+        let spec = &src.games[0];
+        let deck = src.resolve_deck(&timeline, spec, None, db);
+        assert!(deck.is_some(), "{name} 应有 fixture 卡组");
+        // 仓库内只有本 fixture，不按全语料统计 preferred_local_name；身份靠日志与手牌推断。
+        let mi = match_info(spec, None);
+        let pass = replay_deck_check(
+            &timeline,
+            spec,
+            &src.power_file_name,
+            deck.as_ref(),
+            mi.as_ref(),
+            EngineAdapter::new,
+        );
+        println!(
+            "REAL ENGINE DECK CHECK: {name} deck_bound={} deck_mismatch={:?} replayed_without_deck={}",
+            pass.deck_bound, pass.first_pass_mismatch, pass.replayed_without_deck
+        );
+        pass
+    };
+
+    // 不符：绑定 bug-t11 卡组跑完首段，引擎判出缺 SC_000，驱动解绑卡组重跑第二遍。
+    let t11 = check("2026-09-20-bug-t11");
+    assert_eq!(
+        t11,
+        DeckPass {
+            deck_bound: true,
+            first_pass_mismatch: Some(T11_MISMATCH.to_owned()),
+            replayed_without_deck: true,
+        }
+    );
+
+    // 相符：standard 绑定对应卡组跑完，引擎判无不符，不走第二遍。
+    let standard = check("2026-09-14-standard");
+    assert_eq!(
+        standard,
+        DeckPass {
+            deck_bound: true,
+            first_pass_mismatch: None,
+            replayed_without_deck: false,
+        }
+    );
 }
 
 #[test]
@@ -176,4 +240,26 @@ fn fixture_tier_oracle_reconciliation() {
         .find(|g| g.slug == "fixture__2026-10-05-g7-rewind")
         .expect("g7 报告");
     assert_eq!(g7.matched_rewinds, 2, "g7 两次 Rewind 必须逐一对上");
+
+    // 卡组两遍重放（完整对账路径）：bug-t11 判不符并走第二遍，standard 相符只跑一遍。
+    let game = |slug: &str| {
+        real_report
+            .games
+            .iter()
+            .find(|g| g.slug == slug)
+            .unwrap_or_else(|| panic!("{slug} 报告"))
+    };
+    for g in &real_report.games {
+        println!(
+            "FIXTURE TIER REAL DECK: {} deck_bound={} deck_mismatch={:?} replayed_without_deck={}",
+            g.slug, g.deck_bound, g.deck_mismatch, g.replayed_without_deck
+        );
+    }
+    let t11 = game("fixture__2026-09-20-bug-t11");
+    assert!(t11.deck_bound && t11.replayed_without_deck);
+    assert_eq!(t11.deck_mismatch.as_deref(), Some(T11_MISMATCH));
+    let standard = game("fixture__2026-09-14-standard");
+    assert!(standard.deck_bound && !standard.replayed_without_deck);
+    assert_eq!(standard.deck_mismatch, None);
+    assert_eq!(real_report.replayed_without_deck_games, 1);
 }

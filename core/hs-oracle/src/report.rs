@@ -29,10 +29,17 @@ pub struct GameReport {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
-    /// 是否做了身份硬断言（引擎推断出我方 id 且 Oracle `header.player_id > 0`）。
+    /// 是否做了身份硬断言（只对真引擎；Oracle `header.player_id > 0` 就比，
+    /// 引擎没推断出我方与推断错误同样记为失配；Oracle `player_id <= 0` 时不比）。
     pub identity_checked: bool,
     /// 身份硬断言是否通过（未比对时为 `false`）。
     pub identity_ok: bool,
+    /// 第一遍是否绑定了候选卡组。
+    pub deck_bound: bool,
+    /// 第一遍引擎 `OracleView::deck_mismatch()` 的实测返回值（未绑卡组时为 `None`）。
+    pub deck_mismatch: Option<String>,
+    /// 是否因卡组不符作废第一遍、解绑卡组重跑了第二遍。
+    pub replayed_without_deck: bool,
     /// 本局耗时（毫秒）。
     pub elapsed_ms: u64,
 }
@@ -59,6 +66,9 @@ impl GameReport {
             matched_rewinds,
             identity_checked: false,
             identity_ok: false,
+            deck_bound: false,
+            deck_mismatch: None,
+            replayed_without_deck: false,
             elapsed_ms,
         }
     }
@@ -68,6 +78,15 @@ impl GameReport {
     pub fn with_identity(mut self, identity: Option<crate::driver::IdentityCheck>) -> Self {
         self.identity_checked = identity.is_some();
         self.identity_ok = identity.is_some_and(|i| i.ok);
+        self
+    }
+
+    /// 记录卡组绑定两遍重放的过程（引擎实测）。
+    #[must_use]
+    pub fn with_deck_pass(mut self, deck_pass: crate::driver::DeckPass) -> Self {
+        self.deck_bound = deck_pass.deck_bound;
+        self.deck_mismatch = deck_pass.first_pass_mismatch;
+        self.replayed_without_deck = deck_pass.replayed_without_deck;
         self
     }
 
@@ -84,6 +103,9 @@ impl GameReport {
             matched_rewinds: 0,
             identity_checked: false,
             identity_ok: false,
+            deck_bound: false,
+            deck_mismatch: None,
+            replayed_without_deck: false,
             elapsed_ms,
         }
     }
@@ -121,6 +143,10 @@ pub struct RunReport {
     pub identity_checked_games: usize,
     /// 身份硬断言通过的局数。
     pub identity_ok_games: usize,
+    /// 第一遍绑定了候选卡组的局数。
+    pub deck_bound_games: usize,
+    /// 引擎判卡组不符、解绑重跑第二遍的局数。
+    pub replayed_without_deck_games: usize,
     /// 总耗时（毫秒）。
     pub elapsed_ms: u64,
     /// 按 `field_path` 汇总的差异局数（降序）。
@@ -185,6 +211,8 @@ impl RunReport {
             structural_error_games,
             identity_checked_games: games.iter().filter(|g| g.identity_checked).count(),
             identity_ok_games: games.iter().filter(|g| g.identity_ok).count(),
+            deck_bound_games: games.iter().filter(|g| g.deck_bound).count(),
+            replayed_without_deck_games: games.iter().filter(|g| g.replayed_without_deck).count(),
             elapsed_ms,
             by_field_path,
             games,
@@ -254,6 +282,22 @@ impl RunReport {
                 "身份硬断言：比对 {} 局，通过 {} 局（共 {} 局）",
                 self.identity_checked_games, self.identity_ok_games, self.total_games
             );
+        }
+        if self.deck_bound_games > 0 {
+            let _ = write!(
+                s,
+                "卡组判定（引擎 deck_mismatch 实测）：第一遍绑定卡组 {} 局，判不符并解绑重跑 {} 局",
+                self.deck_bound_games, self.replayed_without_deck_games
+            );
+            for g in self.games.iter().filter(|g| g.replayed_without_deck) {
+                let _ = write!(
+                    s,
+                    "；{}：{}",
+                    g.slug,
+                    g.deck_mismatch.as_deref().unwrap_or("")
+                );
+            }
+            let _ = writeln!(s);
         }
         if !self.is_full_phase2 {
             let _ = writeln!(s, "⚠️  非完整口径（{}）", self.scope_desc);

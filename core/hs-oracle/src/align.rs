@@ -134,6 +134,8 @@ pub struct AlignOutcome {
     pub matched_rewinds: usize,
     /// 身份硬断言（驱动在对齐结束后填写；`None` 表示未比对）。
     pub identity: Option<crate::driver::IdentityCheck>,
+    /// 卡组绑定两遍重放的过程（驱动在对齐结束后填写）。
+    pub deck_pass: crate::driver::DeckPass,
 }
 
 impl AlignOutcome {
@@ -485,6 +487,7 @@ impl<'a> Aligner<'a> {
             matched_deduped: self.matched_deduped,
             matched_rewinds: self.matched_rewinds,
             identity: None,
+            deck_pass: crate::driver::DeckPass::default(),
         }
     }
 }
