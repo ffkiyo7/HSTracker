@@ -2,7 +2,7 @@
 //!
 //! 退出码（`T2-04.md` §3.10）：
 //! - `0`：全部选中对局 0 Diff（或 `-h` / `--help`）
-//! - `1`：存在差异 / 单局结构失配、默认真引擎（`hs-engine`）尚未实现，或其余校验/参数/数据错误
+//! - `1`：存在差异 / 单局结构失配（含身份硬断言失败），或其余校验/参数/数据错误
 //! - `2`：Oracle 语料目录或 `manifest.json` 缺失
 
 use std::collections::BTreeSet;
@@ -22,7 +22,7 @@ oracle-diff — Golden Oracle 全量对账工具
 用法：scripts/build-rust.sh oracle-diff [选项]
 
 选项：
-  --engine <hs-engine|echo|null>  指定对账引擎（默认 hs-engine；T2-04 阶段未实现，报错退出 1）
+  --engine <hs-engine|echo|null>  指定对账引擎（默认 hs-engine）
   --stage <2-core|2-entities|2-full>
                                   指定阶段 2 口径预设（默认 2-full）
   --sections <a,b,c>              进一步收窄到指定面板（逗号分隔）
@@ -38,7 +38,7 @@ oracle-diff — Golden Oracle 全量对账工具
 
 退出码：
   0  全部 0 Diff
-  1  存在差异 / 结构失配、真引擎尚未实现，或其他校验/数据错误
+  1  存在差异 / 结构失配，或其他校验/数据错误
   2  Oracle 语料目录或 manifest.json 缺失
 "
 }
@@ -193,8 +193,7 @@ fn write_stdout_ignoring_pipe(text: &str) {
 fn exit_code_for_error(err: &OracleError) -> u8 {
     match err {
         OracleError::CorpusMissing { .. } => 2,
-        OracleError::EngineNotImplemented
-        | OracleError::Sha256Mismatch { .. }
+        OracleError::Sha256Mismatch { .. }
         | OracleError::InvalidData(_)
         | OracleError::Io { .. }
         | OracleError::Json { .. } => 1,
@@ -302,7 +301,6 @@ mod tests {
             }),
             2
         );
-        assert_eq!(exit_code_for_error(&OracleError::EngineNotImplemented), 1);
         assert_eq!(
             exit_code_for_error(&OracleError::InvalidData("bad split".to_owned())),
             1

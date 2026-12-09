@@ -53,6 +53,13 @@ pub enum StructuralMismatch {
         /// 具体原因。
         reason: String,
     },
+    /// 身份硬断言失败：首张可见手牌推断出的我方 id 与 Oracle `header.player_id` 不一致。
+    IdentityMismatch {
+        /// 引擎推断值（`None` 表示没推断出来）。
+        inferred: Option<u8>,
+        /// Oracle `header.player_id`。
+        oracle_player_id: i64,
+    },
     /// 对局结束时 Oracle 还有未消费记录。
     TrailingOracleRecords {
         /// 剩余条数。
@@ -95,6 +102,19 @@ impl fmt::Display for StructuralMismatch {
                 f,
                 "采样点失配（Oracle 末尾剩余 {remaining} 条未消费记录）：首条为 {first_remaining}"
             ),
+            Self::IdentityMismatch {
+                inferred,
+                oracle_player_id,
+            } => match inferred {
+                Some(id) => write!(
+                    f,
+                    "身份硬断言失败：首张可见手牌推断我方 PlayerID={id}，Oracle header.player_id={oracle_player_id}"
+                ),
+                None => write!(
+                    f,
+                    "身份硬断言失败：引擎没推断出我方 PlayerID，Oracle header.player_id={oracle_player_id}"
+                ),
+            },
         }
     }
 }
@@ -112,6 +132,10 @@ pub struct AlignOutcome {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
+    /// 身份硬断言（驱动在对齐结束后填写；`None` 表示未比对）。
+    pub identity: Option<crate::driver::IdentityCheck>,
+    /// 卡组绑定两遍重放的过程（驱动在对齐结束后填写）。
+    pub deck_pass: crate::driver::DeckPass,
 }
 
 impl AlignOutcome {
@@ -462,6 +486,8 @@ impl<'a> Aligner<'a> {
             matched_written: self.matched_written,
             matched_deduped: self.matched_deduped,
             matched_rewinds: self.matched_rewinds,
+            identity: None,
+            deck_pass: crate::driver::DeckPass::default(),
         }
     }
 }
