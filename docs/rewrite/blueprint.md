@@ -135,12 +135,12 @@ flowchart LR
 
 ```text
 core/
-├── hs-carddb-data   # 叶子 crate：仅 include_bytes! 嵌入 CardDefs.bin（避免改查询逻辑触发 6.4MB 重编）
+├── hs-carddb-data   # 叶子 crate：仅 include_bytes! 嵌入 CardDefs.bin（避免改查询逻辑触发约 5.5 MB 重编）
 ├── hs-carddb        # 只读卡库查询：排序 FNV64 cardId 索引、DbfId 二分表、collectible 位图、zhCN/enUS 文本、游戏词条
-├── hs-model         # 纯领域类型：CardIdx(u32)、DbfId(u32)、CardId、Entity、EntityArena、Zone、ExtraInfo、GameState: Clone
+├── hs-model         # 领域类型（对局数据，可带简单读取方法）：CardIdx(u32)、DbfId(u32)、CardId、Entity、EntityInfo、EntityArena、PlayerState、Zone、ExtraInfo
 ├── hs-log           # 零拷贝 UTF-8 字节切片词法器：Power / LoadingScreen / Decks / GameNetLogger
 ├── hs-rules         # 关联卡 (L1/L2/L3)、66 种构筑计数器、奥秘推导、EffectSystem（仅依赖 hs-model + hs-carddb）
-├── hs-engine        # 确定性状态机：TagChangeActions、区块栈、区域锁存、PLAY Checkpoint 环、行模型组装（依赖 log+model+rules）
+├── hs-engine        # 确定性状态机：GameState: Clone 总装（实体 + 规则状态 + 解析器内部机件）、TagChangeActions、区块栈、区域锁存、PLAY Checkpoint 环、行模型组装（依赖 log+model+rules）
 ├── hs-proto         # 由 xtask gen-proto 生成的统一二进制编解码器 + SCHEMA_HASH
 ├── hs-io            # 会话目录发现、多日志 kqueue + 250ms 兜底轮询、半行缓冲、截断重置、.hsrec 飞行录制
 ├── hs-storage       # SQLite 持久化（rusqlite 非 bundled，链接系统 libsqlite3.tbd）：卡组、备牌、对局战绩、分桶统计、局末小结
@@ -152,8 +152,9 @@ core/
 └── (未来扩展) hs-red-dragon  # 仅依赖 hs-model + hs-carddb，跑在独立可取消搜索线程，绝不阻塞 hs-engine
 ```
 
+- **数据与机件分层（12-12 拍板方案 C）**：对局数据类型放 `hs-model`，`hs-rules` 只读这些类型；区块栈、创建期标签队列、延迟检查、`SessionState` 等解析器内部机件与总装的 `GameState` 留在 `hs-engine`，规则状态作为 `GameState` 的字段随检查点一起克隆。T2-05 曾把实体类型放在 `hs-engine/src/state.rs`，由 T2-06 第一个 commit 迁回。
 - **构建优化**：App 的 Debug 构建默认链接 `opt-level = 2` + `debug = "line-tables-only"` 的 Rust 静态库，消除 Swift Debug `-Onone` 下的性能悬崖，确保日常打牌与测试下后端始终满速。
-- **卡库内嵌策略**：`CardDefs.bin` 仅编构筑 `CardDefs.xml`（去掉战棋 `Bacon` 与佣兵 `Lettuce`）及 `zhCN + enUS`（约 `6.41 MB`【实测】），编译期以 `include_bytes!` 放进 `hs-carddb-data` 的只读常量段 `__TEXT,__const`【核实】，由内核按需分页，运行时净物理内存仅约 `+1.3 MB`【推断】，且彻底消除外部文件缺失或版本错配可能。
+- **卡库内嵌策略**：`CardDefs.bin` 仅编构筑 `CardDefs.xml`（去掉战棋 `Bacon` 与佣兵 `Lettuce`）及 `zhCN + enUS`（约 `6.41 MB`【实测】），编译期以 `include_bytes!` 放进 `hs-carddb-data` 的只读常量段 `__TEXT,__const`【核实】，由内核按需分页，运行时净物理内存仅约 `+1.3 MB`【推断】，且彻底消除外部文件缺失或版本错配可能。（T2-02 实测：`CardDefs.bin` `5.53 MiB`；初始化后常驻 `+0.18 MB`，按 id / dbf 全量查一遍 `+3.9 MB`，读遍全部中英文名与文本即整份换入 `+6.1 MB`，见 `status.md`。）
 
 ### 3.2 输入层与飞行记录仪（`hs-io` + `hs-log`）
 
@@ -291,7 +292,7 @@ core/
 
 1. **数据源定位**：
    - 编译期读取 `/Volumes/GM7/Applications/Hearthstone/Hearthstone.app/Contents/Info.plist` 的 `CFBundleVersion` 获取本机客户端 build；运行期比对 `Power.log` 的 `BuildNumber=`；
-   - 拉取 `HearthSim/hsdata` 对应 build tag 的单一 `CardDefs.xml`（不拉战棋 `Bacon` / 佣兵 `Lettuce`）与开源 `HearthDb` 的 `Enums.cs`（获取 `GameTag` 编号）；
+   - 拉取 `HearthSim/hsdata` 对应 build tag 的单一 `CardDefs.xml`（不拉战棋 `Bacon` / 佣兵 `Lettuce`）；`GameTag` / `CardSet` 等枚举由仓库 `HSTracker/Logging/Enums/*.swift` 解析生成（T2-02 实施），开源 `HearthDb` 的 `Enums.cs` 只在可选的 `--fetch` 路径拉取；
    - 读取国服客户端 `/Volumes/GM7/Applications/Hearthstone/Strings/zhCN/GLOBAL.txt` 提取官方中文游戏词条（`GLOBAL_CARD_SET_*`、关键词、职业名等）直接写入卡库，**彻底告别 `.xcstrings` 手动加词条 key 与 `--allow-new-key` 流程**。
 2. **自动代码与数据产物**：
    - 生成预烘焙 `CardDefs.bin`（排序 FNV64 索引、DbfId 表、`collectible` 位图、zhCN/enUS 文本、游戏词条、L1 静态卡池、L2 预编译谓词字节码）；
