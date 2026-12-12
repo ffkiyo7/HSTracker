@@ -65,9 +65,9 @@
   - **盲测**：3 个新会话（`12_06_19_53_52` 7 局、`12_07_22_50_17` 22 局、`12_09_22_34_48` 11 局）共 **40 局，首跑即 0 Diff，身份 40 / 40**。语料在 `/Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06/`（370 MB，自带 `oracle-inputs.json`）；复跑：`HSTRACKER_ORACLE_DIR=/Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06 scripts/build-rust.sh oracle-diff --stage 2-entities`。78 局门槛与仓库里的清单没动。
   - `hs-engine` 新模块：`card_tables.rs`（固定产物 179 条）、`card_hooks.rs`、`tag_card_hooks.rs`、`player_events.rs`、`turn_hooks.rs`、`choices.rs`、`godfrey.rs`、`views/opponent_hand.rs`；`hs-model` 新增 `EntityCardRef` / `FakeCardSpec` / `CardMark`。`CREATED_BY_` 只在 `hs-oracle/src/project.rs` 渲染。域 crate 仍零 serde、零 unsafe。
   - **对局数据类型已下沉 `hs-model`（方案 C）**：`entity.rs`（`Entity` / `EntityInfo` / `EntityArena` / `StoredCard` / `GuessedCardState`）、`player.rs`（`PlayerState` / `Side` / `PredictedCard` / `GodfreyCard` / `Mode` / `GameResult`）；`GameState`、`ParserState`、`CardHookState`、`SessionState` 等留在 `hs-engine/src/state.rs`，并从那里重导出搬走的类型。拍板时卡牌特例已经写完，所以搬家是本任务**最后一个**代码 commit，不是第一个；搬完 `2-core` / `2-entities` 仍 78 局 0 Diff，性能不变（9.85 ms）。
-  - 抽牌来源黑名单：旧版手牌标记依赖远程配置 `config.json` 的 `draw_card_blacklist`（400 张，抽滤这类常规抽牌不标“由某牌抽到”），不喂它 43 局会有差异。引擎改为由外部输入（`InputEvent::DrawSourceBlacklist`）；对账用的快照 `core/hs-oracle/data/draw_card_blacklist.txt` 取自本机旧 app 的网络缓存（12-06 01:35 的响应），没有联网。
+  - 抽牌来源黑名单：旧版手牌标记依赖远程配置 `config.json` 的 `draw_card_blacklist`（400 张，抽滤这类常规抽牌不标“由某牌抽到”），不喂它 43 局会有差异。名单快照已内置到 `core/hs-carddb/data/draw_source_blacklist.txt`（见「已拍板」），取自本机旧 app 的网络缓存（12-06 01:35 的响应），没有联网。
   - 测试：`legacy_check.rs` 直接解析旧版 Swift 源码，逐条核对 179 条查表、全部具名特例卡、22 条升级映射、11 个神话组、8 张星舰；`hook_tests.rs` 用合成日志行测带逻辑的特例（含移植的 Forge、拼装、高弗雷用例）；`fixture_tier.rs` 升级为 16 份 fixture 全跑 `2-entities`。
-  - 耗时：快档 166 项全过，**1.94 s**（热缓存，≤ 3 s）；全量档 8 项全过；`2-entities` 78 局对账 1.60 s（≤ 15 s）；`clippy -D warnings`、`fmt --check`、`sync-cards --check` 通过。
+  - 耗时：快档 171 项全过，**1.91 s**（热缓存，≤ 3 s）；全量档 8 项全过；`2-entities` 78 局对账 1.60 s（≤ 15 s）；`clippy -D warnings`、`fmt --check`、`sync-cards --check` 通过。
   - 性能（最大单局 82,445 行，只记录）：整局重放中位数 **9.80 ms**（T2-05 为 8.81 ms），最坏单批 0.171 ms，检查点环峰值 5,956 KiB（T2-05 为 4,163 KiB，多在新增的实体字段，略超 blueprint 估的 1–5 MB）。
   - **未经实战验证**（118 局里从没出现过，只有源码对照或合成日志测试）：
     - 查表：179 条里只有 14 条在真实对局里触发过，其余 165 条靠源码对照。
@@ -144,8 +144,10 @@
 - T2-06 盲测（12-12）：导出 3 个新会话（12-06、12-07、12-09，约 40 局）到单独目录，原 78 局门槛不变。
 - 对局数据类型放哪个 crate（12-12）：**选 C**。阶段 2 复盘发现 T2-05 把 `Entity` / `EntityInfo` / `EntityArena` / `PlayerState` 放在 `hs-engine/src/state.rs`，与 blueprint §3.1 不符；阶段 3 `hs-rules` 要读实体、`hs-engine` 又要调规则，留在引擎会循环依赖。处理：对局数据类型下沉 `hs-model`（可带简单读取方法），解析器内部机件与总装的 `GameState` 留在 `hs-engine`，规则状态作为 `GameState` 字段随检查点一起克隆；T2-06 第一个 commit 纯搬家、搬完 `2-core` 仍须 78 局 0 Diff。已同步 [blueprint.md](blueprint.md) §3.1 与 [stage2/T2-06.md](stage2/T2-06.md)。
 - 阶段 2 复盘文档修正（12-12）：status 2-full 首差异表述、T2-05 §5 Rewind 断言区间、T2-06 补认领 `returned`、blueprint 卡库实测数字与枚举来源、删去 `hs-oracle` 里已无用的 `use hs_engine as _;` 占位。
+- 旧版 `TriggerKeyword` 读错字段（12-12）：**修，不照抄**。`BlockStartRegex`（`PowerGameStateParser.swift:20`）把 `TriggerKeyword` 写成非捕获组，`matches[5]` 实际是 `EffectCardId`，以下判断从不成立，Rust 侧改读真值：高弗雷虚空记新实体（`:329`）、奥秘计入“已触发”（`:1111`）、开局效果揭示（`TagChangeActions.swift:811`）。旧版其余 `DEATHRATTLE` 判断全属战棋，未移植。78 局 + 40 局盲测的 `2-core` / `2-entities` 仍 0 Diff；高弗雷没有真实对局佐证，奥秘触发记录不在当前比较口径里。旧 Swift 工程不动。
+- 盲眼监视者 / 费林大使的控制者比较（12-12）：**修，不照抄**。旧版（`PowerGameStateParser.swift:1123-1131`）拿玩家实体 id 当控制者 id 比，改为比控制者：我方打出后牌库顺序作废，对手打出不影响。118 局里没出现过这几张牌，只有合成日志测试。
+- 上面两处修正若在 T2-07 行模型对账里出现差异：先列具体行号与影响面，你确认后才登记偏差，不私加白名单。
+- 抽牌来源名单（12-12）：**随仓库带一份，手动更新，不联网**。放在 `core/hs-carddb/data/draw_source_blacklist.txt`（400 张，12-06 快照），编译期内置，引擎经 `hs_carddb::is_routine_draw_source` 查询，正式版与对账用同一份；更新后要重跑 `2-entities`。
 
 ## 等你拍板的问题
-1. **`TriggerKeyword` 读错字段，修不修？** 旧版 `BlockStartRegex`（`PowerGameStateParser.swift:20`）把 `TriggerKeyword` 写成了非捕获组，`matches[5]` 实际拿到的是 `EffectCardId`，所以三处判断从不成立：高弗雷虚空不记新实体、奥秘不从触发块计入“已触发”、开局效果揭示只靠步骤判断。现在照抄旧行为。实测改成读真值：78 局 + 40 局盲测的 `2-entities` **0 处变化**；对 `2-full` 行模型的影响还没法测。**推荐修**，T2-07 行模型对上后再复测一次。
-2. **盲眼监视者 / 费林大使拿玩家实体 id 当控制者 id 比较，修不修？** 结果是“打出后我方牌库顺序作废”几乎从不触发。现在照抄；118 局里没出现过这几张牌。**推荐修**。
-3. **新版 app 的抽牌来源黑名单从哪来？** 按“平时不联网”的规矩，新版不能像旧版那样启动时拉远程配置。**推荐**随仓库带快照、以后并进 `sync-cards --fetch` 手动更新；不影响 T2-07，可以到接 app 时再定。
+- 暂无。
