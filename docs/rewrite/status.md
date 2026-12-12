@@ -56,7 +56,7 @@
   - 验证结果（耗时数字取自提交前在同一份代码上的一次完整验证；最终 commit 上的复跑另有记录，耗时有正常抖动）：
     - 5 份代表语料 `oracle-diff --stage 2-core`：**5 局 0 Diff，身份核对 5 / 5 一致**；g7 两次 RewindEvent 逐一对上；卡组判定为引擎实测：5 局第一遍都绑定卡组，只有 `bug-t11` 判出 `not in the bound deck: SC_000` 并解绑重跑第二遍（0 Diff），其余 4 局判相符、只跑一遍；
     - 78 份 `--stage 2-core`（参考、不设门）：**78 局 0 Diff，身份 78 / 78**，含 GM7 两局 Rewind（`12_03_23_55_37__g03`、`12_05_20_41_21__g13`）各 1 次 Rewind 对上、无结构失配与幽灵实体；卡组第一遍绑定 76 局，只有 `bug-t11` 判不符重跑（与 Swift 导出的 75 局绑定一致）；
-    - 78 份 `--stage 2-full`（参考）：78 局都有差异、0 结构失配，按 `field_path` 汇总的差异字段只有 `opponent_tracker.counts.deck`（78 局；各局首差异同为此字段，行模型归 T2-07）；`scripts/test.sh` 最后一步因此仍是红灯，从「引擎未实现」变成「有差异」；
+    - 78 份 `--stage 2-full`（参考）：78 局都有差异、0 结构失配；**`oracle-diff` 默认每局只报首个差异，汇总表只反映首差异**：78 局的首个差异都是 `opponent_tracker.counts.deck`（行模型归 T2-07）。这不代表其余字段已对上——适配器尚未投影 `extra_info`、`opponent_hand`、`player_tracker` 等（归 T2-06 / T2-07），完整差异面要用 `--all` 复跑；`scripts/test.sh` 最后一步因此仍是红灯，从「引擎未实现」变成「有差异」；
     - 快档 `scripts/build-rust.sh test`（全 workspace，热缓存，墙钟含 cargo 启动）**1.91 s / 1.86 s**（连跑两次，≤ 3 s），其中 `hs-oracle` `fixture_tier`（3 条）0.71 s（含 4 份 fixture 真引擎 2-core，以及只读仓库 fixture、不依赖 GM7 的真引擎 `deck_mismatch` 正反两方向测试：`bug-t11` 判不符并走第二遍、`standard` 相符只跑一遍）、`hs-oracle` 单测 0.10 s、`hs-engine` `core_lifecycle`（9 条）0.03 s；`HSTRACKER_ORACLE_DIR=/nonexistent` 下打印 `ORACLE SKIPPED` 并通过；全量档 `test -- --ignored` 全部通过（墙钟 8.6 s）；`clippy -D warnings`、`fmt --check`、`sync-cards --check` 退出 0；`tree -p xtask -e normal` 零 workspace 依赖。
   - 性能摸底（release，只记录；`scripts/build-rust.sh cargo run --release -p hs-oracle --example engine_perf`）：28 MB 会话 `Hearthstone_2026_12_03_23_55_37` 最大单局（第 8 局，82,445 行）整局引擎重放**中位数 8.81 ms**（5 次 8.55–9.91 ms）；最坏单批（相邻两次排空之间）**0.172 ms**（5 次里最坏 0.196 ms）；检查点环峰值 **4,163 KiB**（16 个检查点满环；blueprint 估 1–5 MB）。
 
@@ -141,6 +141,8 @@
 - 旧版两处写反的条件（12-12）：**修，不照抄**。感知宝珠（Sphere of Sapience，拍板时误写成“智慧之球”）`Game.handleSphereOfSapienceChosen` 的 `!topCard.isInDeck` 改为在牌库时才处理；高空眼线（Eyes in the Sky）`TagChangeActions.swift:366` 的恒假条件改为「源卡已知、目标未知」。旧 Swift 工程不动；感知宝珠的差异到 T2-07 比 `player_tracker.top/bottom` 才会出现，届时先列行号与影响面、经你确认后再登记偏差。已同步 [stage2/T2-06.md](stage2/T2-06.md)。
 - 语料没覆盖的卡牌特例（12-12）：**全部移植**，查表条目自动对照 Swift 源码，带逻辑的手写测试，看板列「未经实战验证」清单。
 - T2-06 盲测（12-12）：导出 3 个新会话（12-06、12-07、12-09，约 40 局）到单独目录，原 78 局门槛不变。
+- 对局数据类型放哪个 crate（12-12）：**选 C**。阶段 2 复盘发现 T2-05 把 `Entity` / `EntityInfo` / `EntityArena` / `PlayerState` 放在 `hs-engine/src/state.rs`，与 blueprint §3.1 不符；阶段 3 `hs-rules` 要读实体、`hs-engine` 又要调规则，留在引擎会循环依赖。处理：对局数据类型下沉 `hs-model`（可带简单读取方法），解析器内部机件与总装的 `GameState` 留在 `hs-engine`，规则状态作为 `GameState` 字段随检查点一起克隆；T2-06 第一个 commit 纯搬家、搬完 `2-core` 仍须 78 局 0 Diff。已同步 [blueprint.md](blueprint.md) §3.1 与 [stage2/T2-06.md](stage2/T2-06.md)。
+- 阶段 2 复盘文档修正（12-12）：status 2-full 首差异表述、T2-05 §5 Rewind 断言区间、T2-06 补认领 `returned`、blueprint 卡库实测数字与枚举来源、删去 `hs-oracle` 里已无用的 `use hs_engine as _;` 占位。
 
 ## 等你拍板的问题
 1. **`TriggerKeyword` 读错字段，修不修？** 旧版 `BlockStartRegex`（`PowerGameStateParser.swift:20`）把 `TriggerKeyword` 写成了非捕获组，`matches[5]` 实际拿到的是 `EffectCardId`，所以三处判断从不成立：高弗雷虚空不记新实体、奥秘不从触发块计入“已触发”、开局效果揭示只靠步骤判断。现在照抄旧行为。实测改成读真值：78 局 + 40 局盲测的 `2-entities` **0 处变化**；对 `2-full` 行模型的影响还没法测。**推荐修**，T2-07 行模型对上后再复测一次。
