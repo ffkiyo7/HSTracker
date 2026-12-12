@@ -5,28 +5,45 @@
 //! 引擎不承载任何 Oracle 采样语义，只给出结构信号（[`StepOutput`] / [`EngineEvent`]）；
 //! 对账适配层在 `hs-oracle/src/adapter.rs`（本 crate 不依赖 `hs-oracle`、零 `serde`）。
 //!
-//! 卡牌特例与 `EntityInfo` 全字段归 T2-06，行模型归 T2-07，`hs-rules` 归阶段 3。
+//! 卡牌特例：区块产物与猜牌在 `card_hooks`（固定产物表 `card_tables`）、标签变化在 `tag_card_hooks`、
+//! 牌的去向在 `player_events`、回合切换在 `turn_hooks`、戈弗雷虚空在 `godfrey`、选择行在 `choices`。
+//! 行模型归 T2-07，`hs-rules` 归阶段 3。
 
 #![forbid(unsafe_code)]
 
 mod block;
+mod card_hooks;
+mod card_tables;
 mod cards;
+mod choices;
+mod godfrey;
+#[cfg(test)]
+mod hook_tests;
+#[cfg(test)]
+mod legacy_check;
 mod lifecycle;
+mod player_events;
 mod power;
 mod rewind;
 mod state;
 mod tag_actions;
+mod tag_card_hooks;
+mod turn_hooks;
+pub mod views;
 mod zone_latches;
 
+use hs_carddb::DbfId;
 use hs_log::TimelineLine;
-use hs_model::{GameTag, LogTime, Step, Zone};
+use hs_model::{EntityCardRef, GameTag, LogTime, Step, Zone};
 
 pub use block::{Block, BlockStack};
 pub use lifecycle::{MatchInfo, match_info_from_players};
 pub use rewind::{CHECKPOINT_CAPACITY, CheckpointRing, PlayCheckpoint};
 pub use state::{
-    DeckSpec, DeferredCheck, Entity, EntityArena, EntityInfo, FindGameState, GameResult, GameState,
-    InGameInfo, Mode, ParserState, PlayerState, PlayerTurn, SessionState, UNKNOWN_HUMAN_PLAYER,
+    CardHookState, DeckLocation, DeckSpec, DeferredCheck, Entity, EntityArena, EntityInfo,
+    FindGameState, GameResult, GameState, GodfreyCard, GuessedCardState, InGameInfo, KnownCard,
+    Mode, OfferedChoice, ParserState, PendingChoice, PlayerState, PlayerTurn, PredictedCard,
+    SessionState, Side, StoredCard, UNKNOWN_HUMAN_PLAYER,
 };
 pub use tag_actions::QueuedTagAction;
 
@@ -42,6 +59,8 @@ pub enum InputEvent<'a> {
     Reset,
     /// 绑定卡组（`None` 表示不绑定）。
     BindDeck(Option<&'a DeckSpec>),
+    /// 抽牌来源黑名单（旧版由远程配置下发；引擎不联网，由调用方给）。
+    DrawSourceBlacklist(&'a [DbfId]),
     /// 合成开局（segment 0 且没有真实 `LoadingScreen.log`）。
     SyntheticGameStart {
         /// 进入对局前的场景（练习 `Adventure`，其余 `Tournament`）。
@@ -170,6 +189,11 @@ impl Engine {
                 lifecycle::reset(&mut self.state);
             }
             InputEvent::BindDeck(deck) => self.state.bound_deck = deck.cloned(),
+            InputEvent::DrawSourceBlacklist(list) => {
+                let mut list = list.to_vec();
+                list.sort_unstable();
+                self.state.draw_source_blacklist = list;
+            }
             InputEvent::SyntheticGameStart { baseline, time } => {
                 lifecycle::synthetic_game_start(&mut self.state, baseline, time);
             }
@@ -312,24 +336,21 @@ impl Engine {
             if e.info.created || e.creator_id() > 0 {
                 continue;
             }
-            let ids: Vec<&str> = [
-                Some(&*e.card_id),
-                e.info.original_card_id.as_deref(),
-                e.info.card_id_before_reveal.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|id| !id.is_empty() && collectible(id))
-            .collect();
+            let ids: Vec<&str> = [&e.card, &e.info.original_card, &e.info.card_before_reveal]
+                .into_iter()
+                .filter_map(EntityCardRef::log_id)
+                .filter(|id| !id.is_empty() && collectible(id))
+                .collect();
             if ids.is_empty() {
                 continue;
             }
+            let shown = || e.card.log_id().unwrap_or_default();
             if e.was_set_aside_at_setup {
                 if !ids.iter().any(|id| side(id) || listed(id)) {
-                    missing.push(format!("setaside:{}", e.card_id));
+                    missing.push(format!("setaside:{}", shown()));
                 }
             } else if !ids.iter().any(|id| listed(id)) {
-                missing.push(e.card_id.to_string());
+                missing.push(shown().to_owned());
             }
         }
         if missing.is_empty() {

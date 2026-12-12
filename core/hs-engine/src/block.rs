@@ -1,5 +1,8 @@
 //! 区块栈（`Block` / `PowerGameStateParser.currentBlock`，`PowerGameStateParser.swift:73-92`）。
 
+use hs_carddb::CardIdx;
+use hs_model::EntityCardRef;
+
 /// 一个 `BLOCK_START … BLOCK_END` 区块。
 ///
 /// 字段照抄旧版 `BlockStartRegex` 的取值：正则只在 `Entity=` 是方括号实体时匹配，匹配失败时
@@ -11,9 +14,9 @@ pub struct Block {
     /// `BlockType=`（正则匹配时才有）。
     pub block_type: Option<Box<str>>,
     /// 方括号实体的 `cardId=`。
-    pub card_id: Option<Box<str>>,
-    /// `Target=` 方括号实体的 `cardId=`（非空才有）。
-    pub target: Option<Box<str>>,
+    pub card: EntityCardRef,
+    /// `Target=` 方括号实体的 `cardId=`。
+    pub target: EntityCardRef,
     /// 旧版 `triggerKeyword`：正则分组错位，实际存的是 `EffectCardId=`（照抄）。
     pub trigger_keyword: Option<Box<str>>,
     /// `sourceEntityId`（TRIGGER / POWER 块才赋值，默认 0）。
@@ -22,6 +25,10 @@ pub struct Block {
     pub hide_show_entities: bool,
     /// `hasFullEntityHeroPackets`。
     pub has_full_entity_hero_packets: bool,
+    /// 本块已经处理的疏浚牌数（`dredgeCounter`）。
+    pub dredge_counter: i64,
+    /// 对手在本块里做了交易（`isTradeableAction`）。
+    pub is_tradeable_action: bool,
 }
 
 impl Block {
@@ -30,9 +37,9 @@ impl Block {
         self.block_type.as_deref() == Some(t)
     }
 
-    /// `cardId == id`。
-    pub fn card_id_is(&self, id: &str) -> bool {
-        self.card_id.as_deref() == Some(id)
+    /// `cardId == card`。
+    pub fn card_is(&self, card: CardIdx) -> bool {
+        self.card.is(card)
     }
 }
 
@@ -90,7 +97,12 @@ impl BlockStack {
             + self
                 .stack
                 .iter()
-                .map(|b| s(&b.block_type) + s(&b.card_id) + s(&b.target) + s(&b.trigger_keyword))
+                .map(|b| {
+                    s(&b.block_type)
+                        + b.card.heap_bytes()
+                        + b.target.heap_bytes()
+                        + s(&b.trigger_keyword)
+                })
                 .sum::<usize>()
     }
 }

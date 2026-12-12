@@ -1,0 +1,959 @@
+//! 卡牌特例的逻辑测试（只在测试里编译）。
+//!
+//! 针对对局语料里没出现过、对账照不到的特例：摆好局面，喂合成日志行，看状态。
+//! 期望值都按旧版 Swift 的写法推出来；日志行照真实对局的格式拼，但没有真实对局佐证。
+
+use hs_carddb::{CardIdx, CardType, DbfId, Race, Rarity, SpellSchool, cards as db};
+use hs_log::{SessionClock, TimelineLine, lex_power};
+use hs_model::{CardMark, EntityCardRef, ExtraInfo, GameTag, LogTime, Mulligan, Step, Zone};
+
+use crate::state::{Entity, GameState, GuessedCardState, PlayerTurn, Side, StoredCard};
+use crate::{Engine, InputEvent, MatchInfo, Mode, cards, turn_hooks, views};
+
+const T: &str = "D 10:00:00.0000000 ";
+const PTL: &str = "PowerTaskList.DebugPrintPower() - ";
+const EFFECT: &str = "EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0";
+const YETI: CardIdx = db::CS2_182;
+
+struct Game {
+    engine: Engine,
+}
+
+impl Game {
+    /// 换牌已结束、第 3 回合的对局：我方 1（实体 2），对手 2（实体 3）。
+    fn new() -> Self {
+        let mut g = Self {
+            engine: Engine::new(),
+        };
+        g.engine.step(InputEvent::Reset);
+        g.raw(&format!(
+            "{T}GameState.DebugPrintPower() - CREATE_GAME\n\
+             {T}GameState.DebugPrintGame() - GameType=GT_RANKED\n\
+             {T}GameState.DebugPrintGame() - FormatType=FT_STANDARD\n"
+        ));
+        g.lines(&[
+            "CREATE_GAME",
+            "    GameEntity EntityID=1",
+            "    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+            "        tag=CONTROLLER value=1",
+            "        tag=PLAYER_ID value=1",
+            "    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+            "        tag=CONTROLLER value=2",
+            "        tag=PLAYER_ID value=2",
+        ]);
+        g.engine.step(InputEvent::SyntheticGameStart {
+            baseline: Mode::Tournament,
+            time: LogTime::default(),
+        });
+        g.engine.step(InputEvent::MatchInfo(&MatchInfo {
+            local_id: 1,
+            local_name: "Me#1".to_owned(),
+            opponent_id: 2,
+            opponent_name: "Opp#2".to_owned(),
+        }));
+        for id in [2, 3] {
+            let done = i64::from(Mulligan::Done.to_u32());
+            g.set(id, GameTag::MulliganState, done);
+        }
+        g.set(1, GameTag::Step, i64::from(Step::MainAction.to_u32()));
+        g.set(1, GameTag::Turn, 5);
+        g.st().setup_done = true;
+        g
+    }
+
+    fn st(&mut self) -> &mut GameState {
+        &mut self.engine.state
+    }
+
+    fn raw(&mut self, text: &str) {
+        let clock = SessionClock::without_start();
+        for line in lex_power(text.as_bytes(), &clock) {
+            let line = TimelineLine::Power(line.expect("词法错误"));
+            self.engine.step(InputEvent::Line(&line));
+        }
+    }
+
+    fn lines<S: AsRef<str>>(&mut self, lines: &[S]) {
+        for l in lines {
+            self.raw(&format!("{T}{PTL}{}\n", l.as_ref()));
+        }
+    }
+
+    /// 直接摆一个实体。
+    fn put(&mut self, id: u32, card: impl Into<EntityCardRef>, owner: i64, zone: Zone) {
+        let mut e = Entity::new(id);
+        e.card = card.into();
+        e.set_tag(GameTag::Controller, owner);
+        e.set_tag(GameTag::Zone, i64::from(zone.to_u32()));
+        if let Some(c) = e.card.card() {
+            e.set_tag(GameTag::Cardtype, i64::from(c.card_type().to_u32()));
+        }
+        self.st().entities.insert(e);
+    }
+
+    fn hidden(&mut self, id: u32, owner: i64, zone: Zone) {
+        self.put(id, EntityCardRef::None, owner, zone);
+    }
+
+    fn set(&mut self, id: u32, tag: GameTag, value: i64) {
+        self.st()
+            .entities
+            .get_mut(id)
+            .expect("实体")
+            .set_tag(tag, value);
+    }
+
+    fn e(&self, id: u32) -> &Entity {
+        self.engine.state.entities.get(id).expect("实体")
+    }
+
+    fn card(&self, id: u32) -> Option<CardIdx> {
+        self.e(id).card.known()
+    }
+
+    /// 日志里的 `[entityName=… id=… …]`。
+    fn bracket(&self, id: u32) -> String {
+        let e = self.e(id);
+        format!(
+            "[entityName=X id={id} zone=PLAY zonePos=0 cardId={} player={}]",
+            e.card.log_id().unwrap_or(""),
+            e.tag(GameTag::Controller)
+        )
+    }
+
+    fn start(&mut self, block_type: &str, source: u32, target: u32) {
+        let target = match target {
+            0 => "0".to_owned(),
+            t => self.bracket(t),
+        };
+        let line = format!(
+            "BLOCK_START BlockType={block_type} Entity={} {EFFECT} Target={target} SubOption=-1 ",
+            self.bracket(source)
+        );
+        self.lines(&[line]);
+    }
+
+    fn end(&mut self) {
+        self.lines(&["BLOCK_END"]);
+    }
+
+    /// 日志里新建一个没写卡 id 的实体。
+    fn create(&mut self, id: u32, owner: i64, zone: &str) {
+        self.create_known(id, "", owner, zone);
+    }
+
+    fn create_known(&mut self, id: u32, card: &str, owner: i64, zone: &str) {
+        self.lines(&[
+            format!(
+                "    FULL_ENTITY - Updating [entityName=X id={id} zone={zone} zonePos=0 cardId={card} player={owner}] CardID={card}"
+            ),
+            format!("        tag=ZONE value={zone}"),
+            format!("        tag=CONTROLLER value={owner}"),
+        ]);
+    }
+
+    fn tag(&mut self, id: u32, tag: GameTag, value: i64) {
+        let line = format!(
+            "    TAG_CHANGE Entity={} tag={} value={value} ",
+            self.bracket(id),
+            tag.to_u32()
+        );
+        self.lines(&[line]);
+    }
+
+    fn show(&mut self, id: u32, card: CardIdx) {
+        let card = EntityCardRef::from(card);
+        let line = format!(
+            "    SHOW_ENTITY - Updating Entity={} CardID={}",
+            self.bracket(id),
+            card.log_id().unwrap()
+        );
+        self.lines(&[line]);
+    }
+
+    /// 放一个块，建 `n` 个隐藏实体，返回它们被猜成的牌。
+    fn products(&mut self, block: &str, source: u32, target: u32, n: u32) -> Vec<EntityCardRef> {
+        let owner = self.e(source).tag(GameTag::Controller);
+        self.start(block, source, target);
+        for i in 0..n {
+            self.create(900 + i, owner, "DECK");
+        }
+        self.end();
+        (0..n).map(|i| self.e(900 + i).card.clone()).collect()
+    }
+
+    fn predicted(&self, side: Side) -> Vec<Option<CardIdx>> {
+        let list = &self.engine.state.side(side).predicted_cards;
+        list.iter().map(|p| p.card.known()).collect()
+    }
+}
+
+fn stored(cards: &[CardIdx]) -> Vec<StoredCard> {
+    cards.iter().map(|&c| StoredCard::Card(c.into())).collect()
+}
+
+fn known(cards: &[CardIdx]) -> Vec<EntityCardRef> {
+    cards.iter().map(|&c| c.into()).collect()
+}
+
+// ---- 预计产物 ----
+
+#[test]
+fn table_products_fill_in_order_and_leave_the_rest_unknown() {
+    let mut g = Game::new();
+    g.put(40, db::NX2_034, 1, Zone::Play);
+    let got = g.products("TRIGGER", 40, 0, 4);
+    let mut want = known(&[db::NX2_034t, db::NX2_034t1, db::NX2_034t2]);
+    want.push(EntityCardRef::None);
+    assert_eq!(got, want);
+    assert_eq!(g.e(900).info.guessed_card_state, GuessedCardState::Guessed);
+}
+
+#[test]
+fn bottom_products_get_negative_deck_indexes() {
+    let mut g = Game::new();
+    g.put(40, cards::BOOTSTRAP_SUNKENEER, 1, Zone::Play);
+    g.put(41, YETI, 2, Zone::Play);
+    assert_eq!(g.products("POWER", 40, 41, 1), known(&[YETI]));
+    assert_eq!(g.e(900).info.deck_index, -1);
+}
+
+#[test]
+fn target_copies() {
+    for (block, card, n) in [
+        ("TRIGGER", cards::FROZEN_CLONE, 2),
+        ("TRIGGER", cards::MOORABI, 1),
+        ("TRIGGER", cards::PUPPET_THEATRE, 1),
+        ("POWER", cards::GANG_UP, 3),
+        ("POWER", cards::SATHROVARR, 3),
+        ("POWER", cards::MANIC_SOULCASTER, 1),
+        ("POWER", cards::TOGWAGGLES_SCHEME, 1),
+        ("POWER", cards::SHADOW_HUNTER_VOLJIN, 1),
+        ("POWER", cards::CELESTIAL_PROJECTIONIST, 1),
+    ] {
+        let mut g = Game::new();
+        g.put(40, card, 1, Zone::Play);
+        g.put(41, YETI, 1, Zone::Play);
+        let mut want = vec![EntityCardRef::from(YETI); n];
+        want.push(EntityCardRef::None);
+        assert_eq!(g.products(block, 40, 41, n as u32 + 1), want, "{card:?}");
+    }
+}
+
+#[test]
+fn created_by_cards_only_know_the_shared_traits() {
+    let legendary = (Some(CardType::Minion), Some(Rarity::Legendary), Some(1));
+    let elite = (GameTag::Elite, 1);
+    let fire = i64::from(SpellSchool::Fire.to_u32());
+    let dragon = (GameTag::Cardrace, i64::from(Race::Dragon.to_u32()));
+    for (card, count, original, (ty, rarity, cost), tags) in [
+        (
+            cards::SKY_MOTHER_AVIANA,
+            10,
+            cards::SKY_MOTHER_AVIANA,
+            legendary,
+            vec![elite],
+        ),
+        (
+            cards::BLASTEROID,
+            5,
+            cards::BLASTEROID,
+            (Some(CardType::Spell), None, None),
+            vec![(GameTag::SpellSchool, fire)],
+        ),
+        (
+            cards::ACADEMIC_ESPIONAGE,
+            10,
+            cards::ACADEMIC_ESPIONAGE,
+            (None, None, Some(1)),
+            vec![],
+        ),
+        (
+            cards::AGENCY_ESPIONAGE,
+            10,
+            cards::AGENCY_ESPIONAGE,
+            (None, None, Some(1)),
+            vec![],
+        ),
+        (
+            cards::ENTHRALL,
+            5,
+            cards::DEATHWING_WORLDBREAKER,
+            legendary,
+            vec![elite, dragon],
+        ),
+    ] {
+        let mut g = Game::new();
+        g.put(40, card, 1, Zone::Play);
+        let got = g.products("POWER", 40, 0, count + 1);
+        assert_eq!(got.last(), Some(&EntityCardRef::None));
+        for c in &got[..count as usize] {
+            let EntityCardRef::Fake(f) = c else {
+                panic!("{card:?}: {c:?}");
+            };
+            assert_eq!(f.original_card_id, original);
+            assert_eq!((f.card_type, f.rarity, f.cost), (ty, rarity, cost));
+            let mut want = tags.clone();
+            want.sort_by_key(|(t, _)| t.to_u32());
+            assert_eq!(f.tags(), want);
+        }
+    }
+}
+
+#[test]
+fn copies_of_the_last_played_card() {
+    let mut g = Game::new();
+    g.put(40, cards::TRADE_PRINCE_GALLYWIX, 1, Zone::Play);
+    g.put(41, db::CS2_029, 2, Zone::Graveyard);
+    g.st().hooks.last_card_played = 41;
+    assert_eq!(
+        g.products("TRIGGER", 40, 0, 2),
+        known(&[db::CS2_029, cards::GALLYWIXS_COIN])
+    );
+
+    g.put(42, cards::DILIGENT_NOTETAKER, 1, Zone::Play);
+    assert_eq!(g.products("TRIGGER", 42, 0, 1).len(), 1);
+}
+
+#[test]
+fn educated_elekk_remembers_and_then_shuffles() {
+    let mut g = Game::new();
+    g.put(40, cards::EDUCATED_ELEKK, 1, Zone::Play);
+    for (id, card) in [(41, db::CS2_029), (42, YETI)] {
+        g.put(id, card, 1, Zone::Graveyard);
+        g.st().hooks.last_card_played = id;
+        g.start("TRIGGER", 40, 0);
+        g.end();
+    }
+    assert_eq!(g.e(40).info.stored_cards, stored(&[db::CS2_029, YETI]));
+    g.set(40, GameTag::Zone, i64::from(Zone::Graveyard.to_u32()));
+    assert_eq!(g.products("TRIGGER", 40, 0, 2), known(&[db::CS2_029, YETI]));
+}
+
+#[test]
+fn spirit_of_the_dead_and_keymaster() {
+    let mut g = Game::new();
+    g.put(40, cards::SPIRIT_OF_THE_DEAD, 1, Zone::Play);
+    g.put(41, YETI, 1, Zone::Graveyard);
+    g.st().player.dead_minions.push(41);
+    assert_eq!(g.products("TRIGGER", 40, 0, 1), known(&[YETI]));
+
+    // 对手的钥匙大师复制我方刚抽到的牌；我方的不走这里。
+    for (owner, want) in [(2, known(&[YETI])), (1, vec![EntityCardRef::None])] {
+        let mut g = Game::new();
+        g.put(40, cards::KEYMASTER_ALABASTER, owner, Zone::Play);
+        g.st().player.last_drawn_card = Some(YETI.into());
+        assert_eq!(g.products("TRIGGER", 40, 0, 1), want);
+    }
+}
+
+#[test]
+fn spells_cast_around_sivara_are_kept_up_to_three() {
+    let mut g = Game::new();
+    g.put(40, cards::COMMANDER_SIVARA, 1, Zone::Hand);
+    g.put(41, db::CS2_029, 1, Zone::Play);
+    g.put(42, YETI, 1, Zone::Play);
+    for spell in [41, 42, 41, 41, 41] {
+        g.start("PLAY", spell, 0);
+        g.start("TRIGGER", 40, 0);
+        g.end();
+        g.end();
+    }
+    // 随从不算，满三张不再记。
+    assert_eq!(g.e(40).info.stored_cards, stored(&[db::CS2_029; 3]));
+}
+
+#[test]
+fn shattered_cards_are_predicted_for_their_owner() {
+    for (block, card, owner, n, first) in [
+        (
+            "TRIGGER",
+            cards::CTHUN_THE_SHATTERED,
+            2,
+            4,
+            cards::EYE_OF_CTHUN,
+        ),
+        (
+            "TRIGGER",
+            cards::DRAGON_SOUL_SHATTERED,
+            1,
+            6,
+            cards::BLACK_ASPECT_ESSENCE,
+        ),
+        ("POWER", cards::LATORVIUS, 2, 9, cards::BARNABUS),
+    ] {
+        let mut g = Game::new();
+        g.put(40, card, owner, Zone::Play);
+        g.start(block, 40, 0);
+        g.end();
+        let side = if owner == 1 {
+            Side::Player
+        } else {
+            Side::Opponent
+        };
+        let got = g.predicted(side);
+        assert_eq!((got.len(), got[0]), (n, Some(first)));
+        assert!(g.engine.state.side(side).predicted_cards[0].is_created);
+        assert!(g.predicted(side.other()).is_empty());
+    }
+}
+
+#[test]
+fn hemet_removes_cheap_predictions() {
+    let mut g = Game::new();
+    for c in [db::CS2_029, YETI] {
+        crate::player_events::predict_unique(g.st(), Side::Opponent, c.into(), false);
+    }
+    // 叶克、火球都是 4 费，留下；幸运币 0 费，去掉。
+    crate::player_events::predict_unique(g.st(), Side::Opponent, cards::THE_COIN.into(), false);
+    g.put(40, cards::HEMET_JUNGLE_HUNTER, 2, Zone::Play);
+    g.start("POWER", 40, 0);
+    g.end();
+    assert_eq!(g.predicted(Side::Opponent), [Some(db::CS2_029), Some(YETI)]);
+}
+
+#[test]
+fn astral_vigilant_copies_the_last_draenei_with_keywords() {
+    let mut g = Game::new();
+    let d = hs_carddb::db();
+    let is_draenei = |c: &hs_carddb::Card| c.races().any(|r| r == Race::Draenei);
+    let all = || (0..d.len() as u32).map(CardIdx);
+    let plain = all()
+        .find(|&c| is_draenei(&d.card(c)) && d.card(c).mechanics().next().is_none())
+        .unwrap();
+    let keyword = all()
+        .find(|&c| is_draenei(&d.card(c)) && d.card(c).mechanics().next().is_some())
+        .unwrap();
+    for (id, card) in [(41, keyword), (42, plain), (43, YETI)] {
+        g.put(id, card, 2, Zone::Graveyard);
+        g.st().opponent.cards_played_this_match.push(id);
+    }
+    g.put(40, cards::ASTRAL_VIGILANT, 1, Zone::Play);
+    assert_eq!(g.products("POWER", 40, 0, 1), known(&[keyword]));
+}
+
+// ---- 快照、复制品 ----
+
+#[test]
+fn fizzle_snapshot_of_the_opponents_hand_fills_in_later() {
+    let mut g = Game::new();
+    g.put(40, cards::PHOTOGRAPHER_FIZZLE, 2, Zone::Play);
+    g.hidden(41, 2, Zone::Hand);
+    g.put(42, YETI, 2, Zone::Hand);
+    g.set(41, GameTag::ZonePosition, 2);
+    g.set(42, GameTag::ZonePosition, 1);
+    g.hidden(50, 2, Zone::Deck);
+    g.start("POWER", 40, 0);
+    g.show(50, cards::FIZZLES_SNAPSHOT);
+    g.end();
+    let want = [StoredCard::Card(YETI.into()), StoredCard::Entity(41)];
+    assert_eq!(g.e(50).info.stored_cards, want);
+    assert_eq!(g.e(50).info.guessed_card_state, GuessedCardState::Guessed);
+
+    // 41 号后来公开，快照里那一格随之补上。
+    g.show(41, db::CS2_029);
+    assert_eq!(g.e(50).info.stored_cards, stored(&[YETI, db::CS2_029]));
+    assert_eq!(g.products("POWER", 50, 0, 2), known(&[YETI, db::CS2_029]));
+}
+
+#[test]
+fn fizzle_snapshot_of_our_hand_is_known_at_once() {
+    let mut g = Game::new();
+    g.put(40, cards::PHOTOGRAPHER_FIZZLE, 1, Zone::Play);
+    g.put(41, YETI, 1, Zone::Hand);
+    g.hidden(50, 1, Zone::Deck);
+    g.start("POWER", 40, 0);
+    g.show(50, cards::FIZZLES_SNAPSHOT);
+    g.end();
+    assert_eq!(g.e(50).info.stored_cards, stored(&[YETI]));
+}
+
+#[test]
+fn repackaged_box_holds_the_board() {
+    let mut g = Game::new();
+    g.put(40, cards::REPACKAGE, 2, Zone::Play);
+    g.st().hooks.minions_in_play = vec![(YETI.into(), 1), (db::CS2_231.into(), 2)];
+    g.hidden(50, 2, Zone::Deck);
+    g.start("POWER", 40, 0);
+    g.show(50, cards::REPACKAGED_BOX);
+    g.end();
+    assert_eq!(g.e(50).info.stored_cards, stored(&[YETI, db::CS2_231]));
+    assert_eq!(g.products("POWER", 50, 0, 2), known(&[YETI, db::CS2_231]));
+}
+
+#[test]
+fn triangulate_copies_carry_extra_state() {
+    let mut g = Game::new();
+    g.put(40, cards::TRIANGULATE, 1, Zone::Play);
+    g.hidden(41, 1, Zone::Setaside);
+    g.st().entities.get_mut(41).unwrap().info.cost_reduction = 2;
+    g.start("POWER", 40, 0);
+    g.show(41, YETI);
+    for id in 50..54 {
+        g.create(id, 1, "DECK");
+    }
+    g.end();
+    for id in 50..53 {
+        assert_eq!(g.card(id), Some(YETI));
+        assert_eq!(g.e(id).info.cost_reduction, 2);
+    }
+    assert_eq!(g.card(53), None);
+}
+
+#[test]
+fn opponents_triangulate_links_the_copies() {
+    let mut g = Game::new();
+    g.put(40, cards::TRIANGULATE, 2, Zone::Play);
+    g.hidden(41, 2, Zone::Setaside);
+    g.hidden(30, 2, Zone::Deck);
+    g.start("POWER", 40, 0);
+    g.show(41, YETI);
+    assert!(g.engine.state.hooks.triangulate_played);
+    let linked = GameTag::LinkedEntity.to_u32();
+    g.lines(&[format!("        tag={linked} value=30")]);
+    for id in 50..53 {
+        g.create(id, 2, "DECK");
+    }
+    g.end();
+    assert!(!g.engine.state.hooks.triangulate_played);
+    for id in 50..53 {
+        assert_eq!((g.card(id), g.e(id).info.copy_of), (None, Some(30)));
+    }
+    // 原件公开，三张复制品一起认出来。
+    g.show(30, YETI);
+    for id in 50..53 {
+        assert_eq!(g.card(id), Some(YETI));
+    }
+}
+
+#[test]
+fn hand_filling_copies_track_the_rightmost_card() {
+    // 托林的酒杯：每张都复制最右边那张。
+    let mut g = Game::new();
+    g.put(40, cards::TOLINS_GOBLET_TOKEN, 2, Zone::Play);
+    g.hidden(41, 2, Zone::Hand);
+    g.hidden(42, 2, Zone::Hand);
+    g.set(41, GameTag::ZonePosition, 1);
+    g.set(42, GameTag::ZonePosition, 2);
+    g.start("POWER", 40, 0);
+    g.create(50, 2, "HAND");
+    g.end();
+    assert_eq!(g.e(50).info.copy_of, Some(42));
+
+    // 无底玩具箱：施法特效行先到，随后建的那张是复制品。
+    let mut g = Game::new();
+    g.put(40, cards::BOTTOMLESS_TOY_CHEST, 2, Zone::Play);
+    g.hidden(41, 2, Zone::Hand);
+    g.start("POWER", 40, 0);
+    g.lines(&["    SUB_SPELL_START - SpellPrefabGUID=X:1 Source=40 TargetCount=0"]);
+    g.create(50, 2, "HAND");
+    g.end();
+    assert_eq!(g.e(50).info.copy_of, Some(41));
+}
+
+#[test]
+fn rangari_scout_copies_the_original_behind_the_discover() {
+    let mut g = Game::new();
+    g.put(40, cards::RANGARI_SCOUT, 2, Zone::Play);
+    g.hidden(41, 2, Zone::Setaside);
+    g.set(41, GameTag::CopiedFromEntityId, 30);
+    g.st().hooks.last_discover_choice = 41;
+    g.start("TRIGGER", 40, 0);
+    g.create(50, 2, "HAND");
+    g.end();
+    assert_eq!(g.e(50).info.copy_of, Some(30));
+}
+
+#[test]
+fn souleaters_scythe_remembers_three_devoured_minions() {
+    let mut g = Game::new();
+    g.put(40, cards::SOULEATERS_SCYTHE, 1, Zone::Deck);
+    for id in 41..46 {
+        g.hidden(id, 1, Zone::Deck);
+    }
+    g.start("TRIGGER", 40, 0);
+    g.show(41, db::CS2_029);
+    for id in 42..46 {
+        g.show(id, YETI);
+    }
+    g.end();
+    assert_eq!(g.e(40).info.stored_cards, stored(&[YETI; 3]));
+}
+
+// ---- 锻造、准备（移植自 `HdtPortTests.swift:130-215`）----
+
+/// 手里一张已锻造的牌（40），它预建的抉择选项（81）在 SETASIDE 里被公开。
+fn forge(controller: i64, forged: bool, block: &str) -> Game {
+    let mut g = Game::new();
+    g.hidden(40, controller, Zone::Hand);
+    g.st().entities.get_mut(40).unwrap().info.forged = forged;
+    g.hidden(81, controller, Zone::Setaside);
+    g.start(block, 40, 0);
+    g.start("POWER", 40, 0);
+    g.show(81, YETI);
+    g
+}
+
+#[test]
+fn opponent_forge_hides_the_revealed_option() {
+    let g = forge(2, true, "DECK_ACTION");
+    assert_eq!(g.card(81), Some(YETI));
+    assert!(g.e(81).info.hidden, "会泄露手里锻造的是哪张");
+    assert!(!forge(1, true, "DECK_ACTION").e(81).info.hidden, "我方的");
+    assert!(!forge(2, true, "PLAY").e(81).info.hidden, "不是牌库操作");
+    assert!(!forge(2, false, "DECK_ACTION").e(81).info.hidden, "没锻造");
+}
+
+#[test]
+fn prepared_cards_get_cheaper_each_time() {
+    let mut g = Game::new();
+    g.hidden(40, 2, Zone::Hand);
+    g.st().entities.get_mut(40).unwrap().info.hidden = true;
+    g.tag(40, GameTag::PrepareRevealed, 1);
+    assert_eq!(g.e(40).info.prepared, 2);
+    g.tag(40, GameTag::PrepareRevealed, 2);
+    assert_eq!((g.e(40).info.prepared, g.e(40).info.cost_reduction), (3, 5));
+    assert_eq!(g.e(40).card_mark(), CardMark::Prepared);
+}
+
+// ---- 附加信息（移植自 `AssembledHalvesTests.swift`）----
+
+#[test]
+fn assembled_halves_follow_the_tags() {
+    let mut g = Game::new();
+    g.put(40, db::CORE_CFM_753, 1, Zone::Hand);
+    let (first, second) = (
+        GameTag::CraftableFirstHalfDbid,
+        GameTag::CraftableSecondHalfDbid,
+    );
+    let halves = |a, b| ExtraInfo::Assembled {
+        first_half_dbf_id: DbfId(a),
+        second_half_dbf_id: DbfId(b),
+    };
+    for (a, b, want) in [
+        (0, 0, ExtraInfo::None),
+        // 1 表示还在待选界面上，不是成品。
+        (1, 0, ExtraInfo::None),
+        (0, 1, ExtraInfo::None),
+        (11, 22, halves(11, 22)),
+        // 缺一半 = 保留自己那一半，不等于没拼过。
+        (0, 349, halves(0, 349)),
+    ] {
+        g.tag(40, first, a);
+        g.tag(40, second, b);
+        assert_eq!(g.e(40).extra_info(), want, "{a} {b}");
+    }
+    let counter = ExtraInfo::Incindius {
+        turn_played: 1,
+        counter: 1,
+    };
+    g.st().entities.get_mut(40).unwrap().info.stored_extra_info = counter;
+    assert_eq!(g.e(40).extra_info(), counter, "存着的优先");
+}
+
+// ---- 回合与减费 ----
+
+#[test]
+fn thaurissan_discounts_the_opponents_hand_at_turn_end() {
+    let mut g = Game::new();
+    g.put(40, cards::EMPEROR_THAURISSAN, 2, Zone::Play);
+    g.put(41, cards::EMPEROR_THAURISSAN_WONDERS, 2, Zone::Play);
+    g.put(42, cards::EMPEROR_THAURISSAN, 2, Zone::Play);
+    g.set(42, GameTag::Silenced, 1);
+    g.hidden(50, 2, Zone::Hand);
+    g.put(51, YETI, 1, Zone::Hand);
+    let turn = |is_player| PlayerTurn { is_player, turn: 4 };
+    turn_hooks::handle_turn_start(g.st(), turn(false));
+    assert_eq!(g.e(50).info.cost_reduction, 0, "我方回合结束不触发");
+    turn_hooks::handle_turn_start(g.st(), turn(true));
+    assert_eq!(g.e(50).info.cost_reduction, 2, "被沉默的不算");
+    assert_eq!(g.e(51).info.cost_reduction, 0);
+
+    g.put(43, cards::WIZENED_TRUTHSEEKER, 1, Zone::Play);
+    g.start("POWER", 43, 0);
+    g.end();
+    assert_eq!(g.e(50).info.cost_reduction, 0);
+}
+
+#[test]
+fn incindius_upgrades_every_eruption_in_the_deck() {
+    let mut g = Game::new();
+    g.put(40, cards::INCINDIUS, 1, Zone::Play);
+    g.put(50, cards::INCINDIUS_ERUPTION, 1, Zone::Deck);
+    g.put(51, cards::INCINDIUS_ERUPTION, 2, Zone::Deck);
+    for turn in [5, 6] {
+        let t = PlayerTurn {
+            is_player: false,
+            turn,
+        };
+        turn_hooks::handle_turn_start(g.st(), t);
+    }
+    let want = ExtraInfo::Incindius {
+        turn_played: 4,
+        counter: 2,
+    };
+    assert_eq!(g.e(50).extra_info(), want);
+    assert_eq!(g.e(51).extra_info(), ExtraInfo::None);
+}
+
+#[test]
+fn mother_discounts_by_distance() {
+    let mut g = Game::new();
+    g.put(40, cards::MOTHER, 2, Zone::Play);
+    for (id, pos) in [(50, 1), (51, 3), (52, 8)] {
+        g.hidden(id, 2, Zone::Hand);
+        g.set(id, GameTag::ZonePosition, pos);
+    }
+    g.set(40, GameTag::CardTarget, 51);
+    turn_hooks::mother(g.st(), 40);
+    let got = [50, 51, 52].map(|id| g.e(id).info.cost_reduction);
+    assert_eq!(got, [3, 5, 0]);
+}
+
+#[test]
+fn hero_power_counts_once_per_turn() {
+    let mut g = Game::new();
+    g.put(40, db::HERO_08bp, 1, Zone::Play);
+    g.set(2, GameTag::CurrentPlayer, 1);
+    for _ in 0..2 {
+        g.start("POWER", 40, 0);
+        g.end();
+    }
+    assert_eq!(g.engine.state.player.hero_power_count, 1);
+    g.lines(&["TAG_CHANGE Entity=GameEntity tag=TURN value=7 "]);
+    g.start("POWER", 40, 0);
+    g.end();
+    assert_eq!(g.engine.state.player.hero_power_count, 2);
+    assert_eq!(g.engine.state.opponent.hero_power_count, 0);
+}
+
+// ---- 牌库位置 ----
+
+/// 我方打出一张疏浚牌，看到 `ids` 三张（从牌库底往上）。
+fn dredge(g: &mut Game, outer: Option<CardIdx>) {
+    g.put(40, db::TSC_911, 1, Zone::Play);
+    g.set(40, GameTag::Dredge, 1);
+    for id in 50..53 {
+        g.hidden(id, 1, Zone::Deck);
+    }
+    if let Some(card) = outer {
+        g.put(39, card, 1, Zone::Play);
+        g.start("POWER", 39, 0);
+    }
+    g.start("POWER", 40, 0);
+    for i in 0..3 {
+        let id = 60 + i;
+        g.create_known(id, "CS2_182", 1, "SETASIDE");
+        g.tag(id, GameTag::Creator, 40);
+        g.tag(id, GameTag::LinkedEntity, i64::from(50 + i));
+        g.tag(id, GameTag::CopiedFromEntityId, i64::from(50 + i));
+    }
+}
+
+#[test]
+fn dredge_orders_the_bottom_three_and_moves_the_pick_to_the_top() {
+    let mut g = Game::new();
+    dredge(&mut g, None);
+    let index = |g: &Game| [50, 51, 52].map(|id| g.e(id).info.deck_index);
+    assert_eq!(index(&g), [-3, -2, -1]);
+    g.show(51, YETI);
+    g.end();
+    assert_eq!(index(&g), [-3, 4, -1]);
+
+    // 洗牌后位置作废。
+    g.lines(&["SHUFFLE_DECK PlayerID=1"]);
+    assert_eq!(index(&g), [0, 0, 0]);
+}
+
+#[test]
+fn dredge_cast_by_another_card_is_not_shown() {
+    let mut g = Game::new();
+    dredge(&mut g, Some(cards::CONVOKE_THE_SPIRITS));
+    for id in 50..53 {
+        assert_eq!(g.e(id).info.deck_index, 0);
+    }
+}
+
+#[test]
+fn sphere_of_sapience_places_the_card_it_looked_at() {
+    for (chosen, want) in [(60, 1), (61, -1)] {
+        let mut g = Game::new();
+        g.put(40, cards::SPHERE_OF_SAPIENCE, 1, Zone::Play);
+        g.hidden(50, 1, Zone::Deck);
+        g.put(60, YETI, 1, Zone::Setaside);
+        g.set(60, GameTag::LinkedEntity, 50);
+        g.put(61, cards::A_NEW_FATE, 1, Zone::Setaside);
+        g.st().hooks.player_ids_by_name = vec![("Me#1".into(), 1), ("Opp#2".into(), 2)];
+        let (source, a, b) = (g.bracket(40), g.bracket(60), g.bracket(61));
+        let picked = g.bracket(chosen);
+        let choices = format!("{T}GameState.DebugPrintEntityChoices() - ");
+        let done = format!("{T}GameState.DebugPrintEntitiesChosen() - ");
+        g.raw(&format!(
+            "{choices}id=3 Player=Me#1 TaskList=9 ChoiceType=GENERAL CountMin=1 CountMax=1\n\
+             {choices}  Source={source}\n\
+             {choices}  Entities[0]={a}\n\
+             {choices}  Entities[1]={b}\n\
+             {done}id=3 Player=Me#1 EntitiesCount=1\n\
+             {done}  Entities[0]={picked}\n"
+        ));
+        g.lines(&["TAG_CHANGE Entity=GameEntity tag=TURN value=7 "]);
+        assert_eq!(g.e(50).info.deck_index, want);
+    }
+}
+
+// ---- 不该泄露 / 该认出来的牌 ----
+
+#[test]
+fn copies_tell_us_what_the_opponents_card_is() {
+    let mut g = Game::new();
+    g.put(40, db::CS2_029, 1, Zone::Play);
+    g.hidden(50, 2, Zone::Hand);
+    g.start("POWER", 40, 0);
+    g.put(60, YETI, 1, Zone::Setaside);
+    g.tag(60, GameTag::CopiedFromEntityId, 50);
+    g.end();
+    assert_eq!(g.card(50), Some(YETI));
+
+    // 似曾相识只说明“对手牌组里有这张”，不能认到那张手牌上。
+    let mut g = Game::new();
+    g.put(40, cards::DEJA_VU, 1, Zone::Play);
+    g.hidden(50, 2, Zone::Hand);
+    g.start("POWER", 40, 0);
+    g.put(60, YETI, 1, Zone::Setaside);
+    g.tag(60, GameTag::CopiedFromEntityId, 50);
+    g.end();
+    assert_eq!(g.card(50), None);
+    assert_eq!(g.predicted(Side::Opponent), [Some(YETI)]);
+}
+
+#[test]
+fn eyes_in_the_sky_reveals_the_linked_card() {
+    let mut g = Game::new();
+    g.put(40, cards::EYES_IN_THE_SKY, 1, Zone::Play);
+    g.hidden(50, 2, Zone::Hand);
+    g.put(60, YETI, 1, Zone::Setaside);
+    g.start("POWER", 40, 0);
+    g.tag(60, GameTag::LinkedEntity, 50);
+    g.end();
+    assert_eq!(g.card(50), Some(YETI));
+    assert_eq!(g.e(50).info.guessed_card_state, GuessedCardState::Guessed);
+}
+
+#[test]
+fn chameleos_predicts_the_card_it_became() {
+    let mut g = Game::new();
+    g.put(40, cards::CHAMELEOS, 1, Zone::Hand);
+    g.set(40, GameTag::Shifting, 1);
+    g.start("TRIGGER", 40, 0);
+    // 与旧版一致：上一次变形留下的 `TRANSFORMED_FROM_CARD` 在，才认得出是它。
+    g.set(40, GameTag::TransformedFromCard, cards::CHAMELEOS_DBF_ID);
+    let line = format!(
+        "    CHANGE_ENTITY - Updating Entity={} CardID=CS2_182",
+        g.bracket(40)
+    );
+    g.lines(&[line]);
+    g.end();
+    assert_eq!(g.predicted(Side::Opponent), [Some(YETI)]);
+}
+
+#[test]
+fn whizbang_is_noticed_from_the_deck_tag() {
+    let mut g = Game::new();
+    g.tag(3, GameTag::WhizbangDeckId, 12);
+    let st = &g.engine.state;
+    assert!(st.opponent.is_playing_whizbang && !st.player.is_playing_whizbang);
+
+    let mut g = Game::new();
+    g.hidden(40, 2, Zone::Deck);
+    g.show(40, cards::SPLENDIFEROUS_WHIZBANG);
+    assert!(g.engine.state.opponent.is_playing_whizbang);
+}
+
+// ---- 打出之后的累计 ----
+
+#[test]
+fn scenic_vista_remembers_later_spells() {
+    let mut g = Game::new();
+    g.put(40, cards::SCENIC_VISTA, 1, Zone::Play);
+    g.put(50, db::CS2_029, 1, Zone::Hand);
+    g.put(51, YETI, 1, Zone::Hand);
+    for id in [50, 51] {
+        g.start("PLAY", id, 0);
+        g.tag(id, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+        g.end();
+    }
+    assert_eq!(g.e(40).info.stored_cards, stored(&[db::CS2_029]));
+    assert_eq!(g.engine.state.player.spells_played, [50]);
+    assert_eq!(g.engine.state.player.cards_played_this_match, [50, 51]);
+}
+
+#[test]
+fn abyssal_curses_grow_for_the_other_side() {
+    let mut g = Game::new();
+    g.put(40, cards::DRAGGED_BELOW, 1, Zone::Play);
+    g.start("POWER", 40, 0);
+    g.end();
+    assert_eq!(g.engine.state.opponent.abyssal_curse, 1);
+    g.put(60, EntityCardRef::None, 2, Zone::Hand);
+    g.set(60, GameTag::Creator, 40);
+    g.set(60, GameTag::TagScriptDataNum1, 4);
+    g.start("POWER", 40, 0);
+    g.end();
+    assert_eq!(g.engine.state.opponent.abyssal_curse, 4);
+    assert_eq!(g.engine.state.player.abyssal_curse, 0);
+}
+
+#[test]
+fn starship_launch_is_recorded_once_with_its_pieces() {
+    let mut g = Game::new();
+    let ship = cards::STARSHIPS[0];
+    g.put(40, ship, 1, Zone::Play);
+    g.put(50, YETI, 1, Zone::Graveyard);
+    g.put(51, db::CS2_231, 1, Zone::Graveyard);
+    for id in [50, 51] {
+        g.tag(id, GameTag::ParentCard, 40);
+    }
+    g.start("POWER", 40, 0);
+    for id in [50, 51] {
+        g.tag(id, GameTag::ParentCard, 0);
+    }
+    g.end();
+    let want = known(&[ship, YETI, db::CS2_231]);
+    assert_eq!(g.engine.state.player.launched_starships, want);
+}
+
+// ---- 手牌标记 ----
+
+#[test]
+fn routine_draws_do_not_mark_the_card() {
+    for (listed, want) in [(false, CardMark::DrawnByEntity), (true, CardMark::None)] {
+        let mut g = Game::new();
+        let source = db::EX1_164;
+        if listed {
+            let list = [DbfId(1), hs_carddb::db().card(source).dbf_id()];
+            g.engine.step(InputEvent::DrawSourceBlacklist(&list));
+        }
+        g.put(40, source, 2, Zone::Play);
+        g.hidden(50, 2, Zone::Deck);
+        g.start("POWER", 40, 0);
+        g.tag(50, GameTag::Zone, i64::from(Zone::Hand.to_u32()));
+        g.end();
+        let hand = views::opponent_hand(&g.engine.state);
+        assert_eq!((hand[0].id, hand[0].mark), (50, want));
+    }
+}
+
+#[test]
+fn history_targets_are_public() {
+    for meta in ["HISTORY_TARGET", "HISTORY_TARGET_DONT_DUPLICATE_UNTIL_END"] {
+        let mut g = Game::new();
+        g.put(40, YETI, 2, Zone::Hand);
+        g.st().entities.get_mut(40).unwrap().info.hidden = true;
+        let info = format!("                Info[0] = {}", g.bracket(40));
+        g.lines(&[
+            format!("    META_DATA - Meta={meta} Data=0 InfoCount=1"),
+            info,
+        ]);
+        assert!(!g.e(40).info.hidden, "{meta}");
+    }
+}

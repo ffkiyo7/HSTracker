@@ -1,0 +1,403 @@
+# 旧版远程配置 `config.json` 的 `draw_card_blacklist` 快照：由这些牌抽上来的手牌不标“由某牌抽到”。
+# 取自本机旧 app 缓存的响应（2026-12-06 01:35，Oracle 语料当天早上导出），只供对账使用。
+# 格式：dbfId<空格>英文名。
+95 Nourish
+233 Naturalize
+250 Hammer of Wrath
+251 Loot Hoarder
+284 Novice Engineer
+300 Life Tap
+308 Gnomish Inventor
+400 Battle Rage
+513 Mana Tide Totem
+555 Arcane Intellect
+573 Shiv
+591 Power Word: Shield
+594 Lay on Hands
+613 Power Word: Shield
+630 Sprint
+667 Fan of Knives
+679 Divine Favor
+749 Bloodmage Thalnos
+811 Cult Master
+823 Starfire
+825 Azure Drake
+836 Wrath
+896 Flare
+912 Harrison Jones
+920 Ancient of Lore
+932 Gadgetzan Auctioneer
+1016 Coldlight Oracle
+1023 Shield Block
+1026 Commanding Shout
+1074 Slam
+1092 Mortal Coil
+1147 Nat Pagle
+1241 Starving Buzzard
+1366 Mass Dispel
+1373 Blessing of Wisdom
+1650 Northshire Cleric
+1659 Acolyte of Pain
+1913 Dancing Swords
+2008 Siltfin Spiritwalker
+2062 Jeeves
+2221 Burrowing Mine
+2225 Grove Tender
+2260 Quick Shot
+2274 Solemn Vigil
+2514 Ancestral Knowledge
+2744 Soul Tap
+2847 Nerubian Ambush!
+9082 Ancient Curse
+38337 Mark of Y'Shaarj
+38447 Darkshire Librarian
+38770 DOOM!
+38961 Polluted Hoarder
+39046 Nat, the Darkfisher
+39433 Runic Egg
+39468 Purify
+39740 Malchezaar's Imp
+40337 Wind-up Burglebot
+40607 Genzo, the Shark
+40617 Fight Promoter
+42013 Carnassa's Brood
+42759 Ultimate Infestation
+42836 Coldwraith
+43122 Kobold Librarian
+43294 Branching Paths
+43373 Potion of Heroism
+43426 Aluneth
+45698 Remorseless Winter
+45870 Spider Ambush!
+46545 Scroll of Wonder
+46594 Remorseless Winter
+47423 Ferocious Howl
+47438 Bonfire Elemental
+47788 Life Tap
+47982 Stargazer Luna
+48286 Forest Guide
+48487 Myra's Unstable Element
+48692 Research Project
+48752 Bomb
+48832 Hidden Wisdom
+49066 Ticket Scalper
+49944 Spirit of the Raptor
+50028 Flash of Light
+50084 Pyromaniac
+50411 Arena Treasure Chest
+51468 Soul Tap
+51837 Life Tap
+51838 Soul Tap
+52255 Icicle
+52289 Spellbook Binder
+52709 Felhound Portal
+52931 Soup Vendor
+53545 Crystal Merchant
+53947 Questing Explorer
+53979 Overflow
+54147 Octosari
+54890 Veiled Worshipper
+54896 Valdris Felgorge
+55036 Aeroponics
+55052 Breath of Dreams
+55101 Candle Breath
+55399 Big Ol' Whelp
+55778 Dream Portal
+56057 Rising Winds
+56091 Skyvateer
+56093 Shadow Sculptor
+56141 Rising Winds
+56501 Hand of Gul'dan
+56526 Dirty Tricks
+56527 Greyheart Sage
+56791 Chaos Strike
+56873 Feast of Souls
+57546 Hand of A'dal
+57764 Life Tap
+58170 Crimson Sigil Runner
+58452 Consume Magic
+58453 Spectral Sight
+59259 Manafeeder Panthara
+59590 Voracious Reader
+59614 Twilight Runner
+59639 Cram Session
+59723 Soul Fragment
+60153 Glide
+61462 Faire Arborist
+61585 Rigged Faire Game
+61589 Sayge, Seer of Darkmoon
+61591 Tickets
+61622 Prize Vendor
+61954 Sparkjoy Cheat
+61971 Backfire
+62049 Safety Inspector
+62498 Crimson Clergy
+62888 Field Contact
+62889 Silverleaf Poison
+63118 Outrider's Axe
+63701 Stonemaul Anchorman
+64015 Bleed
+64372 Peasant
+64385 Composting
+64686 Life Tap
+64687 Soul Tap
+64728 Cornelius Roame
+64851 Acorn
+65608 Need for Greed
+65694 Golem Parts
+65704 Multicaster
+66935 Life Tap
+66936 Soul Tap
+66953 Wildheart Guff
+67760 Dreadlich Tamsin
+67932 Windchill
+68205 Novice Engineer
+68214 Gnomish Inventor
+68262 Razorglaive Sentinel
+68304 Power Word: Shield
+68321 Arcane Intellect
+68353 Sprint
+68367 Hammer of Wrath
+68391 Gnomish Inventor
+68416 Starving Buzzard
+68436 Novice Engineer
+68444 Fan of Knives
+68446 Starfire
+68458 Shiv
+68459 Mortal Coil
+68479 Shield Block
+68535 Northshire Cleric
+69500 Arcane Intellect
+69526 Sprint
+69553 Mortal Coil
+69558 Chaos Strike
+69590 Feast of Souls
+69594 Nourish
+69631 Mana Tide Totem
+69638 Slam
+69655 Bloodmage Thalnos
+69664 Gadgetzan Auctioneer
+69665 Loot Hoarder
+69683 Crimson Sigil Runner
+69684 Spectral Sight
+69691 Quick Shot
+69809 Acolyte of Pain
+69813 Bloodmage Thalnos
+69830 Coldlight Oracle
+69844 Gadgetzan Auctioneer
+69845 Loot Hoarder
+69865 Wrath
+69869 Naturalize
+69871 Nourish
+69907 Azure Drake
+69932 Divine Favor
+69934 Lay on Hands
+69937 Blessing of Wisdom
+69945 Slam
+69946 Battle Rage
+69969 Flare
+69973 Nat Pagle
+69974 Harrison Jones
+69987 Fel Rift
+70026 Gift of the Naaru
+70032 Mana Tide Totem
+70041 Cult Master
+70063 Mass Dispel
+70077 Ancient of Lore
+70094 Commanding Shout
+71228 Whelp Bonker
+71231 Furious Howl
+71255 Fragment of Mi'da
+71291 Agony
+72484 Handmaiden
+72504 Selfish Shellfish
+72583 Treasure Guard
+72587 Forged in Flame
+72929 Gifts of Azshara
+73427 Myrmidon
+73471 Miracle Growth
+76276 Northshire Cleric
+76288 Wrath
+76291 Ancient of Lore
+76302 Shield Block
+76306 Flash of Light
+76316 Acolyte of Pain
+76324 Azure Drake
+77055 Impending Catastrophe
+77148 Double Cross
+78123 Magnifying Glaive
+78125 Kryxis the Voracious
+78345 Vampiric Blood
+79549 Sightless Magistrate
+79569 Defrost
+79581 Crooked Cook
+79748 Dew Process
+79932 Famished Fool
+79933 Famished Fool
+80089 Acolyte of Death
+80647 Chillfallen Baron
+80648 Remorseless Winter
+82310 Cathedral of Atonement
+84007 Conjured Arrow
+84586 Grave Digging
+84623 Light of the Phoenix
+86209 Ghostly Strike
+86229 Framed
+86508 Life from Death
+86509 Life from Death
+86533 Pyromaniac
+86538 Darkshire Librarian
+86692 Hookfist-3000
+87267 Grain Crate
+89147 Crimson Clergy
+90532 Glaivetar
+90586 Mic Drop
+90698 Jitterbug
+92340 Roaring Applause
+93725 Life Tap
+93726 Soul Tap
+94225 Spread the Word
+95630 Grimtotem Buzzkill
+95674 Coldwraith
+95772 Ultimate Infestation
+96322 Cathedral of Atonement
+96671 Eonar, the Life-Binder
+96707 Spontaneous Growth
+97132 Wisdom of Norgannon
+97215 Gear Shift
+97354 Flash of Lightning
+97474 Thorim, Stormlord
+97529 Frost Tyrant
+97571 Saronite Tol'vir
+97627 Frost Lotus Seedling
+97628 Frost Lotus Blossom
+97697 Stoneskin Armorer
+97867 Soul Tap
+98097 Unchained Gladiator
+98468 Weight of the World
+98471 Weight of the World
+100727 Vampiric Blood
+100729 Chillfallen Baron
+100795 Defrost
+100802 Remorseless Winter
+100935 Triple Sevens
+100984 Astral Serpent
+101075 Meddlesome Servant
+101660 Sigil of Time
+101924 Blood Plague
+101927 Unholy Plague
+101928 Frost Plague
+101966 Gold Panner
+102028 T.N.T.
+102170 Gaslight Gatekeeper
+102172 Needlerock Totem
+102195 Stargazer Luna
+102197 Hand of A'dal
+102246 Ancestral Knowledge
+102254 Quick Pick
+102435 Elementium Geode
+102537 Invigorate
+102575 Lay on Hands
+102646 Chamber of Viscidus
+102732 Shale Spider
+102745 Fan of Knives
+102790 Hammer of Wrath
+102799 Nostalgic Gnome
+102800 Nostalgic Gnome
+102903 Furnace Fuel
+103164 Toy Boat
+103831 Life Tap
+103832 Soul Tap
+104518 Lesser Opal Spellstone
+104966 Opal Spellstone
+104967 Greater Opal Spellstone
+105142 Dubious Purchase
+105489 Workshop Janitor
+105539 Mass Production
+105813 Sleep Under the Stars
+105854 Slippery Slope
+106364 Eruption
+106559 Acolyte of Pain
+106591 Paraglide
+106621 Parachute
+107796 Eat! The! Imp!
+107933 Package Dealer
+108387 Life Tap
+108388 Soul Tap
+108617 Overgrown Beanstalk
+110716 Life Tap
+110717 Soul Tap
+110737 Asteroid
+110753 Vacation Planning
+110902 Captain's Log
+111318 Acolyte of Death
+111327 Vampiric Blood
+111415 Braingill
+111474 Coldlight Oracle
+111892 Soul Tap
+111996 Cat Constellation
+113190 Defrost
+114012 Divination
+114070 Emerald Portal
+114187 Life Tap
+114188 Soul Tap
+114632 Ursine Maul
+114654 Grim Harvest
+114966 Sanguine Infestation
+115184 Illusion
+115612 Twisted Webweaver
+115631 Amirdrassil
+115635 Smoldering Grove
+115648 Petal Picker
+115753 Conflagrate
+117302 Ancient of Yore
+117317 Gravedawn Sunbloom
+117622 Cryosleep
+118484 Crystal Tusk
+118712 Panther Mask
+119563 Tortollan Ninja
+119649 Temporal Construct
+119815 King Llane
+120142 Fleeing Ur'zul
+120165 Fleeing Incubus
+120167 Fleeing Wrathguard
+120429 Prize Vendor
+120437 Primordial Overseer
+120448 Nascent Bolt
+120483 Shred of Time
+120574 Hookfist-3000
+120786 Power Word: Shield
+120788 Arrow Retriever
+120828 For Glory!
+121058 Remnant of Rage
+121064 Press the Advantage
+121168 Eternal Toil
+121189 Fragment of Nothing
+122637 Sheltered Survivor
+122712 Shrine of Twilight
+122770 Broxigar's Last Stand
+122779 Mend
+122999 Muradin's Last Stand
+123481 Heartroot Stones
+123486 Tame Pet
+125643 Escape Artist
+125988 Blackpaw's Whip
+126210 Black Market Auctioneer
+126225 Spider Rider
+126260 Sawbones
+126410 Frostshatter
+126411 Frostshatter Elemental
+126421 Tripped Beast Tripwire
+126424 Tripped Arcane Tripwire
+126477 The Unseen Atlas
+126895 Shiv
+127014 Land Ho!
+127024 Imp-formant
+127054 SI:7 Supplier
+127055 Disguised Operator
+127174 Found Gear!
+127322 P1CK-P0K3T
+127410 Consumption
+127698 Snoot Hoarder
+129675 Blight
+132838 Crate of Contraband
