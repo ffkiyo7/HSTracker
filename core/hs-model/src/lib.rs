@@ -1,29 +1,35 @@
-//! 阶段 2 用到的纯领域类型（T2-03、T2-06），不含状态机逻辑。
+//! 阶段 2 用到的领域类型（T2-03、T2-06），不含状态机逻辑。
 //!
 //! - 实体与玩家：[`EntityId`]、[`PlayerId`]；
 //! - 日志枚举：[`Zone`]、[`Step`]、[`PlayState`]、[`Mulligan`]、[`State`]、[`TagClass`] 由
 //!   `xtask sync-cards` 从旧版 Swift 枚举生成（`generated/log_enums.rs`），`GameTag` / `CardType`
 //!   等卡库枚举与 [`CardIdx`] / [`DbfId`] 从 `hs-carddb` 重导出；
 //! - 时间轴：[`LogTime`]；行定位：[`LineRef`] / [`SourceFile`]；同名卡分行：[`ExtraInfo`]；
-//! - 实体的卡引用：[`EntityCardRef`] / [`FakeCardSpec`]；手牌标记：[`CardMark`]（T2-06）。
+//! - 实体的卡引用：[`EntityCardRef`] / [`FakeCardSpec`]；手牌标记：[`CardMark`]（T2-06）；
+//! - 对局数据：[`Entity`] / [`EntityInfo`] / [`EntityArena`] / [`PlayerState`]（12-12 拍板方案 C），只带
+//!   简单读写方法；总装的 `GameState` 与解析器内部机件留在 `hs-engine`。
 //!
-//! `Entity`、`GameState` 的完整定义归 T2-05。零 serde、零 `unsafe`。
+//! 零 serde、零 `unsafe`。
 
 mod card_mark;
+mod entity;
 mod extra_info;
 mod fake_card;
 mod line;
+mod player;
 #[rustfmt::skip]
 #[path = "generated/log_enums.rs"]
 mod log_enums;
 mod time;
 
 pub use card_mark::{CardMark, CardMarkInputs};
+pub use entity::{Entity, EntityArena, EntityInfo, GuessedCardState, StoredCard};
 pub use extra_info::ExtraInfo;
 pub use fake_card::{EntityCardRef, FakeCardSpec};
 pub use hs_carddb::{CardIdx, CardType, DbfId, GameTag, Rarity};
 pub use line::{LineRef, SourceFile};
 pub use log_enums::{Mulligan, PlayState, State, Step, TagClass, Zone};
+pub use player::{GameResult, GodfreyCard, Mode, PlayerState, PredictedCard, Side};
 pub use time::LogTime;
 
 /// 本 crate 名，供冒烟测试与依赖链自检使用。

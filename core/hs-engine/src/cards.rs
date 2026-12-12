@@ -30,10 +30,6 @@ pub(crate) const KINGS_RANSOM_TOKEN: CardIdx = db::LOOT_541t;
 pub(crate) const TRANSFER_STUDENT: CardIdx = db::SCH_199;
 /// `CardIds.NonCollectible.Neutral.TheCoinBasic`
 pub(crate) const THE_COIN: CardIdx = db::GAME_005;
-/// `CardIds.Collectible.Warrior.FromTheDepths`
-pub(crate) const FROM_THE_DEPTHS: CardIdx = db::TSC_940;
-/// `CardIds.Collectible.Druid.Waveshaping`
-pub(crate) const WAVESHAPING: CardIdx = db::TIME_701;
 /// `CardIds.NonCollectible.Neutral.MarintheManager_TolinsGobletToken`
 pub(crate) const TOLINS_GOBLET_TOKEN: CardIdx = db::VAC_702t2;
 /// `CardIds.NonCollectible.Neutral.TolinsGobletHeroic`

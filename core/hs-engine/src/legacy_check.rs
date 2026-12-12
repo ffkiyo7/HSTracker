@@ -12,6 +12,8 @@ use crate::cards;
 use crate::state::DeckLocation;
 
 const CONSTANTS: &str = include_str!("cards.rs");
+/// `hs-model` 的实体方法也按名字判断几张牌。
+const MODEL_CONSTANTS: &str = include_str!("../../hs-model/src/entity.rs");
 const HOOKS: &str = include_str!("card_hooks.rs");
 
 fn legacy(path: &str) -> String {
@@ -156,18 +158,23 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
         .0
 }
 
-/// `cards.rs` 里的具名常量：旧版名字 → (Rust 名, `db::` 后的卡 id)。
-fn constants() -> BTreeMap<&'static str, (&'static str, &'static str)> {
+/// 源码里的具名常量：旧版名字 → (Rust 名, `db::` 后的卡 id)。
+fn constants(source: &'static str) -> BTreeMap<&'static str, (&'static str, &'static str)> {
     let mut out = BTreeMap::new();
     let mut path = None;
-    for line in CONSTANTS.lines() {
+    for line in source.lines() {
         if let Some(p) = line
             .strip_prefix("/// `CardIds.")
             .and_then(|l| l.strip_suffix('`'))
         {
             path = Some(p);
-        } else if let Some(rest) = line.strip_prefix("pub(crate) const ")
-            && let Some((name, value)) = rest.split_once(": CardIdx = db::")
+        } else if let Some((name, value)) = line
+            .trim_start_matches("pub(crate) ")
+            .strip_prefix("const ")
+            .and_then(|rest| {
+                rest.split_once(": CardIdx = db::")
+                    .or_else(|| rest.split_once(": CardIdx = cards::"))
+            })
         {
             let path = path.take().unwrap_or_else(|| panic!("{name} 没写旧版名字"));
             out.insert(path, (name, value.trim_end_matches(';')));
@@ -185,7 +192,7 @@ fn check_table(
     expected: usize,
     not_ported: &[&str],
 ) {
-    let constants = constants();
+    let constants = constants(CONSTANTS);
     let (mut fixed, mut missing) = (0, Vec::new());
     for case in cases(region) {
         let want = fixed_cards(ids, &case.body);
@@ -242,9 +249,11 @@ fn generated_card_tables_match_the_legacy_switch() {
 #[test]
 fn named_cards_match_the_legacy_ids() {
     let ids = Ids::load();
-    let constants = constants();
-    assert!(constants.len() > 100, "只解析到 {} 个", constants.len());
-    for (path, (name, id)) in constants {
+    let engine = constants(CONSTANTS);
+    assert!(engine.len() > 100, "只解析到 {} 个", engine.len());
+    let model = constants(MODEL_CONSTANTS);
+    assert_eq!(model.len(), 3);
+    for (path, (name, id)) in engine.into_iter().chain(model) {
         assert_eq!(ids.id(path), id, "{name}");
     }
 }
