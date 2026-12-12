@@ -217,9 +217,12 @@ fn play_spell(st: &mut GameState, side: Side, id: u32) {
         !on_friendly && target.is_some_and(|t| st.is_controlled_by_side(t, Side::Opponent));
     // 风景观赏：在场（或奥秘区）时记下之后施放的法术。
     let vistas: Vec<u32> = st
-        .side_entities(side)
+        .entities
+        .iter()
         .filter(|e| {
             e.card.is(cards::SCENIC_VISTA)
+                && !e.info.has_outstanding_tag_changes
+                && st.is_controlled_by_side(e, side)
                 && (e.is_in_zone(Zone::Play) || e.is_in_zone(Zone::Secret))
         })
         .map(|e| e.id)

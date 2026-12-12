@@ -343,11 +343,13 @@ pub(crate) fn fill_copies(st: &mut GameState, id: u32) {
     let copy_of = entity.info.copy_of;
     let own_id = i64::from(id);
     let opponent_id = st.opponent.id;
+    // 每次公开都要扫全部实体：先看便宜的条件，归属（查标签表）放最后。
     let is_opponents =
         |e: &Entity| !e.info.has_outstanding_tag_changes && e.is_controlled_by(opponent_id);
 
-    for e in st.entities.iter_mut().filter(|e| is_opponents(e)) {
+    for e in st.entities.iter_mut() {
         if e.card.is(cards::FIZZLES_SNAPSHOT)
+            && is_opponents(e)
             && let Some(slot) = e
                 .info
                 .stored_cards
@@ -357,8 +359,8 @@ pub(crate) fn fill_copies(st: &mut GameState, id: u32) {
             *slot = StoredCard::Card(card.clone());
         }
     }
-    for e in st.entities.iter_mut().filter(|e| is_opponents(e)) {
-        if e.info.copy_of == Some(own_id) {
+    for e in st.entities.iter_mut() {
+        if e.info.copy_of == Some(own_id) && is_opponents(e) {
             e.card = card.clone();
             e.info.guessed_card_state = GuessedCardState::Guessed;
         }
@@ -366,8 +368,11 @@ pub(crate) fn fill_copies(st: &mut GameState, id: u32) {
     let Some(source) = copy_of else {
         return;
     };
-    for e in st.entities.iter_mut().filter(|e| is_opponents(e)) {
-        if e.id != id && (i64::from(e.id) == source || e.info.copy_of == Some(source)) {
+    for e in st.entities.iter_mut() {
+        if e.id != id
+            && (i64::from(e.id) == source || e.info.copy_of == Some(source))
+            && is_opponents(e)
+        {
             e.card = card.clone();
             e.info.hidden = false;
             e.info.copy_of = Some(own_id);

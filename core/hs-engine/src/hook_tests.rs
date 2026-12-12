@@ -957,3 +957,176 @@ fn history_targets_are_public() {
         assert!(!g.e(40).info.hidden, "{meta}");
     }
 }
+
+// ---- 其余零散特例 ----
+
+#[test]
+fn efficient_octo_bot_and_truthseeker() {
+    let mut g = Game::new();
+    g.put(40, cards::EFFICIENT_OCTO_BOT, 2, Zone::Play);
+    g.hidden(50, 2, Zone::Hand);
+    g.start("TRIGGER", 40, 0);
+    g.end();
+    assert_eq!(g.e(50).info.cost_reduction, 1);
+
+    g.put(41, cards::ALDOR_TRUTHSEEKER, 1, Zone::Play);
+    g.put(42, cards::ALDOR_ATTENDANT, 1, Zone::Play);
+    for id in [41, 42] {
+        g.start("POWER", id, 0);
+        g.end();
+    }
+    assert_eq!(g.engine.state.player.libram_reduction, 3);
+}
+
+#[test]
+fn blackhorn_keeps_the_cards_it_shows_hidden() {
+    let mut g = Game::new();
+    g.put(40, cards::WARMASTER_BLACKHORN, 2, Zone::Play);
+    g.hidden(50, 2, Zone::Deck);
+    g.hidden(51, 2, Zone::Deck);
+    g.start("POWER", 40, 0);
+    g.show(50, YETI);
+    g.end();
+    assert!(g.e(50).info.hidden);
+    g.show(51, YETI);
+    assert!(!g.e(51).info.hidden, "块外照常公开");
+}
+
+#[test]
+fn cards_put_into_our_deck_at_a_known_end() {
+    for (source, want) in [
+        (cards::OVERPLANNER, 1),
+        (cards::KALDOREI_CULTIVATOR, -1),
+        (cards::SIR_FINLEY_SEA_GUIDE, 0),
+    ] {
+        let mut g = Game::new();
+        g.put(40, source, 1, Zone::Play);
+        g.put(50, YETI, 1, Zone::Setaside);
+        g.start("POWER", 40, 0);
+        g.tag(50, GameTag::Zone, i64::from(Zone::Deck.to_u32()));
+        g.end();
+        assert_eq!(g.e(50).info.deck_index, want, "{source:?}");
+    }
+
+    // 海巫芬利：整手牌放到牌库底。
+    let mut g = Game::new();
+    g.put(40, cards::SIR_FINLEY_SEA_GUIDE, 1, Zone::Play);
+    g.put(50, YETI, 1, Zone::Hand);
+    g.put(51, YETI, 1, Zone::Hand);
+    g.start("POWER", 40, 0);
+    for id in [50, 51] {
+        g.tag(id, GameTag::Zone, i64::from(Zone::Deck.to_u32()));
+    }
+    g.end();
+    assert_eq!([50, 51].map(|id| g.e(id).info.deck_index), [-1, -2]);
+}
+
+#[test]
+fn maestra_gives_away_a_disguised_rogue() {
+    let mut g = Game::new();
+    let disguise = hs_carddb::db().card(cards::MAESTRA_DISGUISE).dbf_id();
+    g.put(40, cards::VALEERA_SANGUINAR, 2, Zone::Setaside);
+    g.set(40, GameTag::CreatorDbid, i64::from(disguise.0));
+    g.tag(40, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+    assert_eq!(
+        g.predicted(Side::Opponent),
+        [Some(cards::MAESTRA_OF_THE_MASQUERADE)]
+    );
+    let hero = &g.engine.state.opponent.hero_card;
+    assert!(hero.is(cards::VALEERA_SANGUINAR));
+}
+
+#[test]
+fn beatrix_fills_in_the_cards_she_shuffled_before_the_mulligan() {
+    let mut g = Game::new();
+    g.put(40, cards::COMMANDER_BEATRIX, 2, Zone::Deck);
+    g.set(1, GameTag::Step, i64::from(Step::BeginFirst.to_u32()));
+    g.start("TRIGGER", 40, 0);
+    g.create(50, 2, "DECK");
+    g.create(51, 2, "DECK");
+    g.put(60, YETI, 2, Zone::Deck);
+    let info = format!("                Info[0] = {}", g.bracket(60));
+    g.lines(&[
+        "    META_DATA - Meta=HISTORY_TARGET Data=0 InfoCount=1".to_owned(),
+        info,
+    ]);
+    g.end();
+    assert_eq!([50, 51].map(|id| g.card(id)), [Some(YETI); 2]);
+}
+
+#[test]
+fn tourist_cards_removed_from_the_game_are_in_the_opponents_deck() {
+    for (owner, want) in [(2, vec![Some(YETI)]), (1, vec![])] {
+        let mut g = Game::new();
+        g.put(40, cards::TOURIST_VFX_ENCHANTMENT, owner, Zone::Play);
+        g.start("TRIGGER", 40, 0);
+        g.create_known(50, "CS2_182", owner, "REMOVEDFROMGAME");
+        g.end();
+        assert_eq!(g.predicted(Side::Opponent), want);
+    }
+}
+
+#[test]
+fn togwaggle_hides_swapped_cards_again() {
+    let mut g = Game::new();
+    g.put(40, cards::KING_TOGWAGGLE, 2, Zone::Play);
+    g.put(50, YETI, 2, Zone::Deck);
+    g.start("POWER", 40, 0);
+    let line = format!(
+        "    HIDE_ENTITY - Entity={} tag=ZONE value=DECK",
+        g.bracket(50)
+    );
+    g.lines(&[line]);
+    g.end();
+    assert!(g.e(50).info.hidden);
+}
+
+#[test]
+fn burnt_up_hands_forget_the_old_card_except_the_coin() {
+    let mut g = Game::new();
+    g.put(50, YETI, 2, Zone::Hand);
+    g.put(51, cards::THE_COIN, 2, Zone::Hand);
+    for id in [50, 51] {
+        g.tag(id, GameTag::Immolatestage, 3);
+        assert!(g.card(id).is_some());
+        g.tag(id, GameTag::Immolatestage, 4);
+    }
+    assert_eq!((g.card(50), g.card(51)), (None, Some(cards::THE_COIN)));
+}
+
+#[test]
+fn countered_cards_leave_the_played_lists() {
+    let mut g = Game::new();
+    g.put(50, db::CS2_029, 1, Zone::Hand);
+    g.start("PLAY", 50, 0);
+    g.tag(50, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+    assert_eq!(g.engine.state.player.spells_played, [50]);
+    g.tag(50, GameTag::CantPlay, 1);
+    g.end();
+    let p = &g.engine.state.player;
+    assert!(p.spells_played.is_empty() && p.cards_played_this_match.is_empty());
+}
+
+#[test]
+fn slime_em_stores_the_board_in_each_ectoplasm() {
+    let mut g = Game::new();
+    g.put(40, cards::SLIME_EM, 1, Zone::Play);
+    g.put(41, db::CS2_231, 2, Zone::Play);
+    g.put(42, YETI, 2, Zone::Play);
+    g.start("POWER", 40, 0);
+    g.hidden(50, 2, Zone::Setaside);
+    g.tag(50, GameTag::DisplayedCreator, 40);
+    g.end();
+    assert_eq!(g.card(50), Some(cards::ECTOPLASM));
+    assert_eq!(g.e(50).info.stored_cards, stored(&[YETI, db::CS2_231]));
+}
+
+#[test]
+fn azalina_is_remembered_by_controller() {
+    let mut g = Game::new();
+    g.put(40, cards::AZALINA_SOULSEVER, 2, Zone::Deck);
+    g.hidden(50, 2, Zone::Deck);
+    g.tag(50, GameTag::DisplayedCreator, 40);
+    let copied = &g.engine.state.hooks.controllers_with_deck_copied_from_enemy;
+    assert!(copied.iter().eq([&2]));
+}
