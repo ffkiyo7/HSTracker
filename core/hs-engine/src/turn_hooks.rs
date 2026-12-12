@@ -60,7 +60,7 @@ fn thaurissan(st: &mut GameState) {
     }
 }
 
-/// 因西迪厄斯：回合结束，场上每个让牌库里的每张喷发 +1。
+/// 伊辛迪奥斯：回合结束，场上每个让牌库里的每张爆发 +1。
 fn incindius(st: &mut GameState, side: Side, turn: i64) {
     let n = st
         .side_in_zone(side, Zone::Play)

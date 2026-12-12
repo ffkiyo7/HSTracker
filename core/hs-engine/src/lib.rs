@@ -6,7 +6,7 @@
 //! 对账适配层在 `hs-oracle/src/adapter.rs`（本 crate 不依赖 `hs-oracle`、零 `serde`）。
 //!
 //! 卡牌特例：区块产物与猜牌在 `card_hooks`（固定产物表 `card_tables`）、标签变化在 `tag_card_hooks`、
-//! 牌的去向在 `player_events`、回合切换在 `turn_hooks`、戈弗雷虚空在 `godfrey`、选择行在 `choices`。
+//! 牌的去向在 `player_events`、回合切换在 `turn_hooks`、高弗雷虚空在 `godfrey`、选择行在 `choices`。
 //! 行模型归 T2-07，`hs-rules` 归阶段 3。
 
 #![forbid(unsafe_code)]

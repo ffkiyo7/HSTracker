@@ -1,6 +1,6 @@
 //! 选择行（`ChoicesHandler.swift`；`Game.swift:4950-4956,4988,5024-5048`）。
 //!
-//! 只取影响实体的两处：我方智慧之球的去留、对手发现选中的实体。换牌与面板不看。
+//! 只取影响实体的两处：我方感知宝珠的去留、对手发现选中的实体。换牌与面板不看。
 
 use hs_log::EntityRef;
 use hs_log::power::ChoiceEvent;
@@ -92,7 +92,7 @@ pub(crate) fn flush(st: &mut GameState) {
     }
 }
 
-/// 智慧之球：看牌库顶一张，留在顶部或放到底部。
+/// 感知宝珠：看牌库顶一张，留在顶部或放到底部。
 fn sphere_of_sapience(st: &mut GameState, choice: &OfferedChoice) {
     let card_is = |id: u32, card| st.entities.get(id).is_some_and(|e| e.card.is(card));
     if !card_is(choice.source_entity_id, cards::SPHERE_OF_SAPIENCE) {

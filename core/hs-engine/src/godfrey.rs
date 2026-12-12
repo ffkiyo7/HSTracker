@@ -1,4 +1,4 @@
-//! 戈弗雷的虚空（`Player.swift:298-391`、`PowerGameStateParser.swift:319-342,697-724,766-783`）。
+//! 高弗雷的虚空（`Player.swift:298-391`、`PowerGameStateParser.swift:319-342,697-724,766-783`）。
 //!
 //! 烧掉一张牌时，日志先建一个隐藏的新实体，再用 `BURNED_CARD` 说明它复制自谁，两条分开到，在这里配对。
 
@@ -88,7 +88,7 @@ pub(crate) fn settle(st: &mut GameState) {
     }
 }
 
-/// 这一方场上有没有戈弗雷图鉴附魔（旧版查 `ActiveEffects`；那里只在附魔进出战场时增删，直接查场上等价）。
+/// 这一方场上有没有高弗雷的监控附魔（旧版查 `ActiveEffects`；那里只在附魔进出战场时增删，直接查场上等价）。
 pub(crate) fn has_atlas(st: &GameState, side: Side) -> bool {
     let id = st.side(side).id;
     st.entities.iter().any(|e| {

@@ -8,7 +8,7 @@ pub enum ExtraInfo {
     /// 无附加信息（Oracle `null`）。
     #[default]
     None,
-    /// 因西迪厄斯计数（Oracle `kind = "incindius"`）。
+    /// 伊辛迪奥斯计数（Oracle `kind = "incindius"`）。
     Incindius {
         /// 打出时的回合。
         turn_played: i32,
@@ -25,7 +25,7 @@ pub enum ExtraInfo {
 }
 
 impl ExtraInfo {
-    /// 卡名后缀（`cardNameSuffix`）：只有因西迪厄斯计数大于 0 时是 `(+N)`。
+    /// 卡名后缀（`cardNameSuffix`）：只有伊辛迪奥斯计数大于 0 时是 `(+N)`。
     pub fn card_name_suffix(&self) -> Option<String> {
         match self {
             Self::Incindius { counter, .. } if *counter > 0 => Some(format!("(+{counter})")),

@@ -338,7 +338,7 @@ fn spirit_of_the_dead_and_keymaster() {
     g.st().player.dead_minions.push(41);
     assert_eq!(g.products("TRIGGER", 40, 0, 1), known(&[YETI]));
 
-    // 对手的钥匙大师复制我方刚抽到的牌；我方的不走这里。
+    // 对手的钥匙专家复制我方刚抽到的牌；我方的不走这里。
     for (owner, want) in [(2, known(&[YETI])), (1, vec![EntityCardRef::None])] {
         let mut g = Game::new();
         g.put(40, cards::KEYMASTER_ALABASTER, owner, Zone::Play);
@@ -404,7 +404,7 @@ fn hemet_removes_cheap_predictions() {
     for c in [db::CS2_029, YETI] {
         crate::player_events::predict_unique(g.st(), Side::Opponent, c.into(), false);
     }
-    // 叶克、火球都是 4 费，留下；幸运币 0 费，去掉。
+    // 雪人、火球都是 4 费，留下；幸运币 0 费，去掉。
     crate::player_events::predict_unique(g.st(), Side::Opponent, cards::THE_COIN.into(), false);
     g.put(40, cards::HEMET_JUNGLE_HUNTER, 2, Zone::Play);
     g.start("POWER", 40, 0);
@@ -729,7 +729,7 @@ fn hero_power_counts_once_per_turn() {
 
 // ---- 牌库位置 ----
 
-/// 我方打出一张疏浚牌，看到 `ids` 三张（从牌库底往上）。
+/// 我方打出一张探底牌，看到 `ids` 三张（从牌库底往上）。
 fn dredge(g: &mut Game, outer: Option<CardIdx>) {
     g.put(40, db::TSC_911, 1, Zone::Play);
     g.set(40, GameTag::Dredge, 1);
@@ -1008,7 +1008,7 @@ fn cards_put_into_our_deck_at_a_known_end() {
         assert_eq!(g.e(50).info.deck_index, want, "{source:?}");
     }
 
-    // 海巫芬利：整手牌放到牌库底。
+    // 芬利爵士：整手牌放到牌库底。
     let mut g = Game::new();
     g.put(40, cards::SIR_FINLEY_SEA_GUIDE, 1, Zone::Play);
     g.put(50, YETI, 1, Zone::Hand);

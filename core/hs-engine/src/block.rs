@@ -25,7 +25,7 @@ pub struct Block {
     pub hide_show_entities: bool,
     /// `hasFullEntityHeroPackets`。
     pub has_full_entity_hero_packets: bool,
-    /// 本块已经处理的疏浚牌数（`dredgeCounter`）。
+    /// 本块已经处理的探底牌数（`dredgeCounter`）。
     pub dredge_counter: i64,
     /// 对手在本块里做了交易（`isTradeableAction`）。
     pub is_tradeable_action: bool,

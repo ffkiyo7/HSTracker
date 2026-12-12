@@ -128,7 +128,7 @@ pub(crate) fn create_entity(st: &mut GameState, id: u32, zone: Zone, card: Entit
     let Some(side) = block_source(st).map(|s| st.side_of(s)) else {
         return;
     };
-    // 指挥官贝娅特丽克丝在换牌之前把牌建进牌库。
+    // 指挥官碧阿崔克丝在换牌之前把牌建进牌库。
     let before_mulligan = st.game_entity().map_or(0, |g| g.tag(GameTag::Step))
         < i64::from(Step::BeginMulligan.to_u32());
     if before_mulligan {
@@ -167,7 +167,7 @@ fn guess_hidden_entity(st: &mut GameState, e: &mut Entity) {
         // 托林的酒杯：把最后抽到的那张复制满手。
         e.info.copy_of = Some(opponents_last_card(st));
     }
-    // 贝娅特丽克丝的 `beatrixCopiedCard` 旧版从未赋值，恒为空，不移植。
+    // 碧阿崔克丝的 `beatrixCopiedCard` 旧版从未赋值，恒为空，不移植。
 }
 
 /// `FULL_ENTITY` 的尾部：游客附魔把游客牌建在 REMOVEDFROMGAME，说明对手牌库里有它。
@@ -209,7 +209,7 @@ fn opponent_has_revealed(st: &GameState, card: &EntityCardRef) -> bool {
 
 /// `SHOW_ENTITY` 里改隐藏标记之前的特例。
 pub(crate) fn before_show(st: &mut GameState, id: u32, card: &EntityCardRef) {
-    // 噬魂者之镰：开局效果逐个公开被吞掉的随从。
+    // 食魂者之镰：开局效果逐个公开被吞掉的随从。
     let Some(entity) = st.entities.get(id) else {
         return;
     };
@@ -262,7 +262,7 @@ pub(crate) fn after_show(st: &mut GameState, id: u32) {
         .current()
         .map_or(EntityCardRef::None, |b| b.card.clone());
 
-    // 疏浚选中的那张从牌库底翻到牌库顶。
+    // 探底选中的那张从牌库底翻到牌库顶。
     if entity.info.deck_index < 0
         && st
             .parser
@@ -432,7 +432,7 @@ pub(crate) fn hide_entity(st: &mut GameState, id: u32) {
         e.info.hidden = true;
     }
     if e.card.is_any(cards::PLAGUES) {
-        // 瘟疫建出来时公开过一次；标成“猜的”，否则进手后牌表会少一张、泄露抽到了瘟疫。
+        // 疫病建出来时公开过一次；标成“猜的”，否则进手后牌表会少一张、泄露抽到了疫病。
         e.info.guessed_card_state = GuessedCardState::Guessed;
     }
     if let Some(known) = known
@@ -459,7 +459,7 @@ pub(crate) fn forget_deck_order(st: &mut GameState) {
 
 // ---- META_DATA / SUB_SPELL ----
 
-/// `BURNED_CARD` 的 `Info`：戈弗雷图鉴在场时进虚空。
+/// `BURNED_CARD` 的 `Info`：高弗雷的监控在场时进虚空。
 pub(crate) fn burned_card(st: &mut GameState, id: u32) {
     let Some(side) = st.entities.get(id).map(|e| st.side_of(e)) else {
         return;
@@ -508,7 +508,7 @@ pub(crate) fn sub_spell(st: &mut GameState, source: u32) {
         let last = opponents_last_card(st);
         add_copy_of(st, last, 1);
     }
-    // 戈弗雷把一张牌从虚空里拉回来。
+    // 高弗雷把一张牌从虚空里拉回来。
     let atlas = st
         .parser
         .blocks
@@ -523,7 +523,7 @@ pub(crate) fn sub_spell(st: &mut GameState, source: u32) {
 
 /// 一次 TRIGGER / POWER 块开始。
 pub(crate) struct Action {
-    /// 施放者的卡（已按惊涛之杖、瓦莉拉暗影映像修正）。
+    /// 施放者的卡（已按沙德沃克、暗影映像修正）。
     pub card: EntityCardRef,
     /// 施放者（日志行里带卡 id 且实体存在时才有）。
     pub source: Option<u32>,
@@ -916,7 +916,7 @@ fn hero_power(st: &mut GameState, card: CardIdx) {
     }
 }
 
-/// 黏液分裂：法术消灭随从之前记下双方场面（贵的在前）。
+/// 灵质处决：法术消灭随从之前记下双方场面（贵的在前）。
 fn snapshot_slimed_minions(st: &mut GameState) {
     st.hooks.slimed_minions.clear();
     for side in [Side::Player, Side::Opponent] {
@@ -934,7 +934,7 @@ fn snapshot_slimed_minions(st: &mut GameState) {
     }
 }
 
-/// 星界警戒者：对手最后打出的、带关键词的德莱尼（星舰按部件合起来的关键词算）。
+/// 星域戒卫：对手最后打出的、带关键词的德莱尼（星舰按部件合起来的关键词算）。
 fn opponents_last_draenei(st: &GameState) -> Option<EntityCardRef> {
     st.opponent
         .cards_played_this_match
@@ -971,7 +971,7 @@ pub(crate) fn block_end(st: &mut GameState) {
     let Some(block) = st.parser.blocks.current() else {
         return;
     };
-    // 卡梅洛斯变成了对手手里的一张牌。
+    // 变色龙卡米洛斯变成了对手手里的一张牌。
     if let Some((id, card)) = reveal
         && block.is_type("TRIGGER")
         && block

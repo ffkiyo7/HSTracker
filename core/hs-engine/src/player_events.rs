@@ -1,5 +1,5 @@
 //! 牌的去向事件：`Player.swift:871-1280` 的各个方法，加上 `Game.swift` 同名事件里的特例
-//! （猜幸运币、可交易、神话组、玛埃斯特拉、海巫芬利……）。面板、奥秘求解与统计不在这里。
+//! （猜幸运币、可交易、神话组、变装大师、芬利爵士……）。面板、奥秘求解与统计不在这里。
 //!
 //! `turn` 一律是事件发生时的 `turnNumber()`。
 
@@ -215,7 +215,7 @@ fn play_spell(st: &mut GameState, side: Side, id: u32) {
     // 照抄旧版：两边都拿 `opponent.id` 判“对方角色”，对手施法时这一列恒为空。
     let on_enemy =
         !on_friendly && target.is_some_and(|t| st.is_controlled_by_side(t, Side::Opponent));
-    // 风景观赏：在场（或奥秘区）时记下之后施放的法术。
+    // 美丽远景：在场（或奥秘区）时记下之后施放的法术。
     let vistas: Vec<u32> = st
         .entities
         .iter()
@@ -284,7 +284,7 @@ pub(crate) fn hand_discard(st: &mut GameState, side: Side, id: u32, turn: i64) {
     }
 }
 
-/// `handlePlayerHandToDeck`：只有海巫芬利会把整手牌放到牌库底。
+/// `handlePlayerHandToDeck`：只有芬利爵士会把整手牌放到牌库底。
 pub(crate) fn player_hand_to_deck(st: &mut GameState, id: u32) {
     if st
         .parser

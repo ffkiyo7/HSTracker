@@ -384,10 +384,10 @@ pub(crate) fn is_starship(card: CardIdx) -> bool {
     STARSHIPS.contains(&card)
 }
 
-/// 瘟疫牌。
+/// 疫病牌。
 pub(crate) const PLAGUES: &[CardIdx] = &[FROST_PLAGUE, BLOOD_PLAGUE, UNHOLY_PLAGUE];
 
-/// 先祖视界（会把 `DISPLAYED_CREATOR` 写到抽到的牌上）。
+/// 视界术（会把 `DISPLAYED_CREATOR` 写到抽到的牌上）。
 pub(crate) const FAR_SIGHTS: &[CardIdx] = &[FAR_SIGHT, FAR_SIGHT_CORE, FAR_SIGHT_VANILLA];
 
 /// `CardIds.keyMasterAlabasterDbfId`
@@ -395,5 +395,5 @@ pub(crate) const KEYMASTER_ALABASTER_DBF_ID: i64 = 61174;
 /// `CardIds.suspiciousMysteryDbfId`
 pub(crate) const SUSPICIOUS_MYSTERY_DBF_ID: i64 = 75867;
 
-/// `TRANSFORMED_FROM_CARD` 指向卡梅洛斯时的值（`PowerGameStateParser.swift:573` 写死的 dbfId）。
+/// `TRANSFORMED_FROM_CARD` 指向变色龙卡米洛斯时的值（`PowerGameStateParser.swift:573` 写死的 dbfId）。
 pub(crate) const CHAMELEOS_DBF_ID: i64 = 46706;

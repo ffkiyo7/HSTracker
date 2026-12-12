@@ -93,7 +93,7 @@ pub struct PredictedCard {
     pub is_created: bool,
 }
 
-/// 被戈弗雷烧进虚空的一张牌（`GodfreyOverdrawnCard`）。
+/// 被高弗雷烧进虚空的一张牌（`GodfreyOverdrawnCard`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GodfreyCard {
     /// 虚空里新建的隐藏实体。
@@ -111,7 +111,7 @@ pub struct OfferedChoice {
     pub id: u32,
     /// 选择方 `PlayerID`。
     pub player_id: i64,
-    /// `ChoiceType=GENERAL`（发现 / 智慧之球等；换牌不看）。
+    /// `ChoiceType=GENERAL`（发现 / 感知宝珠等；换牌不看）。
     pub is_general: bool,
     /// 来源实体（没有则 1，照抄旧版）。
     pub source_entity_id: u32,
@@ -174,13 +174,13 @@ pub struct EntityInfo {
     pub guessed_card_state: GuessedCardState,
     /// 对手的开局效果，等换牌结束再公开。
     pub pending_start_of_game_reveal: bool,
-    /// 存着的牌（Fizzle 快照、星舰部件、黏液分裂等）。
+    /// 存着的牌（Fizzle 快照、星舰部件、灵质处决等）。
     pub stored_cards: Vec<StoredCard>,
     /// 复制自哪个实体（`copyOfCardId`）。
     pub copy_of: Option<i64>,
     /// 进场次序（双方共用计数）。
     pub board_order: Option<u32>,
-    /// 因西迪厄斯计数（`storedExtraInfo`；拼装牌的两半由标签现算，见 [`Entity::extra_info`]）。
+    /// 伊辛迪奥斯计数（`storedExtraInfo`；拼装牌的两半由标签现算，见 [`Entity::extra_info`]）。
     pub stored_extra_info: ExtraInfo,
     /// 已锻造。
     pub forged: bool,
@@ -642,9 +642,9 @@ pub struct PlayerState {
     pub has_death_knight_tourist: bool,
     /// 用过的英雄技能（只记我方）。
     pub past_hero_powers: Vec<EntityCardRef>,
-    /// 指挥官贝娅特丽克丝开局建出的实体。
+    /// 指挥官碧阿崔克丝开局建出的实体。
     pub beatrix_entity_ids: BTreeSet<u32>,
-    /// 戈弗雷虚空里的牌。
+    /// 高弗雷虚空里的牌。
     pub godfrey_cards: Vec<GodfreyCard>,
 }
 
@@ -817,15 +817,15 @@ pub struct CardHookState {
     pub last_card_played: u32,
     /// 对手最近一次发现选中的实体（`lastEntityChosenOnDiscover`）。
     pub last_discover_choice: i64,
-    /// 卡梅洛斯变形揭示的手牌（实体, 卡）。
+    /// 变色龙卡米洛斯变形揭示的手牌（实体, 卡）。
     pub chameleos_reveal: Option<(u32, EntityCardRef)>,
     /// 对手打出了三角测量。
     pub triangulate_played: bool,
-    /// 黏液分裂消灭的随从（键为 `PlayerID`）。
+    /// 灵质处决消灭的随从（键为 `PlayerID`）。
     pub slimed_minions: BTreeMap<i64, Vec<EntityCardRef>>,
     /// 本局进过场的随从（卡, 控制者），按进场顺序。
     pub minions_in_play: Vec<(EntityCardRef, i64)>,
-    /// 抽到的瘟疫（栈）。
+    /// 抽到的疫病（栈）。
     pub last_plague_drawn: Vec<EntityCardRef>,
     /// 已处理过发射的块。
     pub starship_launch_block_ids: Vec<u32>,
@@ -1025,7 +1025,7 @@ impl GameState {
     /// `player.revealedEntities`。
     pub fn revealed_entities(&self, side: Side) -> impl Iterator<Item = &Entity> + '_ {
         let id = self.side(side).id;
-        // 噬魂者之镰把实体直接建在坟场：对手的不算公开，我方的等换牌结束。
+        // 食魂者之镰把实体直接建在坟场：对手的不算公开，我方的等换牌结束。
         let show_start_graveyard = side == Side::Player && self.is_mulligan_done();
         self.entities.iter().filter(move |e| {
             !e.info.has_outstanding_tag_changes

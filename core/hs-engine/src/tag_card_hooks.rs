@@ -32,10 +32,10 @@ pub(crate) fn card_copy(st: &mut GameState, id: u32, value: i64) {
         return;
     }
     if creator_dbid == cards::SUSPICIOUS_MYSTERY_DBF_ID {
-        // 可疑的炼金师等：不能泄露是哪张。
+        // 来源是“可疑”类悬念（`SUSPICIOUS_MYSTERY_DBF_ID`）：不能泄露是哪张。
         return;
     }
-    // 梦魇燃料 / 似曾相识：原件在对手手里，只说明“对手牌组里有”，不能认到具体那张手牌上。
+    // 梦魇供能 / 似曾相识：原件在对手手里，只说明“对手牌组里有”，不能认到具体那张手牌上。
     let leaks = block_card.is(cards::NIGHTMARE_FUEL)
         || (parent_card_is(st, cards::NIGHTMARE_FUEL) && block_card.is(cards::DARK_GIFT))
         || block_card.is(cards::DEJA_VU);
@@ -70,7 +70,7 @@ pub(crate) fn linked_entity(st: &mut GameState, id: u32, value: i64) {
     let dark_gift = card.is(cards::DARK_GIFT);
     let ours = st.is_controlled_by_side(entity, Side::Player);
     let opponents = st.is_controlled_by_side(entity, Side::Opponent);
-    // 天空之眼：源卡已知、目标未知时回填。旧版条件写反了恒不成立，12-12 拍板修正。
+    // 高空眼线：源卡已知、目标未知时回填。旧版条件写反了恒不成立，12-12 拍板修正。
     let eyes_in_the_sky = st.parser.blocks.current().is_some_and(|b| {
         b.is_type("POWER")
             && st
@@ -102,7 +102,7 @@ pub(crate) fn linked_entity(st: &mut GameState, id: u32, value: i64) {
     dredge(st, id, target_id);
 }
 
-/// 疏浚（`onDredge`）：我方看到的三张从牌库底往上数。
+/// 探底（`onDredge`）：我方看到的三张从牌库底往上数。
 fn dredge(st: &mut GameState, id: u32, target_id: u32) {
     let Some(entity) = st.entities.get(id) else {
         return;
@@ -119,7 +119,7 @@ fn dredge(st: &mut GameState, id: u32, target_id: u32) {
     if source == 0 || !st.entities.get_i64(source).is_some_and(Entity::has_dredge) {
         return;
     }
-    // 别的牌自动施放的疏浚不给我方看。
+    // 别的牌自动施放的探底不给我方看。
     let hidden_cast = st.parser.blocks.parent().is_some_and(|b| {
         b.card
             .is_any(&[cards::CONVOKE_THE_SPIRITS, cards::PUZZLE_BOX])
@@ -189,7 +189,7 @@ pub(crate) fn whizbang_deck_id(st: &mut GameState, id: u32, value: i64) {
     }
 }
 
-/// 碎魂者阿扎莉娜：开局把对方的牌复制进自己牌组。此时双方 id 可能还没定，存原始控制者。
+/// 裂魂者阿扎莉娜：开局把对方的牌复制进自己牌组。此时双方 id 可能还没定，存原始控制者。
 pub(crate) fn azalina_copy(st: &mut GameState, id: u32, creator: i64) {
     if !st
         .entities
@@ -209,7 +209,7 @@ pub(crate) fn azalina_copy(st: &mut GameState, id: u32, creator: i64) {
     }
 }
 
-/// 黏液分裂的黏质：隐藏地建在 SETASIDE，只有 `DISPLAYED_CREATOR` 能认出它。
+/// 灵质处决的灵质：隐藏地建在 SETASIDE，只有 `DISPLAYED_CREATOR` 能认出它。
 pub(crate) fn ectoplasm(st: &mut GameState, id: u32, creator: i64) {
     if creator == 0
         || !st
