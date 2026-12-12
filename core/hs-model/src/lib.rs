@@ -1,22 +1,27 @@
-//! 阶段 2 用到的纯领域类型（T2-03），不含任何逻辑。
+//! 阶段 2 用到的纯领域类型（T2-03、T2-06），不含状态机逻辑。
 //!
 //! - 实体与玩家：[`EntityId`]、[`PlayerId`]；
 //! - 日志枚举：[`Zone`]、[`Step`]、[`PlayState`]、[`Mulligan`]、[`State`]、[`TagClass`] 由
 //!   `xtask sync-cards` 从旧版 Swift 枚举生成（`generated/log_enums.rs`），`GameTag` / `CardType`
 //!   等卡库枚举与 [`CardIdx`] / [`DbfId`] 从 `hs-carddb` 重导出；
-//! - 时间轴：[`LogTime`]；行定位：[`LineRef`] / [`SourceFile`]；同名卡分行：[`ExtraInfo`]。
+//! - 时间轴：[`LogTime`]；行定位：[`LineRef`] / [`SourceFile`]；同名卡分行：[`ExtraInfo`]；
+//! - 实体的卡引用：[`EntityCardRef`] / [`FakeCardSpec`]；手牌标记：[`CardMark`]（T2-06）。
 //!
 //! `Entity`、`GameState` 的完整定义归 T2-05。零 serde、零 `unsafe`。
 
+mod card_mark;
 mod extra_info;
+mod fake_card;
 mod line;
 #[rustfmt::skip]
 #[path = "generated/log_enums.rs"]
 mod log_enums;
 mod time;
 
+pub use card_mark::{CardMark, CardMarkInputs};
 pub use extra_info::ExtraInfo;
-pub use hs_carddb::{CardIdx, CardType, DbfId, GameTag};
+pub use fake_card::{EntityCardRef, FakeCardSpec};
+pub use hs_carddb::{CardIdx, CardType, DbfId, GameTag, Rarity};
 pub use line::{LineRef, SourceFile};
 pub use log_enums::{Mulligan, PlayState, State, Step, TagClass, Zone};
 pub use time::LogTime;
