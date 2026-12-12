@@ -122,12 +122,16 @@ impl Game {
     }
 
     fn start(&mut self, block_type: &str, source: u32, target: u32) {
+        self.start_with(block_type, source, target, "TAG_NOT_SET");
+    }
+
+    fn start_with(&mut self, block_type: &str, source: u32, target: u32, keyword: &str) {
         let target = match target {
             0 => "0".to_owned(),
             t => self.bracket(t),
         };
         let line = format!(
-            "BLOCK_START BlockType={block_type} Entity={} {EFFECT} Target={target} SubOption=-1 ",
+            "BLOCK_START BlockType={block_type} Entity={} {EFFECT} Target={target} SubOption=-1 TriggerKeyword={keyword}",
             self.bracket(source)
         );
         self.lines(&[line]);
@@ -922,17 +926,89 @@ fn starship_launch_is_recorded_once_with_its_pieces() {
     assert_eq!(g.engine.state.player.launched_starships, want);
 }
 
+// ---- 旧版判断读错字段，12-12 拍板修正 ----
+
+#[test]
+fn secret_trigger_blocks_count_the_secret() {
+    for (owner, side) in [(1, Side::Player), (2, Side::Opponent)] {
+        let mut g = Game::new();
+        g.put(40, db::EX1_287, owner, Zone::Secret);
+        g.set(40, GameTag::Secret, 1);
+        g.start("TRIGGER", 40, 0);
+        g.end();
+        assert!(g.st().side(side).secrets_triggered.is_empty());
+        g.start_with("TRIGGER", 40, 0, "SECRET");
+        g.end();
+        assert_eq!(g.st().side(side).secrets_triggered, [40]);
+        assert!(g.st().side(side.other()).secrets_triggered.is_empty());
+    }
+}
+
+#[test]
+fn godfreys_atlas_records_the_void_entity() {
+    let mut g = Game::new();
+    g.put(40, cards::GODFREYS_ATLAS, 2, Zone::Play);
+    g.put(41, YETI, 2, Zone::Deck);
+    g.start_with("TRIGGER", 40, 0, "TRIGGER_VISUAL");
+    g.create(50, 2, "SETASIDE");
+    let burned = [
+        "    META_DATA - Meta=BURNED_CARD Data=0 InfoCount=1".to_owned(),
+        format!("        Info[0] = {}", g.bracket(41)),
+    ];
+    g.lines(&burned);
+    g.end();
+    let void = &g.engine.state.opponent.godfrey_cards;
+    assert_eq!(void.len(), 1);
+    assert_eq!(void[0].new_entity_id, Some(50));
+    assert_eq!(void[0].copied_entity_id, Some(41));
+}
+
+#[test]
+fn start_of_game_blocks_hide_opponent_reveals_after_the_mulligan_step() {
+    for (keyword, hidden) in [("TAG_NOT_SET", false), ("START_OF_GAME_KEYWORD", true)] {
+        let mut g = Game::new();
+        g.put(40, YETI, 2, Zone::Deck);
+        g.set(3, GameTag::MulliganState, 0);
+        g.start_with("TRIGGER", 40, 0, keyword);
+        g.tag(40, GameTag::Revealed, 1);
+        g.end();
+        let info = &g.e(40).info;
+        assert_eq!(
+            (info.hidden, info.pending_start_of_game_reveal),
+            (hidden, hidden)
+        );
+    }
+}
+
+#[test]
+fn unseen_deck_shuffling_forgets_only_our_own_order() {
+    for card in [
+        cards::SIGHTLESS_WATCHER_CORE,
+        cards::SIGHTLESS_WATCHER_LEGACY,
+        cards::AMBASSADOR_FAELIN,
+    ] {
+        for (owner, want) in [(1, 0), (2, 3)] {
+            let mut g = Game::new();
+            g.put(40, card, owner, Zone::Play);
+            g.hidden(50, 1, Zone::Deck);
+            g.st().entities.get_mut(50).unwrap().info.deck_index = 3;
+            g.start("POWER", 40, 0);
+            g.end();
+            assert_eq!(g.e(50).info.deck_index, want, "{card:?} {owner}");
+        }
+    }
+}
+
 // ---- 手牌标记 ----
 
 #[test]
 fn routine_draws_do_not_mark_the_card() {
-    for (listed, want) in [(false, CardMark::DrawnByEntity), (true, CardMark::None)] {
+    // 雪人不在随仓库带的名单里，滋养在。
+    for (source, want) in [
+        (YETI, CardMark::DrawnByEntity),
+        (db::EX1_164, CardMark::None),
+    ] {
         let mut g = Game::new();
-        let source = db::EX1_164;
-        if listed {
-            let list = [DbfId(1), hs_carddb::db().card(source).dbf_id()];
-            g.engine.step(InputEvent::DrawSourceBlacklist(&list));
-        }
         g.put(40, source, 2, Zone::Play);
         g.hidden(50, 2, Zone::Deck);
         g.start("POWER", 40, 0);

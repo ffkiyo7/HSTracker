@@ -32,7 +32,6 @@ mod turn_hooks;
 pub mod views;
 mod zone_latches;
 
-use hs_carddb::DbfId;
 use hs_log::TimelineLine;
 use hs_model::{EntityCardRef, GameTag, LogTime, Step, Zone};
 
@@ -59,8 +58,6 @@ pub enum InputEvent<'a> {
     Reset,
     /// 绑定卡组（`None` 表示不绑定）。
     BindDeck(Option<&'a DeckSpec>),
-    /// 抽牌来源黑名单（旧版由远程配置下发；引擎不联网，由调用方给）。
-    DrawSourceBlacklist(&'a [DbfId]),
     /// 合成开局（segment 0 且没有真实 `LoadingScreen.log`）。
     SyntheticGameStart {
         /// 进入对局前的场景（练习 `Adventure`，其余 `Tournament`）。
@@ -189,11 +186,6 @@ impl Engine {
                 lifecycle::reset(&mut self.state);
             }
             InputEvent::BindDeck(deck) => self.state.bound_deck = deck.cloned(),
-            InputEvent::DrawSourceBlacklist(list) => {
-                let mut list = list.to_vec();
-                list.sort_unstable();
-                self.state.draw_source_blacklist = list;
-            }
             InputEvent::SyntheticGameStart { baseline, time } => {
                 lifecycle::synthetic_game_start(&mut self.state, baseline, time);
             }

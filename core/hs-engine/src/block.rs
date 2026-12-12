@@ -17,7 +17,7 @@ pub struct Block {
     pub card: EntityCardRef,
     /// `Target=` 方括号实体的 `cardId=`。
     pub target: EntityCardRef,
-    /// 旧版 `triggerKeyword`：正则分组错位，实际存的是 `EffectCardId=`（照抄）。
+    /// `TriggerKeyword=`。旧版正则漏了捕获组，实际存的是 `EffectCardId=`，12-12 拍板修正。
     pub trigger_keyword: Option<Box<str>>,
     /// `sourceEntityId`（TRIGGER / POWER 块才赋值，默认 0）。
     pub source_entity_id: u32,

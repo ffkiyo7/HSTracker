@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use hs_carddb::DbfId;
 pub use hs_model::{
     Entity, EntityArena, EntityInfo, GameResult, GodfreyCard, GuessedCardState, Mode, PlayerState,
     PredictedCard, Side, StoredCard,
@@ -286,9 +285,6 @@ pub struct GameState {
     pub postponed_checks: Vec<DeferredCheck>,
     /// 绑定的卡组（`reset()` 不清）。
     pub bound_deck: Option<DeckSpec>,
-    /// 抽牌来源黑名单，升序（`RemoteConfig.draw_card_blacklist`，`reset()` 不清）：由这些牌抽上来的
-    /// 对手手牌不记来源。
-    pub draw_source_blacklist: Vec<DbfId>,
     /// 会话态。
     pub session: SessionState,
     /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）。
@@ -332,7 +328,6 @@ impl Default for GameState {
             deferred_checks: Vec::new(),
             postponed_checks: Vec::new(),
             bound_deck: None,
-            draw_source_blacklist: Vec::new(),
             session: SessionState::Idle,
             create_game_count: 0,
             rewind_requested: false,

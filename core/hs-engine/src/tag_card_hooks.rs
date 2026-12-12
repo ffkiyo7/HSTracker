@@ -271,7 +271,6 @@ pub(crate) fn revealed(st: &mut GameState, id: u32) {
     let opponents = st.is_controlled_by_side(e, Side::Opponent);
     let block = st.parser.blocks.current();
     let hide = block.is_some_and(|b| b.hide_show_entities) && opponents;
-    // 照抄旧版：`trigger_keyword` 实际存的是 `EffectCardId=`，前半句从不成立，只靠步骤判断。
     let start_of_game = block
         .is_some_and(|b| b.trigger_keyword.as_deref() == Some("START_OF_GAME_KEYWORD"))
         || st

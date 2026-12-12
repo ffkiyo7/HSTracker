@@ -5,9 +5,7 @@
 //! 现在保证到 `--stage 2-entities` 口径的字段；`player_tracker` / `opponent_tracker` 归 T2-07。
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
-use hs_carddb::DbfId;
 use hs_engine::views::opponent_hand;
 use hs_engine::{DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode};
 use hs_log::TimelineLine;
@@ -24,37 +22,14 @@ use crate::record::{
 use crate::structure::{BoundDeck, MatchInfo};
 
 /// `hs-engine` 的对账适配器。
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct EngineAdapter {
     engine: Engine,
     player_deck: Option<OraclePlainDeck>,
 }
 
-/// 导出 Oracle 时旧版生效的抽牌来源黑名单。
-static DRAW_SOURCE_BLACKLIST: LazyLock<Vec<DbfId>> = LazyLock::new(|| {
-    include_str!("../data/draw_card_blacklist.txt")
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .map(|l| {
-            let (id, _) = l.split_once(' ').expect("每行是“dbfId 名字”");
-            DbfId(id.parse().expect("dbfId 是整数"))
-        })
-        .collect()
-});
-
-impl Default for EngineAdapter {
-    fn default() -> Self {
-        let mut engine = Engine::new();
-        engine.step(InputEvent::DrawSourceBlacklist(&DRAW_SOURCE_BLACKLIST));
-        Self {
-            engine,
-            player_deck: None,
-        }
-    }
-}
-
 impl EngineAdapter {
-    /// 干净引擎（带着导出 Oracle 时的黑名单）。
+    /// 干净引擎。
     pub fn new() -> Self {
         Self::default()
     }

@@ -508,9 +508,10 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
                 entity: EntityRef::Bracket(b),
                 effect_card_id,
                 target,
+                trigger_keyword,
                 ..
             },
-        ) => Some((*block_type, *b, *effect_card_id, *target)),
+        ) => Some((*block_type, *b, *effect_card_id, *target, *trigger_keyword)),
         _ => None,
     };
     st.parser.max_block_id += 1;
@@ -518,17 +519,17 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
         id: st.parser.max_block_id,
         ..Block::default()
     };
-    if let Some((block_type, b, effect, target)) = matched {
+    if let Some((block_type, b, _, target, keyword)) = matched {
         block.block_type = Some(Box::from(block_type));
         block.card = EntityCardRef::from_log(b.card_id);
-        block.trigger_keyword = Some(Box::from(effect));
+        block.trigger_keyword = keyword.map(Box::from);
         block.target =
             bracket(&target).map_or(EntityCardRef::None, |t| EntityCardRef::from_log(t.card_id));
     }
     // secretsManager.onNewBlock：阶段 3。
     st.parser.blocks.push(block);
 
-    if let Some((block_type, b, effect, _)) = matched {
+    if let Some((block_type, b, effect, ..)) = matched {
         if block_type == "PLAY" {
             st.last_play_block_time = Some(time);
             return true;

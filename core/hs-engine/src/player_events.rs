@@ -359,7 +359,7 @@ pub(crate) fn draw(st: &mut GameState, side: Side, id: u32, turn: i64, drawer: O
         // 抽滤这类常规抽牌在黑名单里，不值得标；已有的来源保留。
         let drawer = drawer.filter(|&d| {
             let dbf = card_of(st, d).card().map(|c| c.dbf_id());
-            dbf.is_none_or(|d| st.draw_source_blacklist.binary_search(&d).is_err())
+            dbf.is_none_or(|d| !hs_carddb::is_routine_draw_source(d))
         });
         touch(st, id, turn, |e| {
             if drawer.is_some() {

@@ -1,6 +1,7 @@
-# 旧版远程配置 `config.json` 的 `draw_card_blacklist` 快照：由这些牌抽上来的手牌不标“由某牌抽到”。
-# 取自本机旧 app 缓存的响应（2026-12-06 01:35，Oracle 语料当天早上导出），只供对账使用。
-# 格式：dbfId<空格>英文名。
+# 常规抽牌来源：由这些牌抽上来的对手手牌不标“由某牌抽到”。12-12 拍板随仓库带一份、手动更新，不联网。
+# 来源：旧版远程配置 `config.json` 的 `draw_card_blacklist`，取自本机旧 app 缓存的响应（2026-12-06 01:35）。
+# 78 局 Oracle 语料也是按这一版导出的，更新后要重跑 `oracle-diff --stage 2-entities`。
+# 格式：dbfId<空格>英文名，按 dbfId 升序。
 95 Nourish
 233 Naturalize
 250 Hammer of Wrath

@@ -122,7 +122,6 @@ pub(crate) fn create_entity(st: &mut GameState, id: u32, zone: Zone, card: Entit
     if !block.is_type("TRIGGER") {
         return;
     }
-    // 照抄旧版：`trigger_keyword` 实际存的是 `EffectCardId=`，这个条件从不成立（见 status.md）。
     let burns = block.card_is(cards::GODFREYS_ATLAS)
         && block.trigger_keyword.as_deref() == Some("TRIGGER_VISUAL");
     let Some(side) = block_source(st).map(|s| st.side_of(s)) else {
@@ -590,7 +589,6 @@ pub(crate) fn trigger_block(st: &mut GameState, a: &Action) {
     if let Some(card) = a.card.known() {
         trigger_card(st, a, card);
     }
-    // 照抄旧版：`trigger_keyword` 实际存的是 `EffectCardId=`，这个条件从不成立（见 status.md）。
     let secret = st
         .parser
         .blocks
@@ -744,9 +742,8 @@ pub(crate) fn power_block(st: &mut GameState, a: &Action) {
         cards::SIGHTLESS_WATCHER_CORE
         | cards::SIGHTLESS_WATCHER_LEGACY
         | cards::AMBASSADOR_FAELIN => {
-            // 照抄旧版：拿玩家**实体** id 当控制者比较（见 status.md）。
-            let entity_id = st.player_entity().map_or(0, |p| i64::from(p.id));
-            if a.source(st).is_some_and(|e| e.is_controlled_by(entity_id)) {
+            // 旧版拿玩家**实体** id 当控制者比较，几乎从不成立，12-12 拍板修正。
+            if a.source_side(st) == Some(Side::Player) {
                 forget_deck_order(st);
             }
         }
