@@ -16,9 +16,6 @@ pub mod record;
 pub mod report;
 pub mod structure;
 
-// T2-05 起 `EngineAdapter` 接入 `hs-engine` 后删去此占位行。
-use hs_engine as _;
-
 use std::fmt;
 use std::path::PathBuf;
 
