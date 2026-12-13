@@ -104,7 +104,40 @@ pub const APPROVED_DEVIATIONS: &[ApprovedDeviation] = &[
         201,
     ),
     taken_from_etc("Hearthstone_2026_12_09_22_34_48__g11", (235582, 239641), 78),
+    // 没有卡组的对局。
+    hand_highlight(
+        "Hearthstone_2026_12_05_19_45_39__g01__nodeck",
+        0,
+        (1671, 16017),
+        284,
+    ),
+    hand_highlight("fixture__2026-09-20-bug-t11", 0, (1305, 16805), 351),
+    hand_highlight("fixture__2026-09-20-bug-t11", 1, (21664, 42657), 329),
+    hand_highlight(
+        "fixture__2026-10-05-g7-rewind__nodeck",
+        0,
+        (1138, 32184),
+        398,
+    ),
 ];
+
+/// 2026-12-13 用户批准：没有卡组时，新版高亮列表里还在手上的牌，旧版恒不高亮。
+const fn hand_highlight(
+    slug: &'static str,
+    segment: u32,
+    lines: (u32, u32),
+    samples: usize,
+) -> ApprovedDeviation {
+    ApprovedDeviation {
+        name: "no_deck_hand_highlight",
+        slug,
+        segment,
+        lines,
+        extra_points: &[],
+        fields: &["player_tracker.cards[*].highlight_in_hand"],
+        samples,
+    }
+}
 
 /// 2026-12-13 用户批准：从 E.T.C. 备牌里拿走的牌，新版把张数减掉，旧版一直显示 1 张。
 const fn taken_from_etc(

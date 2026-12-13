@@ -823,8 +823,8 @@ fn without_a_deck_the_list_is_what_was_seen() {
     assert!(v.groups.is_none() && v.sideboards.is_empty());
     assert_eq!(flat(&v.cards), {
         let mut e = vec![
-            (db::BT_753, 1, false, false),
-            (db::SC_010, 1, false, false),
+            (db::BT_753, 1, true, false),
+            (db::SC_010, 1, true, false),
             (db::SW_041, 1, false, false),
             (db::VAC_933t, 1, false, true),
         ];

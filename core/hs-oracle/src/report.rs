@@ -288,13 +288,17 @@ impl RunReport {
             self.structural_error_games,
             self.elapsed_ms as f64 / 1000.0
         );
-        let mut approved: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-        for &(name, samples) in self.games.iter().flat_map(|g| &g.approved_deviations) {
-            let total = approved.entry(name).or_default();
-            total.0 += usize::from(samples > 0);
-            total.1 += samples;
+        // 同一局的不同分段各有一条登记，局数按对局去重。
+        let mut approved: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
+        for g in &self.games {
+            for &(name, samples) in g.approved_deviations.iter().filter(|(_, n)| *n > 0) {
+                let total = approved.entry(name).or_default();
+                total.0.insert(&g.slug);
+                total.1 += samples;
+            }
         }
         for (name, (games, samples)) in approved {
+            let games = games.len();
             let _ = writeln!(
                 s,
                 "已批准的偏差：{name}，{games} 局，放行 {samples} 个采样点"
