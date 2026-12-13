@@ -140,9 +140,9 @@ pub(super) fn known_deck_rows(
     if !st.settings.remove_cards_from_deck {
         rows.extend(removed.into_iter().map(|c| row(c, 0)).filter(not_listed));
     } else if st.settings.highlight_cards_in_hand {
-        // 旧版连对手的列表也拿我方卡组来找「手里还有哪些」，照抄。
-        let ours = st.bound_deck.iter().flat_map(|d| &d.cards);
-        let held = ours
+        // 手里还有、牌库里已经没有的。旧版连对手的列表也查我方卡组，这里查列表自己的卡组（12-13 拍板）。
+        let held = deck
+            .iter()
             .filter_map(|c| listable(&c.card))
             .filter(|c| hand.contains(c));
         rows.extend(held.map(|c| row(c, 0)).filter(not_listed));
@@ -153,15 +153,31 @@ pub(super) fn known_deck_rows(
     rows
 }
 
-/// 备牌（`getPlayerSideboards`）。
+/// 已经从 E.T.C. 备牌里拿走的牌：复制自开局放在一边的备牌、直接进了手的那些。
 ///
-/// 旧版想扣掉已经从 E.T.C. 备牌里取走的牌，但判断条件要求同一个实体既生在手里又生在牌库里，
-/// 永远不成立，所以从来没有扣过；照抄。
+/// 按备牌实体的卡算，拿到手以后再变形也照样扣。
+fn taken_from_sideboard(st: &GameState) -> Vec<CardIdx> {
+    let id = st.player.id;
+    st.entities
+        .iter()
+        .filter(|e| e.info.original_zone == Some(Zone::Hand) && e.info.original_controller == id)
+        .filter_map(|e| {
+            let source = st.entities.get_i64(e.tag(GameTag::CopiedFromEntityId))?;
+            let card = listable(&source.card).or_else(|| listable(&e.card))?;
+            source.was_set_aside_at_setup.then_some(card)
+        })
+        .collect()
+}
+
+/// 备牌（`getPlayerSideboards`）。拿走的留在列表里，张数减掉。
+///
+/// 旧版的扣减条件要求同一个实体既生在手里又生在牌库里，永远不成立，从来没扣过（12-13 拍板：修）。
 pub(super) fn sideboards(st: &GameState, sideboards: &[DeckSideboard]) -> Vec<SideboardView> {
     let hand: BTreeSet<CardIdx> = st
         .side_in_zone(Side::Player, Zone::Hand)
         .filter_map(|e| listable(&e.card))
         .collect();
+    let taken = taken_from_sideboard(st);
     let mut views: Vec<SideboardView> = sideboards
         .iter()
         .map(|s| {
@@ -169,8 +185,10 @@ pub(super) fn sideboards(st: &GameState, sideboards: &[DeckSideboard]) -> Vec<Si
             let mut cards: Vec<CardRow> = cards
                 .filter_map(|c| {
                     let card = listable(&c.card)?;
+                    let gone = taken.iter().filter(|&&t| t == card).count();
+                    let left = (c.count as usize).saturating_sub(gone);
                     Some(CardRow {
-                        count: i32::try_from(c.count).unwrap_or(i32::MAX),
+                        count: i32::try_from(left).unwrap_or(i32::MAX),
                         highlight_in_hand: hand.contains(&card),
                         ..CardRow::new(card.into())
                     })
