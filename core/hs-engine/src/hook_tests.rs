@@ -871,6 +871,46 @@ fn whizbang_is_noticed_from_the_deck_tag() {
     g.hidden(40, 2, Zone::Deck);
     g.show(40, cards::SPLENDIFEROUS_WHIZBANG);
     assert!(g.engine.state.opponent.is_playing_whizbang);
+    // 还不知道职业，查不出是哪副套牌。
+    assert_eq!(g.engine.state.known_opponent_deck, None);
+
+    // 知道职业时旧版会链接一副张数全为 0 的套牌。
+    let mut g = Game::new();
+    g.st().opponent.original_class = Some("mage".into());
+    g.hidden(40, 2, Zone::Deck);
+    g.show(40, cards::SPLENDIFEROUS_WHIZBANG);
+    assert_eq!(g.engine.state.known_opponent_deck, Some(Vec::new()));
+    // 局末取消链接，只有第一次结算算数。
+    crate::lifecycle::game_end(g.st());
+    assert_eq!(g.engine.state.known_opponent_deck, None);
+    assert!(!g.engine.state.opponent.is_playing_whizbang);
+}
+
+/// 回溯只退对局，卡组与设置是用户给的，保持最新。
+#[test]
+fn a_rewind_keeps_the_linked_deck_and_settings() {
+    let mut g = Game::new();
+    g.put(70, YETI, 1, Zone::Hand);
+    g.lines(&[&format!(
+        "BLOCK_START BlockType=PLAY Entity={} {EFFECT} Target=0 SubOption=-1 ",
+        g.bracket(70)
+    )]);
+    let deck = [crate::DeckCard::new("CS2_182", 2)];
+    let settings = hs_model::TrackerSettings {
+        group_cards_by_zone: false,
+        ..Default::default()
+    };
+    g.engine.step(InputEvent::LinkOpponentDeck(Some(&deck)));
+    g.engine.step(InputEvent::SettingsChanged(settings));
+    g.set(70, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+    g.lines(&[&format!(
+        "    BLOCK_START BlockType=POWER Entity=[entityName=X id=90 zone=PLAY zonePos=0 cardId=TIME_000tb player=1] {EFFECT} Target=0 SubOption=-1 "
+    )]);
+    assert!(g.engine.skipping_rewound_tail(), "触发了回溯");
+    assert!(g.e(70).is_in_zone(Zone::Hand));
+    let st = &g.engine.state;
+    assert_eq!(st.known_opponent_deck.as_deref(), Some(&deck[..]));
+    assert_eq!(st.settings, settings);
 }
 
 // ---- 打出之后的累计 ----

@@ -2,34 +2,52 @@
 //!
 //! 引擎只给结构信号与纯值状态；采样语义（何时采、怎么去重、Rewind 暂存）全部留在驱动与对齐器，
 //! 投影（`OracleState` / `OracleHeader` / `OracleGameEndSummary`）只在这里做。
-//! 现在保证到 `--stage 2-entities` 口径的字段；`player_tracker` / `opponent_tracker` 归 T2-07。
+//! 覆盖 `--stage 2-full` 的全部字段。
 
 use std::borrow::Cow;
 
-use hs_engine::views::opponent_hand;
-use hs_engine::{DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode};
+use hs_engine::views::{opponent_hand, opponent_tracker, player_tracker};
+use hs_engine::{
+    DeckCard, DeckSideboard, DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode,
+};
 use hs_log::TimelineLine;
-use hs_model::{ExtraInfo, GameTag, LogTime, PlayerId};
+use hs_model::{
+    CardRow, CardZoneGroups, CardZoneStatus, EntityCardRef, ExtraInfo, GameTag, LogTime, PlayerId,
+    TrackerCounts, TrackerSettings,
+};
 
 use crate::project::{
     AsEngineRef, BaselineMode, EngineRef, OracleView, PushOutcome, ReplayEngine, RewindEvent,
     oracle_card_id,
 };
 use crate::record::{
-    OracleEntity, OracleExtraInfo, OracleGameEndSummary, OracleHeader, OracleOpponentHandCard,
-    OraclePlainDeck, OraclePlayerTracker, OracleState,
+    OracleCardRow, OracleCardZoneGroups, OracleDeckCard, OracleEntity, OracleExtraInfo,
+    OracleGameEndSummary, OracleHeader, OracleOpponentHandCard, OracleOpponentTracker,
+    OraclePlainDeck, OraclePlayerTracker, OraclePositionalCardRow, OracleSideboard, OracleState,
+    OracleTrackerCounts,
 };
 use crate::structure::{BoundDeck, MatchInfo};
 
 /// `hs-engine` 的对账适配器。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct EngineAdapter {
     engine: Engine,
     player_deck: Option<OraclePlainDeck>,
 }
 
+impl Default for EngineAdapter {
+    fn default() -> Self {
+        let mut engine = Engine::new();
+        engine.step(InputEvent::SettingsChanged(ORACLE_SETTINGS));
+        Self {
+            engine,
+            player_deck: None,
+        }
+    }
+}
+
 impl EngineAdapter {
-    /// 干净引擎。
+    /// 干净引擎，设置同 Oracle 导出时。
     pub fn new() -> Self {
         Self::default()
     }
@@ -45,19 +63,157 @@ impl EngineAdapter {
 }
 
 fn deck_spec(deck: &BoundDeck) -> DeckSpec {
+    let cards = |list: &[OracleDeckCard]| -> Vec<DeckCard> {
+        list.iter()
+            .map(|c| DeckCard::new(&c.card_id, u32::try_from(c.count).unwrap_or(0)))
+            .collect()
+    };
     DeckSpec {
         player_class: Box::from(deck.player_class.as_str()),
-        cards: deck
-            .cards
-            .iter()
-            .map(|c| Box::from(c.card_id.as_str()))
-            .collect(),
-        sideboard_cards: deck
+        cards: cards(&deck.cards),
+        sideboards: deck
             .sideboards
             .iter()
-            .flat_map(|s| s.cards.iter().map(|c| Box::from(c.card_id.as_str())))
+            .map(|s| DeckSideboard {
+                owner: EntityCardRef::from_log(&s.owner_card_id),
+                cards: cards(&s.cards),
+            })
             .collect(),
     }
+}
+
+/// 导出 Oracle 时的设置（`GoldenOracleExportTests.swift:947-971`）。
+const ORACLE_SETTINGS: TrackerSettings = TrackerSettings {
+    group_cards_by_zone: true,
+    show_player_get: false,
+    show_opponent_created: true,
+    highlight_discarded: true,
+    remove_cards_from_deck: true,
+    highlight_cards_in_hand: true,
+    clear_trackers_end: false,
+};
+
+fn project_extra_info(info: ExtraInfo) -> Option<OracleExtraInfo> {
+    match info {
+        ExtraInfo::None => None,
+        ExtraInfo::Incindius {
+            turn_played,
+            counter,
+        } => Some(OracleExtraInfo::Incindius {
+            turn_played: i64::from(turn_played),
+            counter: i64::from(counter),
+        }),
+        ExtraInfo::Assembled {
+            first_half_dbf_id,
+            second_half_dbf_id,
+        } => Some(OracleExtraInfo::Assembled {
+            first_half_dbf_id: i64::from(first_half_dbf_id.0),
+            second_half_dbf_id: i64::from(second_half_dbf_id.0),
+        }),
+    }
+}
+
+fn zone_status(status: CardZoneStatus) -> String {
+    match status {
+        CardZoneStatus::None => "none",
+        CardZoneStatus::Graveyard => "graveyard",
+        CardZoneStatus::Burned => "burned",
+    }
+    .to_owned()
+}
+
+fn project_row(r: &CardRow) -> OracleCardRow {
+    OracleCardRow {
+        card_id: oracle_card_id(&r.card),
+        count: i64::from(r.count),
+        cost: i64::from(r.cost),
+        is_created: r.is_created,
+        zone_status: zone_status(r.zone_status),
+        was_discarded: r.was_discarded,
+        highlight_in_hand: r.highlight_in_hand,
+        jousted: r.jousted,
+        extra_info: project_extra_info(r.extra_info),
+        suffix: r.suffix(),
+    }
+}
+
+fn project_rows(rows: &[CardRow]) -> Vec<OracleCardRow> {
+    rows.iter().map(project_row).collect()
+}
+
+fn project_positional_rows(rows: &[CardRow]) -> Vec<OraclePositionalCardRow> {
+    rows.iter()
+        .map(|r| {
+            let row = project_row(r);
+            OraclePositionalCardRow {
+                card_id: row.card_id,
+                count: row.count,
+                cost: row.cost,
+                is_created: row.is_created,
+                zone_status: row.zone_status,
+                was_discarded: row.was_discarded,
+                highlight_in_hand: row.highlight_in_hand,
+                jousted: row.jousted,
+                extra_info: row.extra_info,
+                suffix: row.suffix,
+                deck_list_index: r.deck_list_index.unwrap_or(0),
+            }
+        })
+        .collect()
+}
+
+fn project_groups(groups: &CardZoneGroups) -> OracleCardZoneGroups {
+    OracleCardZoneGroups {
+        deck: project_rows(&groups.deck),
+        hand: project_rows(&groups.hand),
+        played: project_rows(&groups.played),
+    }
+}
+
+fn project_counts(c: TrackerCounts) -> OracleTrackerCounts {
+    OracleTrackerCounts {
+        deck: c.deck,
+        hand: c.hand,
+        has_coin: c.has_coin,
+        game_started: c.game_started,
+    }
+}
+
+fn project_player_tracker(st: &GameState) -> OraclePlayerTracker {
+    let v = player_tracker(st);
+    OraclePlayerTracker {
+        mode: if v.groups.is_some() {
+            "zone_groups"
+        } else {
+            "flat"
+        }
+        .to_owned(),
+        groups: v.groups.as_ref().map(project_groups),
+        cards: project_rows(&v.cards),
+        top: project_positional_rows(&v.top),
+        bottom: project_positional_rows(&v.bottom),
+        sideboards: v
+            .sideboards
+            .iter()
+            .map(|s| OracleSideboard {
+                owner_card_id: oracle_card_id(&s.owner),
+                cards: project_rows(&s.cards),
+            })
+            .collect(),
+        godfrey_cards: project_rows(&v.godfrey_cards),
+        counts: project_counts(v.counts),
+    }
+}
+
+/// `package_cards` / `package_label` 构筑下恒空，`related_cards` 归阶段 3，都留默认值。
+fn project_opponent_tracker(st: &GameState) -> OracleOpponentTracker {
+    let v = opponent_tracker(st);
+    let mut t = OracleOpponentTracker::default();
+    t.cards = project_rows(&v.cards);
+    t.groups = v.groups.as_ref().map(project_groups);
+    t.godfrey_cards = project_rows(&v.godfrey_cards);
+    t.counts = project_counts(v.counts);
+    t
 }
 
 fn project_entities(st: &GameState) -> Vec<OracleEntity> {
@@ -77,23 +233,7 @@ fn project_entities(st: &GameState) -> Vec<OracleEntity> {
             was_set_aside_at_setup: e.was_set_aside_at_setup,
             hidden: e.info.hidden,
             discarded: e.info.discarded,
-            extra_info: match e.extra_info() {
-                ExtraInfo::None => None,
-                ExtraInfo::Incindius {
-                    turn_played,
-                    counter,
-                } => Some(OracleExtraInfo::Incindius {
-                    turn_played: i64::from(turn_played),
-                    counter: i64::from(counter),
-                }),
-                ExtraInfo::Assembled {
-                    first_half_dbf_id,
-                    second_half_dbf_id,
-                } => Some(OracleExtraInfo::Assembled {
-                    first_half_dbf_id: i64::from(first_half_dbf_id.0),
-                    second_half_dbf_id: i64::from(second_half_dbf_id.0),
-                }),
-            },
+            extra_info: project_extra_info(e.extra_info()),
         })
         .collect()
 }
@@ -139,12 +279,8 @@ impl OracleView for EngineAdapter {
             step: hs_engine::step_name(self.engine.step_raw()),
             entities: project_entities(st),
             opponent_hand: project_opponent_hand(st),
-            // player_tracker / opponent_tracker：T2-07。
-            player_tracker: OraclePlayerTracker {
-                mode: "flat".to_owned(),
-                ..OraclePlayerTracker::default()
-            },
-            opponent_tracker: Default::default(),
+            player_tracker: project_player_tracker(st),
+            opponent_tracker: project_opponent_tracker(st),
         })
     }
 

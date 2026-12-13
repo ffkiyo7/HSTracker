@@ -161,9 +161,13 @@ impl Entity {
         self.tag(tag) > 0
     }
 
-    /// `isInZone(zone:)`。
+    /// `isInZone(zone:)`：有 `FAKE_ZONE` 时以它为准。
     pub fn is_in_zone(&self, zone: Zone) -> bool {
-        self.tag(GameTag::Zone) == i64::from(zone.to_u32())
+        let current = match self.tag(GameTag::FakeZone) {
+            fake if fake > 0 => fake,
+            _ => self.tag(GameTag::Zone),
+        };
+        current == i64::from(zone.to_u32())
     }
 
     /// `zonePosition`。
@@ -307,6 +311,20 @@ impl Entity {
     /// `isSpell`。
     pub fn is_spell(&self) -> bool {
         self.card_type_is(CardType::Spell)
+    }
+
+    /// `isLocation`。
+    pub fn is_location(&self) -> bool {
+        self.card_type_is(CardType::Location)
+    }
+
+    /// `isPlayableCard`：能从手牌打出去的牌。
+    pub fn is_playable_card(&self) -> bool {
+        self.is_minion()
+            || self.is_location()
+            || self.is_spell()
+            || self.is_weapon()
+            || self.is_playable_hero()
     }
 
     /// `isSecret`。

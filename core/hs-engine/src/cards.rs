@@ -296,6 +296,10 @@ pub(crate) const EMPEROR_THAURISSAN_WONDERS: CardIdx = db::WON_133;
 pub(crate) const INCINDIUS: CardIdx = db::VAC_321;
 /// `CardIds.NonCollectible.Neutral.Incindius_EruptionToken`
 pub(crate) const INCINDIUS_ERUPTION: CardIdx = db::VAC_321t;
+/// `CardIds.NonCollectible.Neutral.SeaforiumBomber_BombToken`
+pub(crate) const SEAFORIUM_BOMB: CardIdx = db::BOT_511t;
+/// `CardIds.Collectible.Neutral.ZilliaxDeluxe3000`
+pub(crate) const ZILLIAX_DELUXE_3000: CardIdx = db::TOY_330;
 /// `CardIds.Collectible.Neutral.SphereOfSapience`
 pub(crate) const SPHERE_OF_SAPIENCE: CardIdx = db::SCH_259;
 /// `CardIds.NonCollectible.Neutral.SphereofSapience_ANewFateToken`
@@ -382,6 +386,15 @@ pub(crate) fn is_starship(card: CardIdx) -> bool {
 
 /// 疫病牌。
 pub(crate) const PLAGUES: &[CardIdx] = &[FROST_PLAGUE, BLOOD_PLAGUE, UNHOLY_PLAGUE];
+
+/// 抽到就移进 SETASIDE 的牌：只该在还在牌库里时列出来。
+pub(crate) const CAST_WHEN_DRAWN: &[CardIdx] = &[
+    FROST_PLAGUE,
+    BLOOD_PLAGUE,
+    UNHOLY_PLAGUE,
+    INCINDIUS_ERUPTION,
+    SEAFORIUM_BOMB,
+];
 
 /// 视界术（会把 `DISPLAYED_CREATOR` 写到抽到的牌上）。
 pub(crate) const FAR_SIGHTS: &[CardIdx] = &[FAR_SIGHT, FAR_SIGHT_CORE, FAR_SIGHT_VANILLA];

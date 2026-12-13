@@ -10,7 +10,7 @@ pub use hs_model::{
     Entity, EntityArena, EntityInfo, GameResult, GodfreyCard, GuessedCardState, Mode, PlayerState,
     PredictedCard, Side, StoredCard,
 };
-use hs_model::{EntityCardRef, GameTag, LogTime, Zone};
+use hs_model::{EntityCardRef, GameTag, LogTime, TrackerSettings, Zone};
 
 use crate::block::BlockStack;
 use crate::tag_actions::QueuedTagAction;
@@ -87,15 +87,43 @@ pub enum DeferredCheck {
     SetHero(u32),
 }
 
-/// 绑定的卡组（`BoundDeck` 的纯值投影，`deckMismatch` 只用到卡 id）。
+/// 套牌里的一种牌。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckCard {
+    /// 卡。
+    pub card: EntityCardRef,
+    /// 张数。
+    pub count: u32,
+}
+
+impl DeckCard {
+    /// 由卡 id 与张数建立。
+    pub fn new(card_id: &str, count: u32) -> Self {
+        Self {
+            card: EntityCardRef::from_log(card_id),
+            count,
+        }
+    }
+}
+
+/// 一组备牌（E.T.C. 或奇利亚斯豪华版 3000 型）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckSideboard {
+    /// 带备牌的那张牌。
+    pub owner: EntityCardRef,
+    /// 备牌。
+    pub cards: Vec<DeckCard>,
+}
+
+/// 绑定的卡组。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckSpec {
     /// 职业（小写原文，`reset()` 时写进 `player.originalClass`）。
     pub player_class: Box<str>,
-    /// 主卡表的卡 id。
-    pub cards: Vec<Box<str>>,
-    /// 全部备牌的卡 id。
-    pub sideboard_cards: Vec<Box<str>>,
+    /// 主卡表。
+    pub cards: Vec<DeckCard>,
+    /// 备牌。
+    pub sideboards: Vec<DeckSideboard>,
 }
 
 /// 排队阶段（`FindGameState`，原文保留）。
@@ -285,6 +313,10 @@ pub struct GameState {
     pub postponed_checks: Vec<DeferredCheck>,
     /// 绑定的卡组（`reset()` 不清）。
     pub bound_deck: Option<DeckSpec>,
+    /// 链接的对手卡组（`Player.knownOpponentDeck`，构筑局末清掉，`reset()` 不清）。
+    pub known_opponent_deck: Option<Vec<DeckCard>>,
+    /// 记牌器设置。
+    pub settings: TrackerSettings,
     /// 会话态。
     pub session: SessionState,
     /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）。
@@ -328,6 +360,8 @@ impl Default for GameState {
             deferred_checks: Vec::new(),
             postponed_checks: Vec::new(),
             bound_deck: None,
+            known_opponent_deck: None,
+            settings: TrackerSettings::default(),
             session: SessionState::Idle,
             create_game_count: 0,
             rewind_requested: false,

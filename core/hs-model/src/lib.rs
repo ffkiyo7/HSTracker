@@ -7,7 +7,8 @@
 //! - 时间轴：[`LogTime`]；行定位：[`LineRef`] / [`SourceFile`]；同名卡分行：[`ExtraInfo`]；
 //! - 实体的卡引用：[`EntityCardRef`] / [`FakeCardSpec`]；手牌标记：[`CardMark`]（T2-06）；
 //! - 对局数据：[`Entity`] / [`EntityInfo`] / [`EntityArena`] / [`PlayerState`]（12-12 拍板方案 C），只带
-//!   简单读写方法；总装的 `GameState` 与解析器内部机件留在 `hs-engine`。
+//!   简单读写方法；总装的 `GameState` 与解析器内部机件留在 `hs-engine`；
+//! - 记牌器行模型：[`CardRow`] / [`PlayerTrackerView`] / [`OpponentTrackerView`] / [`TrackerSettings`]（T2-07）。
 //!
 //! 零 serde、零 `unsafe`。
 
@@ -21,6 +22,7 @@ mod player;
 #[path = "generated/log_enums.rs"]
 mod log_enums;
 mod time;
+mod tracker;
 
 pub use card_mark::{CardMark, CardMarkInputs};
 pub use entity::{Entity, EntityArena, EntityInfo, GuessedCardState, StoredCard};
@@ -31,6 +33,10 @@ pub use line::{LineRef, SourceFile};
 pub use log_enums::{Mulligan, PlayState, State, Step, TagClass, Zone};
 pub use player::{GameResult, GodfreyCard, Mode, PlayerState, PredictedCard, Side};
 pub use time::LogTime;
+pub use tracker::{
+    CardRow, CardZoneGroups, CardZoneStatus, OpponentTrackerView, PlayerTrackerView, SideboardView,
+    TrackerCounts, TrackerSettings,
+};
 
 /// 本 crate 名，供冒烟测试与依赖链自检使用。
 pub const CRATE_NAME: &str = "hs-model";
