@@ -228,15 +228,29 @@ pub fn find_repo_root() -> Result<PathBuf, OracleError> {
 
 /// 读取并校验 `oracle-inputs.json`。
 pub fn load_oracle_inputs(repo_root: &Path) -> Result<OracleInputs, OracleError> {
-    let path = repo_root.join("HSTrackerTests/Fixtures/oracle-inputs.json");
-    let bytes = std::fs::read(&path).map_err(|source| OracleError::Io {
-        path: path.clone(),
+    read_inputs(&repo_root.join("HSTrackerTests/Fixtures/oracle-inputs.json"))
+}
+
+fn read_inputs(path: &Path) -> Result<OracleInputs, OracleError> {
+    let bytes = std::fs::read(path).map_err(|source| OracleError::Io {
+        path: path.to_owned(),
         source,
     })?;
     serde_json::from_slice(&bytes).map_err(|source| OracleError::Json {
         context: path.display().to_string(),
         source,
     })
+}
+
+/// 某个语料目录对应的输入清单：目录里自带 `oracle-inputs.json` 就用它（盲测语料），
+/// 否则用仓库里的那份（78 局门槛）。
+pub fn load_inputs_for(oracle_dir: &Path, repo_root: &Path) -> Result<OracleInputs, OracleError> {
+    let own = oracle_dir.join("oracle-inputs.json");
+    if own.is_file() {
+        read_inputs(&own)
+    } else {
+        load_oracle_inputs(repo_root)
+    }
 }
 
 /// 读取 `manifest.json`，检查语料目录结构与 `known_deviations` 白名单。

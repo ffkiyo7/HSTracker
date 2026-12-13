@@ -235,7 +235,8 @@ fn zone_latches_mark_shuffled_copies_and_entering_play() {
     );
 
     let played = st.entities.get(70).unwrap();
-    assert_eq!(played.card_id_on_entering_play.as_deref(), Some("CS2_231"));
+    let entering = played.card_on_entering_play.as_ref().unwrap();
+    assert_eq!(entering.log_id(), Some("CS2_231"));
     assert_eq!(played.info.original_zone, Some(Zone::Hand));
     assert!(!played.was_shuffled_into_deck);
 }

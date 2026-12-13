@@ -370,7 +370,7 @@ pub struct OraclePlayerTracker {
     pub bottom: Vec<OraclePositionalCardRow>,
     /// 备牌组。
     pub sideboards: Vec<OracleSideboard>,
-    /// 戈弗雷图集关联行。
+    /// 高弗雷的监控关联行。
     pub godfrey_cards: Vec<OracleCardRow>,
     /// 计数摘要。
     pub counts: OracleTrackerCounts,
@@ -388,7 +388,7 @@ pub struct OracleOpponentTracker {
     pub package_cards: Vec<OracleCardRow>,
     /// 构筑下恒为 `""`。
     pub package_label: String,
-    /// 戈弗雷图集关联行。
+    /// 高弗雷的监控关联行。
     pub godfrey_cards: Vec<OracleCardRow>,
     /// 计数摘要。
     pub counts: OracleTrackerCounts,

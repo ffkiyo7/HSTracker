@@ -410,6 +410,26 @@ impl CardDb {
     }
 }
 
+/// 常规抽牌来源（抽滤这类，旧版远程配置 `draw_card_blacklist`）的 dbfId，升序。
+fn routine_draw_sources() -> &'static [DbfId] {
+    static LIST: OnceLock<Vec<DbfId>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        include_str!("../data/draw_source_blacklist.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let (id, _) = l.split_once(' ').expect("每行是“dbfId 名字”");
+                DbfId(id.parse().expect("dbfId 是整数"))
+            })
+            .collect()
+    })
+}
+
+/// 是不是常规抽牌来源：由它抽上来的对手手牌不值得标“由某牌抽到”。
+pub fn is_routine_draw_source(id: DbfId) -> bool {
+    routine_draw_sources().binary_search(&id).is_ok()
+}
+
 /// 旧版 `Database.mechanics` 的机制名（如 `"TAUNT"`、`"ImmuneToSpellpower"`）。
 pub fn mechanic_name(tag: GameTag) -> Option<&'static str> {
     let id = tag.to_u32();
@@ -616,6 +636,15 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routine_draw_sources_are_sorted_and_searchable() {
+        let list = routine_draw_sources();
+        assert_eq!(list.len(), 400);
+        assert!(list.is_sorted_by(|a, b| a < b), "要按 dbfId 严格升序");
+        assert!(list.iter().all(|&d| is_routine_draw_source(d)));
+        assert!(!is_routine_draw_source(DbfId(0)));
+    }
 
     #[test]
     fn smoke() {

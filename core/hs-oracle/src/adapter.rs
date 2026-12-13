@@ -2,20 +2,22 @@
 //!
 //! 引擎只给结构信号与纯值状态；采样语义（何时采、怎么去重、Rewind 暂存）全部留在驱动与对齐器，
 //! 投影（`OracleState` / `OracleHeader` / `OracleGameEndSummary`）只在这里做。
-//! T2-05 只保证 `--stage 2-core` 口径的字段；其余字段按引擎现有能力填，T2-06 / T2-07 补齐。
+//! 现在保证到 `--stage 2-entities` 口径的字段；`player_tracker` / `opponent_tracker` 归 T2-07。
 
 use std::borrow::Cow;
 
+use hs_engine::views::opponent_hand;
 use hs_engine::{DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode};
 use hs_log::TimelineLine;
-use hs_model::{GameTag, LogTime, PlayerId};
+use hs_model::{ExtraInfo, GameTag, LogTime, PlayerId};
 
 use crate::project::{
     AsEngineRef, BaselineMode, EngineRef, OracleView, PushOutcome, ReplayEngine, RewindEvent,
+    oracle_card_id,
 };
 use crate::record::{
-    OracleEntity, OracleGameEndSummary, OracleHeader, OraclePlainDeck, OraclePlayerTracker,
-    OracleState,
+    OracleEntity, OracleExtraInfo, OracleGameEndSummary, OracleHeader, OracleOpponentHandCard,
+    OraclePlainDeck, OraclePlayerTracker, OracleState,
 };
 use crate::structure::{BoundDeck, MatchInfo};
 
@@ -63,8 +65,8 @@ fn project_entities(st: &GameState) -> Vec<OracleEntity> {
         .iter()
         .map(|e| OracleEntity {
             id: i64::from(e.id),
-            card_id: e.card_id.to_string(),
-            latest_card_id: e.latest_card_id().to_owned(),
+            card_id: oracle_card_id(&e.card),
+            latest_card_id: oracle_card_id(e.latest_card()),
             zone: hs_engine::zone_name(e.tag(GameTag::Zone)),
             zone_pos: e.tag(GameTag::ZonePosition),
             controller: e.tag(GameTag::Controller),
@@ -75,8 +77,39 @@ fn project_entities(st: &GameState) -> Vec<OracleEntity> {
             was_set_aside_at_setup: e.was_set_aside_at_setup,
             hidden: e.info.hidden,
             discarded: e.info.discarded,
-            // extra_info：T2-06。
-            extra_info: None,
+            extra_info: match e.extra_info() {
+                ExtraInfo::None => None,
+                ExtraInfo::Incindius {
+                    turn_played,
+                    counter,
+                } => Some(OracleExtraInfo::Incindius {
+                    turn_played: i64::from(turn_played),
+                    counter: i64::from(counter),
+                }),
+                ExtraInfo::Assembled {
+                    first_half_dbf_id,
+                    second_half_dbf_id,
+                } => Some(OracleExtraInfo::Assembled {
+                    first_half_dbf_id: i64::from(first_half_dbf_id.0),
+                    second_half_dbf_id: i64::from(second_half_dbf_id.0),
+                }),
+            },
+        })
+        .collect()
+}
+
+fn project_opponent_hand(st: &GameState) -> Vec<OracleOpponentHandCard> {
+    opponent_hand(st)
+        .into_iter()
+        .map(|c| OracleOpponentHandCard {
+            id: i64::from(c.id),
+            zone_pos: c.zone_pos,
+            card_id: oracle_card_id(&c.card),
+            card_mark: c.mark.as_str().to_owned(),
+            turn: c.turn,
+            created: c.created,
+            creator_card_id: c.creator_card.as_ref().map(oracle_card_id),
+            cost_reduction: c.cost_reduction,
         })
         .collect()
 }
@@ -105,8 +138,8 @@ impl OracleView for EngineAdapter {
             turn: st.turn_number(),
             step: hs_engine::step_name(self.engine.step_raw()),
             entities: project_entities(st),
-            // opponent_hand / player_tracker / opponent_tracker：T2-06 / T2-07。
-            opponent_hand: Vec::new(),
+            opponent_hand: project_opponent_hand(st),
+            // player_tracker / opponent_tracker：T2-07。
             player_tracker: OraclePlayerTracker {
                 mode: "flat".to_owned(),
                 ..OraclePlayerTracker::default()

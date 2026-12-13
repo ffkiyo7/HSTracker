@@ -1,11 +1,16 @@
-//! `GameState` 与实体值语义（T2-05 §3.1）。
+//! `GameState` 总装与解析器内部机件（T2-05 §3.1）。
 //!
-//! 全部类型都是纯值：`Clone` 即完整深拷贝，`PartialEq` 逐字段比较；没有 `Rc` / `RefCell` /
-//! 侧挂可变缓存，检查点回滚直接 `clone()` 整个 [`GameState`]。
+//! 实体、玩家等对局数据类型在 `hs-model`（12-12 拍板方案 C），这里重导出。全部类型都是纯值：`Clone`
+//! 即完整深拷贝，`PartialEq` 逐字段比较；没有 `Rc` / `RefCell` / 侧挂可变缓存，检查点回滚直接 `clone()`
+//! 整个 [`GameState`]。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use hs_model::{CardType, GameTag, LogTime, Zone};
+pub use hs_model::{
+    Entity, EntityArena, EntityInfo, GameResult, GodfreyCard, GuessedCardState, Mode, PlayerState,
+    PredictedCard, Side, StoredCard,
+};
+use hs_model::{EntityCardRef, GameTag, LogTime, Zone};
 
 use crate::block::BlockStack;
 use crate::tag_actions::QueuedTagAction;
@@ -13,355 +18,55 @@ use crate::tag_actions::QueuedTagAction;
 /// 旧版 `UNKNOWN HUMAN PLAYER`（匿名对手的名字）。
 pub const UNKNOWN_HUMAN_PLAYER: &str = "UNKNOWN HUMAN PLAYER";
 
-/// 旧版 `EntityInfo`（`EntityInfo.swift`）里 T2-05 用到的字段；卡牌特例字段归 T2-06。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EntityInfo {
-    /// 首次离开 / 进入的有效区域（`zoneChange` 锁存）。
-    pub original_zone: Option<Zone>,
-    /// 首次 `CONTROLLER` 赋值（`controllerChange` 里 `prevValue <= 0`）。
-    pub original_controller: i64,
-    /// 由效果生成。
-    pub created: bool,
-    /// 被弃掉。T2-05 只在 `zoneChangeFromOther`（DECK → SETASIDE → HAND）里照旧版清零；
-    /// 置 `true`（`Player.handDiscard`，`Player.swift:984`）与 `createInDeck` 的清零
-    /// （`Player.swift:877-879`）归 T2-06——不在 `2-core` 口径内。
-    pub discarded: bool,
-    /// 回到牌库。T2-05 不写；置 `true`（`Player.handToDeck` / `boardToDeck`，`Player.swift:907,920`）
-    /// 归 T2-06——不在 `2-core` 口径内。
-    pub returned: bool,
-    /// 对我方隐藏。
-    pub hidden: bool,
-    /// 换牌换掉。
-    pub mulliganed: bool,
-    /// 开局前就在坟场（`Souleater's Scythe`）。
-    pub in_graveyard_at_start_of_game: bool,
-    /// 还有排队中的创建期标签动作。
-    pub has_outstanding_tag_changes: bool,
-    /// 在历史栏里揭示过（`revealedOnHistory`，T2-06 完整实现）。
-    pub revealed_on_history: bool,
-    /// 牌库位置标记（dredge 等，T2-06 完整实现）。
-    pub deck_index: i64,
-    /// `TRANSFORMED_FROM_CARD` 对应的卡（`set(originalCardId:)`）。
-    pub original_card_id: Option<Box<str>>,
-    /// `SHOW_ENTITY` / `CHANGE_ENTITY` 之前的卡 id。
-    pub card_id_before_reveal: Option<Box<str>>,
-    /// `CHANGE_ENTITY` 前是否已是 created。
-    pub original_entity_was_created: Option<bool>,
-    latest_card_id: Option<Box<str>>,
-}
-
-/// 一个实体（`Entity.swift`）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entity {
-    /// 实体 id。
-    pub id: u32,
-    /// 名字（只有 `GameEntity` 与玩家实体会有）。
-    pub name: Option<Box<str>>,
-    /// 卡 id（可能为空串）。
-    pub card_id: Box<str>,
-    /// 动态标签表：按 `GameTag` 数值升序，值统一 `i64`（12-07 拍板）。
-    tags: Vec<(GameTag, i64)>,
-    /// 附加信息。
-    pub info: EntityInfo,
-    /// Fork 锁存：效果洗入牌库的复制品（`markShuffledIntoDeck`）。
-    pub was_shuffled_into_deck: bool,
-    /// Fork 锁存：开局阶段直接创建进 SETASIDE（`markSetAsideAtSetup`）。
-    pub was_set_aside_at_setup: bool,
-    /// Fork 锁存：进入战场时的卡 id（`updateZoneLatches`）。
-    pub card_id_on_entering_play: Option<Box<str>>,
-}
-
-impl Entity {
-    /// 新实体（旧版 `Entity(id:)`）。
-    pub fn new(id: u32) -> Self {
-        Self {
-            id,
-            name: None,
-            card_id: Box::from(""),
-            tags: Vec::new(),
-            info: EntityInfo::default(),
-            was_shuffled_into_deck: false,
-            was_set_aside_at_setup: false,
-            card_id_on_entering_play: None,
-        }
-    }
-
-    fn tag_pos(&self, tag: GameTag) -> Result<usize, usize> {
-        let key = tag.to_u32();
-        self.tags.binary_search_by_key(&key, |(t, _)| t.to_u32())
-    }
-
-    /// `entity[tag]`（没有则 0）。
-    pub fn tag(&self, tag: GameTag) -> i64 {
-        match self.tag_pos(tag) {
-            Ok(i) => self.tags[i].1,
-            Err(_) => 0,
-        }
-    }
-
-    /// `entity[tag] = value`。
-    pub fn set_tag(&mut self, tag: GameTag, value: i64) {
-        match self.tag_pos(tag) {
-            Ok(i) => self.tags[i].1 = value,
-            Err(i) => self.tags.insert(i, (tag, value)),
-        }
-    }
-
-    /// 全部标签（按数值升序）。
-    pub fn tags(&self) -> &[(GameTag, i64)] {
-        &self.tags
-    }
-
-    /// `has(tag:)`：值 > 0。
-    pub fn has(&self, tag: GameTag) -> bool {
-        self.tag(tag) > 0
-    }
-
-    /// `isInZone(zone:)`。
-    pub fn is_in_zone(&self, zone: Zone) -> bool {
-        self.tag(GameTag::Zone) == i64::from(zone.to_u32())
-    }
-
-    /// `isControlled(by:)`。
-    pub fn is_controlled_by(&self, controller: i64) -> bool {
-        let lettuce = self.tag(GameTag::LettuceController);
-        if lettuce > 0 {
-            return lettuce == controller;
-        }
-        if self.has(GameTag::Controller) {
-            self.tag(GameTag::Controller) == controller
-        } else {
-            false
-        }
-    }
-
-    /// `hasCardId`：卡 id 非空白。
-    pub fn has_card_id(&self) -> bool {
-        !self.card_id.trim().is_empty()
-    }
-
-    /// `info.latestCardId`：没单独记过就是当前卡 id。
-    pub fn latest_card_id(&self) -> &str {
-        self.info.latest_card_id.as_deref().unwrap_or(&self.card_id)
-    }
-
-    /// 设置 `info.latestCardId`。
-    pub fn set_latest_card_id(&mut self, card_id: &str) {
-        self.info.latest_card_id = Some(Box::from(card_id));
-    }
-
-    fn card_type_is(&self, t: CardType) -> bool {
-        self.tag(GameTag::Cardtype) == i64::from(t.to_u32())
-    }
-
-    /// `isHero`。
-    pub fn is_hero(&self) -> bool {
-        self.card_type_is(CardType::Hero)
-    }
-
-    /// `isHeroPower`。
-    pub fn is_hero_power(&self) -> bool {
-        self.card_type_is(CardType::HeroPower)
-    }
-
-    /// `isEnchantment`。
-    pub fn is_enchantment(&self) -> bool {
-        self.card_type_is(CardType::Enchantment)
-    }
-
-    /// `isMinion`。
-    pub fn is_minion(&self) -> bool {
-        self.has(GameTag::Cardtype) && self.card_type_is(CardType::Minion)
-    }
-
-    /// `info.getCreatorId()`。
-    pub fn creator_id(&self) -> i64 {
-        if self.info.hidden {
-            return 0;
-        }
-        let mut id = self.tag(GameTag::DisplayedCreator);
-        if id == 0 {
-            id = self.tag(GameTag::Creator);
-        }
-        id
-    }
-
-    /// 估算堆内存（字节），供检查点环内存摸底；确定性，只看容量与长度。
-    pub fn heap_bytes(&self) -> usize {
-        let s = |b: &Option<Box<str>>| b.as_ref().map_or(0, |s| s.len());
-        self.tags.capacity() * size_of::<(GameTag, i64)>()
-            + self.card_id.len()
-            + s(&self.name)
-            + s(&self.card_id_on_entering_play)
-            + s(&self.info.original_card_id)
-            + s(&self.info.card_id_before_reveal)
-            + s(&self.info.latest_card_id)
-    }
-}
-
-/// 实体表：按 id 直接寻址的紧凑数组，按 id 升序遍历即 O(N)，`Clone` 为连续内存拷贝。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EntityArena {
-    slots: Vec<Option<Entity>>,
-    len: usize,
-}
-
-impl EntityArena {
-    /// 取实体。
-    pub fn get(&self, id: u32) -> Option<&Entity> {
-        self.slots.get(id as usize).and_then(Option::as_ref)
-    }
-
-    /// 取可变实体。
-    pub fn get_mut(&mut self, id: u32) -> Option<&mut Entity> {
-        self.slots.get_mut(id as usize).and_then(Option::as_mut)
-    }
-
-    /// 按 `i64` id 取（日志里的 tag 值），负数或越界为 `None`。
-    pub fn get_i64(&self, id: i64) -> Option<&Entity> {
-        u32::try_from(id).ok().and_then(|id| self.get(id))
-    }
-
-    /// 是否存在。
-    pub fn contains(&self, id: u32) -> bool {
-        self.get(id).is_some()
-    }
-
-    /// 插入或覆盖。
-    pub fn insert(&mut self, entity: Entity) {
-        let i = entity.id as usize;
-        if i >= self.slots.len() {
-            self.slots.resize_with(i + 1, || None);
-        }
-        if self.slots[i].is_none() {
-            self.len += 1;
-        }
-        self.slots[i] = Some(entity);
-    }
-
-    /// 不存在则插入 `Entity::new(id)`，返回可变引用。
-    pub fn get_or_insert(&mut self, id: u32) -> &mut Entity {
-        if !self.contains(id) {
-            self.insert(Entity::new(id));
-        }
-        self.slots[id as usize].as_mut().expect("刚插入")
-    }
-
-    /// 清空。
-    pub fn clear(&mut self) {
-        self.slots.clear();
-        self.len = 0;
-    }
-
-    /// 实体数。
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// 是否为空。
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// 按 id 升序遍历。
-    pub fn iter(&self) -> impl Iterator<Item = &Entity> + '_ {
-        self.slots.iter().filter_map(Option::as_ref)
-    }
-
-    /// 估算堆内存（字节）。
-    pub fn heap_bytes(&self) -> usize {
-        self.slots.capacity() * size_of::<Option<Entity>>()
-            + self.iter().map(Entity::heap_bytes).sum::<usize>()
-    }
-}
-
-/// 场景（`Mode`，`LoadingScreen` 的 `prevMode` / `currMode`）。只区分对局逻辑用得到的几个。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Mode {
-    /// `INVALID` 或未知
-    #[default]
-    Invalid,
-    /// `GAMEPLAY`
-    Gameplay,
-    /// `HUB`
-    Hub,
-    /// `TOURNAMENT`
-    Tournament,
-    /// `ADVENTURE`
-    Adventure,
-    /// 其余场景（小写原文）
-    Other(Box<str>),
-}
-
-impl Mode {
-    /// 照抄 `Mode(rawValue: name.lowercased()) ?? .invalid`（其余场景保留原文）。
-    pub fn from_log_name(name: &str) -> Self {
-        let lower = name.to_ascii_lowercase();
-        match lower.as_str() {
-            "invalid" | "" => Self::Invalid,
-            "gameplay" => Self::Gameplay,
-            "hub" => Self::Hub,
-            "tournament" => Self::Tournament,
-            "adventure" => Self::Adventure,
-            _ => Self::Other(lower.into_boxed_str()),
-        }
-    }
-}
-
-/// 局末结果（`GameResult`）。
+/// 牌库里的位置（`DeckLocation`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GameResult {
-    /// `unknown`
+pub enum DeckLocation {
+    /// 随机洗入
     #[default]
     Unknown,
-    /// `win`
-    Win,
-    /// `loss`
-    Loss,
-    /// `draw`
-    Draw,
+    /// 顶部
+    Top,
+    /// 底部
+    Bottom,
 }
 
-impl GameResult {
-    /// Oracle 里的写法（`"\(game.gameResult)".uppercased()`）。
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unknown => "UNKNOWN",
-            Self::Win => "WIN",
-            Self::Loss => "LOSS",
-            Self::Draw => "DRAW",
-        }
-    }
+/// 当前块预计会生成的一张牌（`knownCardIds` 的元组）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KnownCard {
+    /// 卡；[`EntityCardRef::None`] 表示只知道是某实体的复制品。
+    pub card: EntityCardRef,
+    /// 位置。
+    pub location: DeckLocation,
+    /// 复制自哪个实体（旧版 `copyOfCardId`，-1 表示当时对手没有手牌）。
+    pub copy_of: Option<i64>,
+    /// 附加信息取自哪个实体（旧版存 `EntityInfo` 引用，用到时才读）。
+    pub info_of: Option<u32>,
 }
 
-/// 一方玩家（`Player.swift` 里 T2-05 用到的部分）。
+/// 选择面板的一次选择（`ChoicesHandler.OfferedChoice` / `CompletedChoice`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OfferedChoice {
+    /// 选择 id。
+    pub id: u32,
+    /// 选择方 `PlayerID`。
+    pub player_id: i64,
+    /// `ChoiceType=GENERAL`（发现 / 感知宝珠等；换牌不看）。
+    pub is_general: bool,
+    /// 来源实体（没有则 1，照抄旧版）。
+    pub source_entity_id: u32,
+    /// 给出的选项。
+    pub offered: Vec<u32>,
+    /// 选中的。
+    pub chosen: Vec<u32>,
+}
+
+/// 正在读的选择段落（`ChoicesHandler._tmpChoice`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlayerState {
-    /// `PlayerID`（`reset()` 后为 -1）。
-    pub id: i64,
-    /// 玩家名（`reset()` 后为空串）。
-    pub name: Box<str>,
-    /// 疲劳值。
-    pub fatigue: i64,
-    /// `originalClass`（`reset()` 时取绑定卡组职业，`set(playerHero:)` 取英雄职业）。
-    pub original_class: Option<Box<str>>,
-    /// 开局英雄卡 id（`set(playerHero:)`）。
-    pub hero_card_id: Option<Box<str>>,
-    /// Splendiferous Whizbang。
-    pub is_playing_whizbang: bool,
-}
-
-impl Default for PlayerState {
-    fn default() -> Self {
-        Self {
-            id: -1,
-            name: Box::from(""),
-            fatigue: 0,
-            original_class: None,
-            hero_card_id: None,
-            is_playing_whizbang: false,
-        }
-    }
+pub enum PendingChoice {
+    /// 正在读给出的选项。
+    Offering(OfferedChoice),
+    /// 正在读选中的结果。
+    Choosing(OfferedChoice),
 }
 
 /// 排队中的回合开始（`PlayerTurn`）。
@@ -461,6 +166,62 @@ pub struct ParserState {
     pub in_meta_burned_card: bool,
 }
 
+/// 卡牌特例的跨块状态（`Game` 上的零散字段，全部随 `Game.reset()` 清零）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardHookState {
+    /// 每个块预计生成的牌（`knownCardIds`，键为块 id，先进先出）。
+    pub known_cards: BTreeMap<u32, Vec<KnownCard>>,
+    /// 牌库位置计数（`dredgeCounter`，越大越新）。
+    pub dredge_counter: i64,
+    /// 进场次序计数。
+    pub board_order_counter: u32,
+    /// 上一张从手牌打出的实体（`lastCardPlayed`）。
+    pub last_card_played: u32,
+    /// 对手最近一次发现选中的实体（`lastEntityChosenOnDiscover`）。
+    pub last_discover_choice: i64,
+    /// 变色龙卡米洛斯变形揭示的手牌（实体, 卡）。
+    pub chameleos_reveal: Option<(u32, EntityCardRef)>,
+    /// 对手打出了三角测量。
+    pub triangulate_played: bool,
+    /// 灵质处决消灭的随从（键为 `PlayerID`）。
+    pub slimed_minions: BTreeMap<i64, Vec<EntityCardRef>>,
+    /// 本局进过场的随从（卡, 控制者），按进场顺序。
+    pub minions_in_play: Vec<(EntityCardRef, i64)>,
+    /// 抽到的疫病（栈）。
+    pub last_plague_drawn: Vec<EntityCardRef>,
+    /// 已处理过发射的块。
+    pub starship_launch_block_ids: Vec<u32>,
+    /// 牌组里混进对方牌的一方（阿扎莉娜，存原始控制者）。
+    pub controllers_with_deck_copied_from_enemy: BTreeSet<i64>,
+    /// 我方本回合用过英雄技能。
+    pub player_used_hero_power: bool,
+    /// 对手本回合用过英雄技能。
+    pub opponent_used_hero_power: bool,
+    /// 日志玩家名 → `PlayerID`。
+    pub player_ids_by_name: Vec<(Box<str>, i64)>,
+    /// 已读到的选择（`choicesById`）。
+    pub choices: BTreeMap<u32, OfferedChoice>,
+    /// 正在读的选择。
+    pub pending_choice: Option<PendingChoice>,
+}
+
+impl CardHookState {
+    /// 估算堆内存（字节）。
+    pub fn heap_bytes(&self) -> usize {
+        self.known_cards
+            .values()
+            .map(|v| v.capacity() * size_of::<KnownCard>() + size_of::<(u32, Vec<KnownCard>)>())
+            .sum::<usize>()
+            + self.minions_in_play.capacity() * size_of::<(EntityCardRef, i64)>()
+            + self.choices.len() * size_of::<(u32, OfferedChoice)>()
+            + self
+                .choices
+                .values()
+                .map(|c| (c.offered.capacity() + c.chosen.capacity()) * 4)
+                .sum::<usize>()
+    }
+}
+
 /// 引擎的完整状态：`(GameState, InputEvent) -> GameState`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameState {
@@ -472,6 +233,8 @@ pub struct GameState {
     pub opponent: PlayerState,
     /// 解析器状态。
     pub parser: ParserState,
+    /// 卡牌特例状态。
+    pub hooks: CardHookState,
     /// 局末结果。
     pub game_result: GameResult,
     /// 投降。
@@ -539,6 +302,7 @@ impl Default for GameState {
             player: PlayerState::default(),
             opponent: PlayerState::default(),
             parser: ParserState::default(),
+            hooks: CardHookState::default(),
             game_result: GameResult::Unknown,
             was_conceded: false,
             game_ended: true,
@@ -573,6 +337,63 @@ impl Default for GameState {
 }
 
 impl GameState {
+    /// 一方。
+    pub fn side(&self, side: Side) -> &PlayerState {
+        match side {
+            Side::Player => &self.player,
+            Side::Opponent => &self.opponent,
+        }
+    }
+
+    /// 一方（可变）。
+    pub fn side_mut(&mut self, side: Side) -> &mut PlayerState {
+        match side {
+            Side::Player => &mut self.player,
+            Side::Opponent => &mut self.opponent,
+        }
+    }
+
+    /// 旧版常见写法 `entity.isControlled(by: player.id) ? player : opponent`。
+    pub fn side_of(&self, e: &Entity) -> Side {
+        if e.is_controlled_by(self.player.id) {
+            Side::Player
+        } else {
+            Side::Opponent
+        }
+    }
+
+    /// 实体是否由这一方控制。
+    pub fn is_controlled_by_side(&self, e: &Entity, side: Side) -> bool {
+        e.is_controlled_by(self.side(side).id)
+    }
+
+    /// `player.playerEntities`（该方控制、且没有排队中的创建期标签），按 id 升序。
+    pub fn side_entities(&self, side: Side) -> impl Iterator<Item = &Entity> + '_ {
+        let id = self.side(side).id;
+        self.entities
+            .iter()
+            .filter(move |e| !e.info.has_outstanding_tag_changes && e.is_controlled_by(id))
+    }
+
+    /// `player.hand` / `board` / `deck` / `graveyard`…，按 id 升序。
+    pub fn side_in_zone(&self, side: Side, zone: Zone) -> impl Iterator<Item = &Entity> + '_ {
+        self.side_entities(side).filter(move |e| e.is_in_zone(zone))
+    }
+
+    /// `player.revealedEntities`。
+    pub fn revealed_entities(&self, side: Side) -> impl Iterator<Item = &Entity> + '_ {
+        let id = self.side(side).id;
+        // 食魂者之镰把实体直接建在坟场：对手的不算公开，我方的等换牌结束。
+        let show_start_graveyard = side == Side::Player && self.is_mulligan_done();
+        self.entities.iter().filter(move |e| {
+            !e.info.has_outstanding_tag_changes
+                && (e.is_controlled_by(id) || e.info.original_controller == id)
+                && e.has_card_id()
+                && (show_start_graveyard
+                    || !(e.info.in_graveyard_at_start_of_game && e.is_in_zone(Zone::Graveyard)))
+        })
+    }
+
     /// 当前分段号。
     pub fn segment(&self) -> u32 {
         self.create_game_count.saturating_sub(1)
@@ -692,6 +513,9 @@ impl GameState {
                 .sum::<usize>()
             + self.parser.queue.capacity() * size_of::<QueuedTagAction>()
             + self.parser.blocks.heap_bytes()
+            + self.hooks.heap_bytes()
+            + self.player.heap_bytes()
+            + self.opponent.heap_bytes()
             + self.turn_queue.capacity() * size_of::<PlayerTurn>()
             + (self.deferred_checks.capacity() + self.postponed_checks.capacity())
                 * size_of::<DeferredCheck>()

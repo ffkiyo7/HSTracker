@@ -3,15 +3,13 @@
 //! 旧版把动作做成闭包排进 `creationTagActionQueue`；这里改为纯值 [`QueuedTagAction`]，
 //! 执行时按 `(entity_id, tag, value, prev_value)` 重新分发，读到的是执行那一刻的状态，与闭包一致。
 //!
-//! T2-05 只移植影响实体基础字段、回合 / 步骤、胜负与延迟排空的动作；`TagChangeActions` 里其余
-//! 卡牌特例（dredge `deckIndex`、Whizbang 牌库、Azalina、Ectoplasm、复制 / 链接实体、法力 / 手牌上限
-//! 面板等）归 T2-06 / T2-07，在各自位置注明。
+//! 卡牌特例在 `tag_card_hooks.rs`，牌的去向事件在 `player_events.rs`；法力 / 手牌上限等面板归 T2-07。
 
-use hs_model::{GameTag, PlayState, State, Step, Zone};
+use hs_model::{CardType, EntityCardRef, GameTag, Mulligan, PlayState, State, Step, Zone};
 
-use crate::cards;
-use crate::state::{DeferredCheck, GameState, PlayerTurn};
+use crate::state::{DeferredCheck, Entity, GameState, PlayerTurn, Side};
 use crate::zone_latches::{mark_set_aside_at_setup, mark_shuffled_into_deck, update_zone_latches};
+use crate::{cards, player_events, tag_card_hooks};
 
 /// 排队中的创建期标签动作（替代旧版闭包，纯值，随 `GameState` 一起克隆）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +69,7 @@ pub(crate) fn invoke_queued_actions(st: &mut GameState) {
     }
 }
 
-/// `TagChangeActions.findAction` 的分发（T2-05 范围内）。
+/// `TagChangeActions.findAction` 的分发。
 fn run_action(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i64) {
     match tag {
         GameTag::Zone => {
@@ -96,32 +94,47 @@ fn run_action(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i64) 
             mark_shuffled_into_deck(st, id);
         }
         GameTag::DisplayedCreator => {
-            // azalinaCopyCreated / ectoplasmCreated：T2-06。
+            tag_card_hooks::azalina_copy(st, id, value);
             creator_changed(st, id, value);
+            tag_card_hooks::ectoplasm(st, id, value);
             mark_shuffled_into_deck(st, id);
         }
-        // step / turn / mulligan_state / hero_entity / maxresources / maxhandsize / corpses：
-        // 旧版只更新面板与计数（`handleBeginMulligan`、职业、法力 / 手牌上限、尸体），不改实体与回合，
-        // 归 T2-06 / T2-07 / 阶段 3。
+        GameTag::WhizbangDeckId => tag_card_hooks::whizbang_deck_id(st, id, value),
+        GameTag::MulliganState => tag_card_hooks::mulligan_state(st, id, value),
+        GameTag::CopiedFromEntityId => tag_card_hooks::card_copy(st, id, value),
+        GameTag::LinkedEntity => tag_card_hooks::linked_entity(st, id, value),
+        GameTag::ForgeRevealed => tag_card_hooks::forge_revealed(st, id),
+        GameTag::PrepareRevealed => tag_card_hooks::prepare_revealed(st, id, value, prev),
+        GameTag::Revealed => tag_card_hooks::revealed(st, id),
+        GameTag::ParentCard => tag_card_hooks::parent_card(st, id, value, prev),
+        GameTag::CantPlay => tag_card_hooks::cant_play(st, id),
+        GameTag::Immolatestage => tag_card_hooks::immolate_stage(st, id, value),
+        GameTag::Turn => tag_card_hooks::turn(st),
+        // step / hero_entity / maxresources / maxhandsize / corpses：旧版只更新面板与计数
+        // （职业、法力 / 手牌上限、尸体），不改实体与回合，归 T2-07 / 阶段 3。
         _ => {}
     }
 }
 
 fn controller_change(st: &mut GameState, id: u32, prev: i64, value: i64) {
-    let player_id = st.player.id;
+    let (player_id, opponent_id) = (st.player.id, st.opponent.id);
     let Some(entity) = st.entities.get_mut(id) else {
         return;
     };
-    if &*entity.card_id == cards::SPLENDIFEROUS_WHIZBANG && value == player_id {
+    if entity.card.is(cards::SPLENDIFEROUS_WHIZBANG) && value == player_id {
         st.player.is_playing_whizbang = true;
     }
-    let Some(entity) = st.entities.get_mut(id) else {
-        return;
-    };
     if prev <= 0 {
         entity.info.original_controller = value;
+        return;
     }
-    // 偷取（playerStolen / opponentStolen）：T2-07 行模型。
+    let stolen = !entity.has(GameTag::PlayerId)
+        && (value == player_id || value == opponent_id)
+        && (entity.is_in_zone(Zone::Secret) || entity.is_in_zone(Zone::Play));
+    if stolen {
+        let turn = st.turn_number();
+        player_events::moved(st, id, turn);
+    }
 }
 
 fn fatigue_change(st: &mut GameState, id: u32, value: i64) {
@@ -184,12 +197,23 @@ fn transformed_from_card_change(st: &mut GameState, id: u32, value: i64) {
     let Some(entity) = st.entities.get_mut(id) else {
         return;
     };
-    // `info.set(originalCardId:)`：按 dbfId 查卡。
+    // `info.set(originalCardId:)`：`Cards.by(dbfId:)` 只查可收集的牌。
     let db = hs_carddb::db();
-    entity.info.original_card_id = u32::try_from(value)
+    let found = u32::try_from(value)
         .ok()
-        .and_then(|dbf| db.by_dbf_id(hs_carddb::DbfId(dbf)))
-        .map(|idx| Box::from(db.card(idx).card_id().as_str()));
+        .and_then(|dbf| db.by_dbf_id_collectible(hs_carddb::DbfId(dbf)))
+        .filter(|&idx| is_listed_collectible(&db.card(idx)));
+    entity.info.original_card = found.map_or(EntityCardRef::None, EntityCardRef::Known);
+}
+
+/// `Cards.collectible()` 的过滤口径。
+fn is_listed_collectible(card: &hs_carddb::Card) -> bool {
+    use hs_carddb::CardSet;
+    match card.card_type() {
+        CardType::HeroPower => false,
+        CardType::Hero => !matches!(card.set(), Some(CardSet::Expert1 | CardSet::HeroSkins)),
+        _ => true,
+    }
 }
 
 fn num_turns_in_play_change(st: &mut GameState, id: u32, value: i64) {
@@ -241,11 +265,12 @@ fn creator_changed(st: &mut GameState, id: u32, value: i64) {
     if displayed_creator_id == i64::from(id) {
         return;
     }
-    if let Some(dc) = st.entities.get_i64(displayed_creator_id) {
-        let c = &*dc.card_id;
-        if c == cards::FAR_SIGHT || c == cards::FAR_SIGHT_CORE || c == cards::FAR_SIGHT_VANILLA {
-            return;
-        }
+    if st
+        .entities
+        .get_i64(displayed_creator_id)
+        .is_some_and(|dc| dc.card.is_any(cards::FAR_SIGHTS))
+    {
+        return;
     }
     let creator_id = entity.tag(GameTag::Creator);
     if creator_id == i64::from(id) {
@@ -258,7 +283,7 @@ fn creator_changed(st: &mut GameState, id: u32, value: i64) {
         return;
     }
     if let Some(creator) = st.entities.get_i64(creator_id) {
-        if &*creator.card_id == cards::WHIZBANG_THE_WONDERFUL {
+        if creator.card.is(cards::WHIZBANG_THE_WONDERFUL) {
             return;
         }
         let controller = creator.tag(GameTag::Controller);
@@ -299,15 +324,32 @@ fn zone_change(st: &mut GameState, id: u32, value: i64, prev: i64) {
             entity.info.original_zone = zone_from_raw(value);
         }
     }
-    // updateBoardOrder：T2-07。
+    let controller = entity.tag(GameTag::Controller);
+    if value == z(Zone::Play) && prev != z(Zone::Play) {
+        // `updateBoardOrder`
+        st.hooks.board_order_counter += 1;
+        entity.info.board_order = Some(st.hooks.board_order_counter);
+    }
     let Some(prev_zone) = zone_from_raw(prev) else {
         return;
     };
+    let mv = Move {
+        id,
+        from: prev_zone,
+        to: zone_from_raw(value),
+        side: side_of_controller(st, controller),
+    };
     match prev_zone {
-        Zone::Deck => zone_change_from_deck(st, id, value),
-        Zone::Hand => zone_change_from_hand(st, id),
-        // zoneChangeFromPlay / zoneChangeFromSecret：只调面板事件（T2-07 / 阶段 3）。
-        Zone::Play | Zone::Secret => {}
+        Zone::Deck => zone_change_from_deck(st, mv),
+        Zone::Hand => zone_change_from_hand(st, mv),
+        Zone::Play => zone_change_from_play(st, mv),
+        Zone::Secret => {
+            if mv.to == Some(Zone::Setaside) && mv.side == Some(Side::Opponent) {
+                let turn = st.turn_number();
+                player_events::opponent_secret_removed(st, id, turn);
+            }
+            // 移除奥秘候选：阶段 3。
+        }
         Zone::Invalid => {
             let setup_done = st.setup_done;
             if !setup_done
@@ -329,17 +371,52 @@ fn zone_change(st: &mut GameState, id: u32, value: i64, prev: i64) {
                     e.info.original_zone = Some(Zone::Deck);
                     mark_set_aside_at_setup(e, value);
                 }
-                simulate_zone_changes_from_deck(st, id, value);
+                simulate_zone_changes_from_deck(st, mv);
             } else {
-                zone_change_from_other(st, id, value);
+                zone_change_from_other(st, mv);
             }
         }
         Zone::Setaside | Zone::Graveyard | Zone::Removedfromgame => {
-            zone_change_from_other(st, id, value);
+            zone_change_from_other(st, mv);
         }
         _ => {}
     }
-    // minionsInPlay：阶段 3。
+    if value == z(Zone::Play)
+        && let Some(e) = st.entities.get(id)
+        && e.is_minion()
+    {
+        let entry = (e.card.clone(), e.tag(GameTag::Controller));
+        st.hooks.minions_in_play.push(entry);
+    }
+}
+
+/// 一次换区。
+#[derive(Clone, Copy)]
+struct Move {
+    id: u32,
+    /// 从哪来（旧版 `prevValue`；经 `zoneChangeFromOther` 转过来的可能不是牌库）。
+    from: Zone,
+    /// 到哪去；不认识的区域为 `None`，各分支都不处理。
+    to: Option<Zone>,
+    /// `CONTROLLER` 标签对应的一方（双方 id 没定时为 `None`）。
+    side: Option<Side>,
+}
+
+fn side_of_controller(st: &GameState, controller: i64) -> Option<Side> {
+    [Side::Player, Side::Opponent]
+        .into_iter()
+        .find(|&s| st.side(s).id == controller)
+}
+
+impl Move {
+    /// 我方的事件大多要求卡已知，对手的不要求。
+    fn side_if_known(self, st: &GameState) -> Option<Side> {
+        let known = st
+            .entities
+            .get(self.id)
+            .is_some_and(|e| !e.latest_card().is_none());
+        self.side.filter(|&s| s == Side::Opponent || known)
+    }
 }
 
 fn zone_from_raw(v: i64) -> Option<Zone> {
@@ -351,109 +428,293 @@ fn zone_from_raw(v: i64) -> Option<Zone> {
     }
 }
 
-fn simulate_zone_changes_from_deck(st: &mut GameState, id: u32, value: i64) {
-    if value == z(Zone::Deck) {
+/// 开局就在别处的牌：依次模拟 DECK → HAND → PLAY → 目标区。
+fn simulate_zone_changes_from_deck(st: &mut GameState, mv: Move) {
+    if mv.to == Some(Zone::Deck) {
         return;
     }
-    let Some(entity) = st.entities.get_mut(id) else {
+    let Some(entity) = st.entities.get_mut(mv.id) else {
         return;
     };
-    if value == z(Zone::Setaside) {
+    if mv.to == Some(Zone::Setaside) {
         entity.info.created = true;
         return;
     }
-    // 其余：依次模拟 DECK → HAND → PLAY → value 的面板事件（`zoneChangeFromDeck` 置 `deckIndex = 0`）。
-    if entity.is_hero() && !is_playable_hero(&entity.card_id)
+    if entity.is_hero() && !entity.is_playable_hero()
         || entity.is_hero_power()
         || entity.has(GameTag::PlayerId)
-        || entity.tag(GameTag::Cardtype) == i64::from(hs_model::CardType::Game.to_u32())
+        || entity.tag(GameTag::Cardtype) == i64::from(CardType::Game.to_u32())
         || entity.has(GameTag::Creator)
     {
         return;
     }
-    zone_change_from_deck(st, id, z(Zone::Hand));
-    if value == z(Zone::Hand) {
-        return;
+    let stops = [Zone::Deck, Zone::Hand, Zone::Play];
+    for (from, to) in stops.iter().copied().zip([Zone::Hand, Zone::Play]) {
+        let step = Move {
+            from,
+            to: Some(to),
+            ..mv
+        };
+        if from == Zone::Deck {
+            zone_change_from_deck(st, step);
+        } else {
+            zone_change_from_hand(st, step);
+        }
+        if mv.to == Some(to) {
+            return;
+        }
     }
-    zone_change_from_hand(st, id);
-}
-
-/// `isPlayableHero` 的卡库部分：`card.set != .hero_skins && card.collectible`。
-fn is_playable_hero(card_id: &str) -> bool {
-    let db = hs_carddb::db();
-    db.by_card_id(card_id).is_some_and(|idx| {
-        let card = db.card(idx);
-        card.collectible() && card.set() != Some(hs_carddb::CardSet::HeroSkins)
-    })
+    let from = Zone::Play;
+    zone_change_from_play(st, Move { from, ..mv });
 }
 
 /// `zoneChangeFromOther`。
-fn zone_change_from_other(st: &mut GameState, id: u32, value: i64) {
-    if zone_from_raw(value).is_none() {
+fn zone_change_from_other(st: &mut GameState, mv: Move) {
+    let Some(to) = mv.to else {
         return;
-    }
+    };
+    let id = mv.id;
     let Some(entity) = st.entities.get_mut(id) else {
         return;
     };
-    if entity.info.original_zone == Some(Zone::Deck) && value != z(Zone::Deck) {
+    if entity.info.original_zone == Some(Zone::Deck) && to != Zone::Deck {
         // DECK → SETASIDE → HAND（如 Tracking）。
         entity.info.discarded = false;
-        zone_change_from_deck(st, id, value);
+        zone_change_from_deck(st, mv);
         return;
     }
     entity.info.created = true;
-    // 其余分区事件（Overplanner / Kaldorei Cultivator 的 deckIndex 等）：T2-06 / T2-07。
-}
-
-/// `zoneChangeFromHand`：离开手牌时清掉换牌标记；其余是面板事件（T2-07）。
-fn zone_change_from_hand(st: &mut GameState, id: u32) {
-    if let Some(e) = st.entities.get_mut(id) {
-        e.info.mulliganed = false;
-    }
-}
-
-/// `zoneChangeFromDeck`（实体字段部分）。
-fn zone_change_from_deck(st: &mut GameState, id: u32, value: i64) {
-    let Some(zone) = zone_from_raw(value) else {
-        return;
-    };
-    let setup_done = st.setup_done;
-    let block_card_tracking = st
-        .parser
-        .blocks
-        .current()
-        .is_some_and(|b| b.card_id_is(cards::TRACKING_VANILLA));
-    let (player_id, opponent_id) = (st.player.id, st.opponent.id);
-    let Some(entity) = st.entities.get_mut(id) else {
-        return;
-    };
-    entity.info.deck_index = 0;
-    match zone {
-        Zone::Setaside | Zone::Removedfromgame => {
-            if !setup_done {
-                entity.info.created = true;
-                return;
-            }
-            // 开局后：joustReveals 计数，其余是面板事件（T2-07）。
-            let controller = entity.tag(GameTag::Controller);
-            if (controller == player_id || controller == opponent_id) && st.joust_reveals > 0 {
-                st.joust_reveals -= 1;
+    let turn = st.turn_number();
+    match to {
+        Zone::Play => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::create_in_play(st, side, id, turn);
             }
         }
-        Zone::Graveyard if block_card_tracking => {
-            entity.info.hidden = true;
-            entity.set_tag(GameTag::Zone, z(Zone::Deck));
+        Zone::Deck => {
+            let Some(side) = mv.side_if_known(st) else {
+                return;
+            };
+            if side == Side::Player {
+                let block = st.parser.blocks.current();
+                let sign = match block {
+                    Some(b) if b.card_is(cards::OVERPLANNER) => 1,
+                    Some(b) if b.card_is(cards::KALDOREI_CULTIVATOR) => -1,
+                    _ => 0,
+                };
+                if sign != 0 {
+                    st.hooks.dredge_counter += 1;
+                    let index = sign * st.hooks.dredge_counter;
+                    if let Some(e) = st.entities.get_mut(id) {
+                        e.info.deck_index = index;
+                    }
+                }
+            }
+            if st.joust_reveals <= 0 {
+                player_events::get_to_deck(st, side, id, turn);
+            }
+        }
+        Zone::Hand => {
+            if let Some(side) = mv.side {
+                player_events::get(st, side, id, turn);
+            }
+        }
+        Zone::Secret => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::secret_played(st, side, id, mv.from, turn);
+            }
+        }
+        Zone::Setaside if mv.side.is_some() => {
+            player_events::moved(st, id, turn);
         }
         _ => {}
     }
 }
 
-/// 照抄 `PowerGameStateParser.ensureValidCardID`（`upgradeOverrides` 表归 T2-06）。
-pub(crate) fn ensure_valid_card_id(card_id: &str) -> &str {
-    if card_id.starts_with("SCH_199t") && !card_id.ends_with('e') {
-        return cards::TRANSFER_STUDENT;
+/// `zoneChangeFromPlay`。
+fn zone_change_from_play(st: &mut GameState, mv: Move) {
+    let turn = st.turn_number();
+    match mv.to {
+        Some(Zone::Hand | Zone::Deck) => {
+            if mv.side_if_known(st).is_some() {
+                player_events::returned(st, mv.id, turn);
+            }
+        }
+        Some(Zone::Graveyard) => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::play_to_graveyard(st, side, mv.id, turn);
+            }
+        }
+        Some(Zone::Removedfromgame | Zone::Setaside) if mv.side.is_some() => {
+            player_events::moved(st, mv.id, turn);
+        }
+        _ => {}
     }
-    card_id
+}
+
+/// `zoneChangeFromHand`。
+fn zone_change_from_hand(st: &mut GameState, mv: Move) {
+    let Some(to) = mv.to else {
+        return;
+    };
+    let id = mv.id;
+    let Some(entity) = st.entities.get_mut(id) else {
+        return;
+    };
+    // 离开手牌后换牌标记就没意义了，不清的话回手时会再显示。
+    entity.info.mulliganed = false;
+    let turn = st.turn_number();
+    match to {
+        Zone::Play => {
+            let played = st
+                .parser
+                .blocks
+                .current()
+                .is_some_and(|b| b.is_type("PLAY"));
+            if played {
+                st.hooks.last_card_played = id;
+                if let Some(side) = mv.side_if_known(st) {
+                    player_events::play(st, side, id, turn);
+                }
+            } else if let Some(side) = mv.side {
+                player_events::put_into_play(st, side, id, turn);
+            }
+        }
+        Zone::Removedfromgame | Zone::Setaside | Zone::Graveyard => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::hand_discard(st, side, id, turn);
+            }
+        }
+        Zone::Secret => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::secret_played(st, side, id, mv.from, turn);
+            }
+        }
+        Zone::Deck => hand_to_deck(st, mv, turn),
+        _ => {}
+    }
+}
+
+fn hand_to_deck(st: &mut GameState, mv: Move, turn: i64) {
+    let mulligan_is = |e: Option<&Entity>, s: Mulligan| {
+        e.map_or(0, |e| e.tag(GameTag::MulliganState)) == i64::from(s.to_u32())
+    };
+    let known = mv.side_if_known(st).is_some()
+        && st
+            .entities
+            .get(mv.id)
+            .is_some_and(|e| !e.latest_card().is_none());
+    match mv.side {
+        Some(Side::Player) if known => {
+            if mulligan_is(st.player_entity(), Mulligan::Done) {
+                player_events::player_hand_to_deck(st, mv.id);
+            } else {
+                player_events::mulligan(st, Side::Player, mv.id);
+            }
+        }
+        Some(Side::Opponent) => {
+            if known {
+                player_events::opponent_hand_to_deck(st, mv.id, turn);
+            }
+            if mulligan_is(st.opponent_entity(), Mulligan::Dealing) {
+                player_events::mulligan(st, Side::Opponent, mv.id);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `zoneChangeFromDeck`。
+fn zone_change_from_deck(st: &mut GameState, mv: Move) {
+    let Some(to) = mv.to else {
+        return;
+    };
+    let id = mv.id;
+    let Some(entity) = st.entities.get_mut(id) else {
+        return;
+    };
+    entity.info.deck_index = 0;
+    let latest = entity.latest_card().clone();
+    let turn = st.turn_number();
+    match to {
+        Zone::Hand => {
+            if latest.is_any(cards::PLAGUES) {
+                st.hooks.last_plague_drawn.push(latest);
+            }
+            if let Some(side) = mv.side_if_known(st) {
+                let drawer = (side == Side::Opponent).then(|| drawer(st)).flatten();
+                player_events::draw(st, side, id, turn, drawer);
+            }
+        }
+        Zone::Setaside | Zone::Removedfromgame => {
+            if !st.setup_done {
+                if let Some(e) = st.entities.get_mut(id) {
+                    e.info.created = true;
+                }
+                return;
+            }
+            let Some(side) = mv.side else {
+                return;
+            };
+            if st.joust_reveals > 0 {
+                st.joust_reveals -= 1;
+            } else {
+                player_events::remove_from_deck(st, side, id, turn);
+            }
+        }
+        Zone::Graveyard => {
+            let tracking = st
+                .parser
+                .blocks
+                .current()
+                .is_some_and(|b| b.card_is(cards::TRACKING_VANILLA));
+            if tracking && let Some(e) = st.entities.get_mut(id) {
+                e.info.hidden = true;
+                e.set_tag(GameTag::Zone, z(Zone::Deck));
+            }
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::deck_discard(st, side, id, turn);
+            }
+        }
+        Zone::Play => {
+            if let Some(side) = mv.side {
+                player_events::put_into_play(st, side, id, turn);
+            }
+        }
+        Zone::Secret => {
+            if let Some(side) = mv.side_if_known(st) {
+                player_events::secret_played(st, side, id, mv.from, turn);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 对手这张牌是被哪张牌抽上来的：当前块的卡对应的实体；交易换来的不算。
+fn drawer(st: &GameState) -> Option<u32> {
+    let card = &st.parser.blocks.current()?.card;
+    if card.is_none()
+        || st
+            .parser
+            .blocks
+            .parent()
+            .is_some_and(|p| p.is_tradeable_action)
+    {
+        return None;
+    }
+    st.entities.iter().find(|e| e.card == *card).map(|e| e.id)
+}
+
+/// `PowerGameStateParser.ensureValidCardID`：转校生的各种形态、升级过的法术都折回本体。
+pub(crate) fn valid_card(card_id: &str) -> EntityCardRef {
+    if card_id.starts_with("SCH_199t") && !card_id.ends_with('e') {
+        return cards::TRANSFER_STUDENT.into();
+    }
+    let card = EntityCardRef::from_log(card_id);
+    match card.known().and_then(cards::upgrade_override) {
+        Some(base) => base.into(),
+        None => card,
+    }
 }
 
 #[cfg(test)]

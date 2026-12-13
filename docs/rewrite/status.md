@@ -3,7 +3,7 @@
 > **更新日期**：2026-12-12 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）**，下一个 T2-06（阶段 0 ✅、阶段 1 ✅）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）、T2-06 ✅（12-12）**，下一步 T2-07（阶段 0 ✅、阶段 1 ✅）
 
 ## 阶段 2 进度
 - [x] **T2-01 `core/` workspace 骨架与构建脚本（12-07）**
@@ -60,6 +60,23 @@
     - 快档 `scripts/build-rust.sh test`（全 workspace，热缓存，墙钟含 cargo 启动）**1.91 s / 1.86 s**（连跑两次，≤ 3 s），其中 `hs-oracle` `fixture_tier`（3 条）0.71 s（含 4 份 fixture 真引擎 2-core，以及只读仓库 fixture、不依赖 GM7 的真引擎 `deck_mismatch` 正反两方向测试：`bug-t11` 判不符并走第二遍、`standard` 相符只跑一遍）、`hs-oracle` 单测 0.10 s、`hs-engine` `core_lifecycle`（9 条）0.03 s；`HSTRACKER_ORACLE_DIR=/nonexistent` 下打印 `ORACLE SKIPPED` 并通过；全量档 `test -- --ignored` 全部通过（墙钟 8.6 s）；`clippy -D warnings`、`fmt --check`、`sync-cards --check` 退出 0；`tree -p xtask -e normal` 零 workspace 依赖。
   - 性能摸底（release，只记录；`scripts/build-rust.sh cargo run --release -p hs-oracle --example engine_perf`）：28 MB 会话 `Hearthstone_2026_12_03_23_55_37` 最大单局（第 8 局，82,445 行）整局引擎重放**中位数 8.81 ms**（5 次 8.55–9.91 ms）；最坏单批（相邻两次排空之间）**0.172 ms**（5 次里最坏 0.196 ms）；检查点环峰值 **4,163 KiB**（16 个检查点满环；blueprint 估 1–5 MB）。
 
+- [x] **T2-06 `hs-engine` 卡牌特例与 `EntityInfo` 全字段（12-12）**
+  - 结果：78 局 `oracle-diff --stage 2-entities` **0 Diff，身份 78 / 78**（`entities` 14 字段 + `opponent_hand` 8 字段 + `header` + `game_end_summary`）；`2-core` 仍 78 局 0 Diff；没有新增白名单。`2-full` 仍有差异（各局首差异都是 `opponent_tracker.counts.deck`，归 T2-07）。
+  - **盲测**：3 个新会话（`12_06_19_53_52` 7 局、`12_07_22_50_17` 22 局、`12_09_22_34_48` 11 局）共 **40 局，首跑即 0 Diff，身份 40 / 40**。语料在 `/Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06/`（370 MB，自带 `oracle-inputs.json`）；复跑：`HSTRACKER_ORACLE_DIR=/Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06 scripts/build-rust.sh oracle-diff --stage 2-entities`。78 局门槛与仓库里的清单没动。
+  - `hs-engine` 新模块：`card_tables.rs`（固定产物 179 条）、`card_hooks.rs`、`tag_card_hooks.rs`、`player_events.rs`、`turn_hooks.rs`、`choices.rs`、`godfrey.rs`、`views/opponent_hand.rs`；`hs-model` 新增 `EntityCardRef` / `FakeCardSpec` / `CardMark`。`CREATED_BY_` 只在 `hs-oracle/src/project.rs` 渲染。域 crate 仍零 serde、零 unsafe。
+  - **对局数据类型已下沉 `hs-model`（方案 C）**：`entity.rs`（`Entity` / `EntityInfo` / `EntityArena` / `StoredCard` / `GuessedCardState`）、`player.rs`（`PlayerState` / `Side` / `PredictedCard` / `GodfreyCard` / `Mode` / `GameResult`）；`GameState`、`ParserState`、`CardHookState`、`SessionState` 等留在 `hs-engine/src/state.rs`，并从那里重导出搬走的类型。拍板时卡牌特例已经写完，所以搬家是本任务**最后一个**代码 commit，不是第一个；搬完 `2-core` / `2-entities` 仍 78 局 0 Diff，性能不变（9.85 ms）。
+  - 抽牌来源黑名单：旧版手牌标记依赖远程配置 `config.json` 的 `draw_card_blacklist`（400 张，抽滤这类常规抽牌不标“由某牌抽到”），不喂它 43 局会有差异。名单快照已内置到 `core/hs-carddb/data/draw_source_blacklist.txt`（见「已拍板」），取自本机旧 app 的网络缓存（12-06 01:35 的响应），没有联网。
+  - 测试：`legacy_check.rs` 直接解析旧版 Swift 源码，逐条核对 179 条查表、全部具名特例卡、22 条升级映射、11 个神话组、8 张星舰；`hook_tests.rs` 用合成日志行测带逻辑的特例（含移植的 Forge、拼装、高弗雷用例）；`fixture_tier.rs` 升级为 16 份 fixture 全跑 `2-entities`。
+  - 耗时：快档 171 项全过，**1.91 s**（热缓存，≤ 3 s）；全量档 8 项全过；`2-entities` 78 局对账 1.60 s（≤ 15 s）；`clippy -D warnings`、`fmt --check`、`sync-cards --check` 通过。
+  - 性能（最大单局 82,445 行，只记录）：整局重放中位数 **9.80 ms**（T2-05 为 8.81 ms），最坏单批 0.171 ms，检查点环峰值 5,956 KiB（T2-05 为 4,163 KiB，多在新增的实体字段，略超 blueprint 估的 1–5 MB）。
+  - **未经实战验证**（118 局里从没出现过，只有源码对照或合成日志测试）：
+    - 查表：179 条里只有 14 条在真实对局里触发过，其余 165 条靠源码对照。
+    - `TRIGGER`：加里维克斯、寒冰克隆、莫拉比、影舞者索尼娅、亡者之灵、高效八爪机器人、钥匙专家阿拉巴斯特、驯化的雷象、笔记能手、克苏恩（破碎之劫）、破碎的巨龙之魂、木偶剧场、指挥官西瓦拉、潮池学徒、游侠斥候。
+    - `POWER`：各类“复制目标”牌（除真弦术：合、暗影施法者）、盲眼监视者、费林大使、奥尔多真理追寻者、镣铐水鬼、菲兹尔的照片、打包箱、星域戒卫、战争大师黑角、年迈的真理追寻者、“丛林猎人”赫米特、拉特维厄斯、5 张随机产物牌（天空慈母艾维娜、爆炎流星、学术剽窃、旅社谍战、奴役）。
+    - 其他：伊辛迪奥斯、纯净圣母、索瑞森大帝、背叛者高弗雷、三角测量、托林的酒杯、无底玩具箱、食魂者之镰、变色龙卡米洛斯、威兹班、美丽远景、感知宝珠、高空眼线。
+  - 旧版死代码，没移植：`Block.entitiesCreatedInDeck`（只写不读）、`beatrixCopiedCard`（从未赋值）、`createInSecret` 的来源分支（走不到）。对手施法的“以敌方为目标”一列旧版恒空，已照抄。
+  - 坑：GM7 上的 target 目录各 worktree 共用，删掉 worktree 后残留的测试程序会带着旧路径报“文件不存在”（这次是 `every_oracle_card_id_resolves`）；`touch` 对应测试文件重编即可。
+
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
 - [x] 同日 A/B 与探针 `P0–P6 / V1–V3` 锁定 **1B 单透明窗 + 默认 0 全屏 `.mask` + 非对局 `orderOut` + 切回 `orderFrontRegardless()`**
@@ -97,8 +114,9 @@
 3. ~~**T2-03**~~ ✅ 12-07 完成。
 4. ~~**T2-04**~~ ✅ 12-07 完成（`hs-oracle` + 独立包 `oracle-diff`，78 份结构自洽 + echo 0 Diff）。
 5. ~~**T2-05**~~ ✅ 12-09 完成（`hs-engine` 核心状态机，5 份代表语料与 78 份 2-core 均 0 Diff）。
-6. 按顺序推进 T2-06 `hs-engine` 卡牌特例与 `EntityInfo` 全字段（**第一个 commit 先把对局数据类型从 `hs-engine` 下沉到 `hs-model`**，见「已拍板」12-12 条） → T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
-7. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
+6. ~~**T2-06**~~ ✅ 12-12 完成（卡牌特例与 `EntityInfo` 全字段，78 局 `2-entities` 与 40 局盲测均 0 Diff）。
+7. 按顺序推进 T2-07 行模型 → T2-08 协议 → T2-09 `hs-io`。依赖图见 [stage2/README.md](stage2/README.md)。
+8. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 
 ## 已拍板
 - 联网（12-06）：全体系只有两个联网步骤，都只在你手动执行时联网、下载只落 GM7：`sync-cards`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。工具链组件不在 `fetch` 里，下载前先报组件与大小，经你同意再装。
@@ -121,8 +139,15 @@
 - Rewind 触发块尾巴（12-09）：**选 A**。g7 对账撞上的是 Rewind 行之后同毫秒的触发块收尾，旧版按时间闭区间一并跳过，按行号保留会把已回滚的实体（124、125 / 124、175、176）重新建成幽灵实体，`entities` 逐下标错位（265 个采样点、4.3 万条差异）。处理：回滚后按块结构跳过 `TIME_000tb` 的 `POWER` 块及其直接父块（到这两层各自的 `BLOCK_END` 为止），不靠时间戳、不跳到块深度 0。全语料 4 处 Rewind 边界已核实：g7 `L5959→L5968→L5992`、`L13551→L13560→L13584`；`Hearthstone_2026_12_03_23_55_37__g03` `L37412→L37421→L37432`；`Hearthstone_2026_12_05_20_41_21__g13` `L188440→L188449→L188460`（后两局 1 秒后的最外层 `PLAY` 块收尾 Oracle 未跳过，引擎也不跳）。跳过层数在恢复检查点前按当时块深度取、最多 2 层（`POWER` 块在顶层时只跳它自己）；`Reset` 或尾巴里出现 `CREATE_GAME` 时尾巴作废、该行照常处理（Review 第 1 轮补，均有单测）。不属于误吞正常行，不新增 `known_deviation`；已同步 [stage2/T2-05.md](stage2/T2-05.md) §3.4。
 - 身份核对口径（12-09）：只要 Oracle `header.player_id > 0` 而引擎没推断出我方，就算结构失配（与推断错误同等）；只有 Oracle 自身 `player_id <= 0` 才记为不比；替身不做身份核对。
 - `ReplayEngine` 接口（12-09，T2-05 实施）：`on_sample_point` 迁到替身专用 `StandInEngine`，新增 `skips_rewound_tail_line(line)`；已同步 [stage2/T2-04.md](stage2/T2-04.md) §3.2。
+- 旧版两处写反的条件（12-12）：**修，不照抄**。感知宝珠（Sphere of Sapience，拍板时误写成“智慧之球”）`Game.handleSphereOfSapienceChosen` 的 `!topCard.isInDeck` 改为在牌库时才处理；高空眼线（Eyes in the Sky）`TagChangeActions.swift:366` 的恒假条件改为「源卡已知、目标未知」。旧 Swift 工程不动；感知宝珠的差异到 T2-07 比 `player_tracker.top/bottom` 才会出现，届时先列行号与影响面、经你确认后再登记偏差。已同步 [stage2/T2-06.md](stage2/T2-06.md)。
+- 语料没覆盖的卡牌特例（12-12）：**全部移植**，查表条目自动对照 Swift 源码，带逻辑的手写测试，看板列「未经实战验证」清单。
+- T2-06 盲测（12-12）：导出 3 个新会话（12-06、12-07、12-09，约 40 局）到单独目录，原 78 局门槛不变。
 - 对局数据类型放哪个 crate（12-12）：**选 C**。阶段 2 复盘发现 T2-05 把 `Entity` / `EntityInfo` / `EntityArena` / `PlayerState` 放在 `hs-engine/src/state.rs`，与 blueprint §3.1 不符；阶段 3 `hs-rules` 要读实体、`hs-engine` 又要调规则，留在引擎会循环依赖。处理：对局数据类型下沉 `hs-model`（可带简单读取方法），解析器内部机件与总装的 `GameState` 留在 `hs-engine`，规则状态作为 `GameState` 字段随检查点一起克隆；T2-06 第一个 commit 纯搬家、搬完 `2-core` 仍须 78 局 0 Diff。已同步 [blueprint.md](blueprint.md) §3.1 与 [stage2/T2-06.md](stage2/T2-06.md)。
 - 阶段 2 复盘文档修正（12-12）：status 2-full 首差异表述、T2-05 §5 Rewind 断言区间、T2-06 补认领 `returned`、blueprint 卡库实测数字与枚举来源、删去 `hs-oracle` 里已无用的 `use hs_engine as _;` 占位。
+- 旧版 `TriggerKeyword` 读错字段（12-12）：**修，不照抄**。`BlockStartRegex`（`PowerGameStateParser.swift:20`）把 `TriggerKeyword` 写成非捕获组，`matches[5]` 实际是 `EffectCardId`，以下判断从不成立，Rust 侧改读真值：高弗雷虚空记新实体（`:329`）、奥秘计入“已触发”（`:1111`）、开局效果揭示（`TagChangeActions.swift:811`）。旧版其余 `DEATHRATTLE` 判断全属战棋，未移植。78 局 + 40 局盲测的 `2-core` / `2-entities` 仍 0 Diff；高弗雷没有真实对局佐证，奥秘触发记录不在当前比较口径里。旧 Swift 工程不动。
+- 盲眼监视者 / 费林大使的控制者比较（12-12）：**修，不照抄**。旧版（`PowerGameStateParser.swift:1123-1131`）拿玩家实体 id 当控制者 id 比，改为比控制者：我方打出后牌库顺序作废，对手打出不影响。118 局里没出现过这几张牌，只有合成日志测试。
+- 上面两处修正若在 T2-07 行模型对账里出现差异：先列具体行号与影响面，你确认后才登记偏差，不私加白名单。
+- 抽牌来源名单（12-12）：**随仓库带一份，手动更新，不联网**。放在 `core/hs-carddb/data/draw_source_blacklist.txt`（400 张，12-06 快照），编译期内置，引擎经 `hs_carddb::is_routine_draw_source` 查询，正式版与对账用同一份；更新后要重跑 `2-entities`。
 
 ## 等你拍板的问题
 - 暂无。

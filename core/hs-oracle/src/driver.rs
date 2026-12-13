@@ -1347,7 +1347,7 @@ pub fn run_reconciliation(config: &RunConfig) -> Result<crate::report::RunReport
 
     let repo_root = crate::manifest::find_repo_root()?;
     let corpus_root = crate::manifest::corpus_root_from_oracle_dir(&config.oracle_dir);
-    let inputs = crate::manifest::load_oracle_inputs(&repo_root)?;
+    let inputs = crate::manifest::load_inputs_for(&config.oracle_dir, &repo_root)?;
 
     // 校验 --slugs 中每个 slug 都存在于 manifest
     if let Some(wanted) = &config.slugs {
@@ -1607,7 +1607,7 @@ pub fn verify_corpus_structure(
     let manifest = crate::manifest::load_manifest(oracle_dir)?;
     let repo_root = crate::manifest::find_repo_root()?;
     let corpus_root = crate::manifest::corpus_root_from_oracle_dir(oracle_dir);
-    let inputs = crate::manifest::load_oracle_inputs(&repo_root)?;
+    let inputs = crate::manifest::load_inputs_for(oracle_dir, &repo_root)?;
 
     let selected: Vec<&ManifestGame> = manifest
         .games

@@ -4,12 +4,13 @@
 
 use hs_log::LoadingScreenEvent;
 use hs_log::power::GameInfo;
-use hs_model::{GameTag, LogTime, Zone};
+use hs_model::{CardType, EntityCardRef, GameTag, LogTime, Zone};
 
 use crate::state::{
-    DeferredCheck, GameResult, GameState, InGameInfo, Mode, PlayerState, SessionState,
-    UNKNOWN_HUMAN_PLAYER,
+    CardHookState, DeferredCheck, GameResult, GameState, InGameInfo, Mode, PlayerState,
+    SessionState, UNKNOWN_HUMAN_PLAYER,
 };
+use crate::{godfrey, turn_hooks};
 
 /// 开局 MatchInfo（离线由日志玩家名补齐，`match_info_from_log_player_names`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,11 @@ pub(crate) fn reset(st: &mut GameState) {
         st.player.original_class = Some(deck.player_class.clone());
     }
     st.opponent = PlayerState::default();
+    // 正在读的选择段落属于 `ChoicesHandler`，`reset()` 不清。
+    st.hooks = CardHookState {
+        pending_choice: st.hooks.pending_choice.take(),
+        ..CardHookState::default()
+    };
 }
 
 /// `Game.inMenu()`。
@@ -161,8 +167,17 @@ pub(crate) fn handle_game_info(st: &mut GameState, info: &GameInfo<'_>) {
                 st.log_format_type = Some(Box::from(t));
             }
         }
-        // playerIdsByPlayerName：离线没人读。
-        GameInfo::ScenarioId(_) | GameInfo::PlayerName { .. } => {}
+        GameInfo::PlayerName { player_id, name } => {
+            if name != UNKNOWN_HUMAN_PLAYER {
+                let ids = &mut st.hooks.player_ids_by_name;
+                let id = i64::from(player_id.0);
+                match ids.iter_mut().find(|(n, _)| **n == *name) {
+                    Some(entry) => entry.1 = id,
+                    None => ids.push((Box::from(name), id)),
+                }
+            }
+        }
+        GameInfo::ScenarioId(_) => {}
     }
 }
 
@@ -240,6 +255,8 @@ pub(crate) fn drain_deferred(st: &mut GameState) {
             run_deferred(st, check);
         }
     }
+    // 旧版在每次刷新面板时清理；引擎以采样 / 快照之前的这个点为准。
+    godfrey::settle(st);
 }
 
 fn run_deferred(st: &mut GameState, check: DeferredCheck) {
@@ -250,8 +267,9 @@ fn run_deferred(st: &mut GameState, check: DeferredCheck) {
                 st.postponed_checks.push(DeferredCheck::DrainTurnQueue);
                 return;
             }
-            // handleTurnStart：只更新面板 / 奥秘 / 计数（T2-07 / 阶段 3），这里只清队列。
-            st.turn_queue.clear();
+            for turn in std::mem::take(&mut st.turn_queue) {
+                turn_hooks::handle_turn_start(st, turn);
+            }
         }
         DeferredCheck::SetHero(id) => set_hero_offline(st, id),
     }
@@ -265,8 +283,8 @@ fn set_hero_offline(st: &mut GameState, id: u32) {
     };
     if st.player.original_class.is_none() && i64::from(id) == player_entity.tag(GameTag::HeroEntity)
     {
-        if let Some(card_id) = st.entities.get(id).map(|e| e.card_id.clone()) {
-            set_hero(&mut st.player, &card_id);
+        if let Some(card) = st.entities.get(id).map(|e| e.card.clone()) {
+            set_hero(&mut st.player, &card);
         }
         return;
     }
@@ -276,21 +294,19 @@ fn set_hero_offline(st: &mut GameState, id: u32) {
     };
     if st.opponent.original_class.is_none()
         && i64::from(id) == opponent_entity.tag(GameTag::HeroEntity)
-        && let Some(card_id) = st.entities.get(id).map(|e| e.card_id.clone())
+        && let Some(card) = st.entities.get(id).map(|e| e.card.clone())
     {
-        set_hero(&mut st.opponent, &card_id);
+        set_hero(&mut st.opponent, &card);
     }
 }
 
 /// `set(playerHero:)` / `set(opponentHero:)`：卡库里是英雄才记职业。
-fn set_hero(p: &mut PlayerState, card_id: &str) {
-    let db = hs_carddb::db();
-    if let Some(idx) = db.by_card_id(card_id) {
-        let card = db.card(idx);
-        if card.card_type() == hs_model::CardType::Hero {
-            p.original_class = Some(Box::from(format!("{:?}", card.class()).to_lowercase()));
-            p.hero_card_id = Some(Box::from(card_id));
-        }
+pub(crate) fn set_hero(p: &mut PlayerState, card: &EntityCardRef) {
+    if let Some(c) = card.card()
+        && c.card_type() == CardType::Hero
+    {
+        p.original_class = Some(Box::from(format!("{:?}", c.class()).to_lowercase()));
+        p.hero_card = card.clone();
     }
 }
 

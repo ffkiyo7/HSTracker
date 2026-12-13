@@ -7,19 +7,22 @@
 
 use hs_log::power::PrintPower;
 use hs_log::{BracketEntity, EntityRef, Line, PowerEvent, PowerSource, TagKey, TagValue};
-use hs_model::{GameTag, LogTime, Step, Zone};
+use hs_model::{EntityCardRef, GameTag, LogTime, Step, Zone};
 
 use crate::block::Block;
-use crate::cards;
-use crate::lifecycle;
-use crate::state::{Entity, GameState, UNKNOWN_HUMAN_PLAYER};
-use crate::tag_actions::{ensure_valid_card_id, invoke_queued_actions, tag_change};
+use crate::card_hooks::{self, Action};
+use crate::state::{Entity, GameState, GuessedCardState, Side, UNKNOWN_HUMAN_PLAYER};
+use crate::tag_actions::{invoke_queued_actions, tag_change, valid_card};
+use crate::{cards, choices, lifecycle, player_events};
 
 /// `LogReaderManager.processLine` 的 `.power` 分支。
 pub(crate) fn handle_power_line(st: &mut GameState, line: &Line<'_, PowerEvent<'_>>) {
     let content = line.content;
     if content.starts_with("GameState.") {
-        // choicesHandler：选择 / 发现面板（T2-07 / 阶段 3）。
+        let is_choice = matches!(&line.event, PowerEvent::Choice(ev) if choices::handle(st, ev));
+        if !is_choice {
+            choices::flush(st);
+        }
         match &line.event {
             PowerEvent::Print(PowerSource::GameState, PrintPower::CreateGame) => {
                 st.create_game_count += 1;
@@ -31,10 +34,11 @@ pub(crate) fn handle_power_line(st: &mut GameState, line: &Line<'_, PowerEvent<'
         return;
     }
     if content.starts_with("PowerProcessor.EndCurrentTaskList") {
-        // choicesHandler only。
+        choices::flush(st);
         return;
     }
     parser_handle(st, &line.event, content, line.time);
+    choices::flush(st);
 }
 
 /// 旧版正则的 `value=(\w+)`：值必须以单词字符开头（负数不匹配）。
@@ -46,7 +50,7 @@ fn word_value(v: &TagValue<'_>) -> bool {
 }
 
 /// 旧版 `TagChangeHandler.parseEntity(...).id`：方括号形态取 `id=`，纯数字直接用。
-fn ref_id(r: &EntityRef<'_>) -> Option<u32> {
+pub(crate) fn ref_id(r: &EntityRef<'_>) -> Option<u32> {
     match r {
         EntityRef::Id(id) => Some(id.0),
         EntityRef::Bracket(b) => Some(b.id.0),
@@ -135,52 +139,55 @@ fn parser_handle(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: L
             // `CACHED_TAG_FOR_DORMANT_CHANGE Entity=… tag=… value=…` 不含 `TAG_CHANGE Entity=`，旧版落到
             // `CreationTagRegex`，按创建期标签写给 `currentEntityId`（通常是 0，会凭空建出实体 0）。
             PrintPower::CachedTagForDormantChange { tag, value, .. } if word_value(value) => {
-                if let TagKey::Known(tag) = tag {
-                    let id = st.parser.current_entity_id;
-                    tag_change(st, *tag, id, value.value, true);
-                }
+                creation_tag_line(st, tag, value);
                 creation_tag = true;
             }
             PrintPower::Tag { tag, value }
                 if !content.contains("HIDE_ENTITY") && word_value(value) =>
             {
-                if let TagKey::Known(tag) = tag {
-                    let id = st.parser.current_entity_id;
-                    tag_change(st, *tag, id, value.value, true);
-                }
+                creation_tag_line(st, tag, value);
                 creation_tag = true;
             }
-            PrintPower::HideEntity { entity, .. } => hide_entity(st, entity),
-            PrintPower::ShuffleDeck { .. } => {
-                // player.shuffleDeck / handlePlayerDredge：T2-06 / T2-07。
+            // 只动隐藏标记等；区域由随后的 `TAG_CHANGE` 改。
+            PrintPower::HideEntity { entity, .. } => {
+                if let Some(id) = ref_id(entity) {
+                    card_hooks::hide_entity(st, id);
+                }
+            }
+            PrintPower::ShuffleDeck { player_id } => {
+                if i64::from(player_id.0) == st.player.id {
+                    card_hooks::forget_deck_order(st);
+                }
             }
             PrintPower::MetaData { meta, .. } => {
-                if *meta == "OVERRIDE_HISTORY" {
+                // 旧版用 `contains("Meta=…")`：`HISTORY_TARGET_DONT_DUPLICATE_UNTIL_END` 也算。
+                if meta.starts_with("OVERRIDE_HISTORY") {
                     override_history(st);
-                } else if *meta == "HISTORY_TARGET" {
+                } else if meta.starts_with("HISTORY_TARGET") {
                     st.parser.in_meta_history_target = true;
                     inside_history_target = true;
-                } else if *meta == "BURNED_CARD" {
+                } else if meta.starts_with("BURNED_CARD") {
                     st.parser.in_meta_burned_card = true;
                     inside_burned_card = true;
                 }
             }
             PrintPower::MetaInfo { entity, .. } => {
+                // `MetaInfoRegex` 取方括号里的 `id=` 或纯数字。
+                let id = ref_id(entity);
                 if st.parser.in_meta_burned_card {
-                    // Godfrey 的虚空：T2-06。
+                    if let Some(id) = id {
+                        card_hooks::burned_card(st, id);
+                    }
                     inside_burned_card = true;
                 }
                 if st.parser.in_meta_history_target {
-                    if let Some(id) = meta_info_id(entity)
-                        && let Some(e) = st.entities.get_mut(id)
-                    {
-                        e.info.hidden = &*e.card_id == cards::KING_LLANE_TOKEN;
-                        // Commander Beatrix：T2-06。
+                    if let Some(id) = id {
+                        card_hooks::history_target(st, id);
                     }
                     inside_history_target = true;
                 }
             }
-            // SUB_SPELL_START：战棋 / Godfrey / Bottomless Toy Chest，T2-06。
+            PrintPower::SubSpellStart { source, .. } => card_hooks::sub_spell(st, source.0),
             _ => {}
         }
     }
@@ -214,9 +221,13 @@ fn parser_handle(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: L
     }
 }
 
-/// `Info[n] = …`：`MetaInfoRegex` 取方括号里的 `id=` 或纯数字。
-fn meta_info_id(r: &EntityRef<'_>) -> Option<u32> {
-    ref_id(r)
+/// 创建期标签行（`CreationTagRegex`）：写给 `currentEntityId`，动作排队。
+fn creation_tag_line(st: &mut GameState, tag: &TagKey<'_>, value: &TagValue<'_>) {
+    if let TagKey::Known(tag) = tag {
+        let id = st.parser.current_entity_id;
+        tag_change(st, *tag, id, value.value, true);
+        card_hooks::triangulate_tag(st, *tag, value.value);
+    }
 }
 
 /// `TAG_CHANGE Entity=… tag=… value=…`（含按名字暂存的 `tmpEntities`）。
@@ -378,34 +389,77 @@ fn handle_tag_change_line(
 }
 
 /// `FULL_ENTITY - Updating …`（`PowerGameStateParser.swift:237-420`）。
-/// `_zone` 留给 T2-06（`entitiesCreatedInDeck`）。
-fn full_entity(st: &mut GameState, id: u32, _zone: Zone, raw_card_id: &str) {
-    if !st.entities.contains(id) {
-        // 卡 id 为空时按 knownCardIds / Tolin's Goblet / Beatrix 猜卡：T2-06。
-        let card_id = ensure_valid_card_id(raw_card_id);
-        let mut e = Entity::new(id);
-        e.card_id = Box::from(card_id);
-        st.entities.insert(e);
-        // entitiesCreatedInDeck / Beatrix / Godfrey / 战棋：T2-06。
-        if card_id.to_uppercase().contains("HERO")
-            && let Some(b) = st.parser.blocks.current_mut()
-        {
-            b.has_full_entity_hero_packets = true;
-        }
+fn full_entity(st: &mut GameState, id: u32, zone: Zone, raw_card_id: &str) {
+    let logged = valid_card(raw_card_id);
+    let existed = st.entities.contains(id);
+    if !existed {
+        card_hooks::create_entity(st, id, zone, logged.clone());
     }
     st.parser.current_entity_id = id;
     if st.determined_players() {
         invoke_queued_actions(st);
     }
-    // Tourist 预测：T2-06。
+    if zone == Zone::Removedfromgame {
+        // 猜出来的卡也算。
+        let card = match st.entities.get(id) {
+            Some(e) if !existed => e.card.clone(),
+            _ => logged,
+        };
+        card_hooks::tourist(st, zone, &card);
+    }
 }
 
 /// `SHOW_ENTITY` / `CHANGE_ENTITY - Updating Entity=… CardID=…`（`PowerGameStateParser.swift:421-596`）。
 fn updating_entity(st: &mut GameState, entity: &EntityRef<'_>, raw_card_id: &str, show: bool) {
-    let card_id = ensure_valid_card_id(raw_card_id);
+    let card = valid_card(raw_card_id);
     let Some(id) = ref_id(entity) else {
         return;
     };
+    let e = st.entities.get_or_insert(id);
+    if e.info.card_before_reveal.is_none() && !e.card.is_none() && e.card != card {
+        e.info.card_before_reveal = e.card.clone();
+    }
+    if e.card.is_none()
+        || e.has(GameTag::BaconIsMagicItemDiscover)
+        || e.has(GameTag::BaconTrinket)
+        || e.has(GameTag::BaconHeroCanBeDrafted)
+        || e.has(GameTag::BaconSkin)
+        || matches!(e.card, EntityCardRef::Fake(_))
+    {
+        e.card = card.clone();
+    }
+    e.set_latest_card(card.clone());
+    if show {
+        show_entity(st, id, &card);
+    }
+    card_hooks::fill_copies(st, id);
+    if !show && let Some(e) = st.entities.get_mut(id) {
+        if e.info.original_entity_was_created.is_none() {
+            e.info.original_entity_was_created = Some(e.info.created);
+        }
+        if e.tag(GameTag::TransformedFromCard) == cards::CHAMELEOS_DBF_ID {
+            st.hooks.chameleos_reveal = Some((id, card));
+        }
+    }
+    st.parser.current_entity_id = id;
+    if !st.determined_players() {
+        lifecycle::determine_players_from_log(st);
+    }
+    if st.determined_players() {
+        invoke_queued_actions(st);
+    }
+    if st.joust_reveals > 0
+        && let Some(e) = st.entities.get(id)
+        && let Some(side) = [Side::Opponent, Side::Player]
+            .into_iter()
+            .find(|&s| st.is_controlled_by_side(e, s))
+    {
+        player_events::joust(st, side, id);
+    }
+}
+
+fn show_entity(st: &mut GameState, id: u32, card: &EntityCardRef) {
+    card_hooks::before_show(st, id, card);
     let before_mulligan = st
         .game_entity()
         .map_or(i64::from(Step::MainBegin.to_u32()), |g| {
@@ -417,61 +471,16 @@ fn updating_entity(st: &mut GameState, entity: &EntityRef<'_>, raw_card_id: &str
         .blocks
         .current()
         .is_some_and(|b| b.hide_show_entities);
-    let e = st.entities.get_or_insert(id);
-    let old: Box<str> = e.card_id.clone();
-    if e.info
-        .card_id_before_reveal
-        .as_deref()
-        .is_none_or(str::is_empty)
-        && !old.is_empty()
-        && &*old != card_id
-    {
-        e.info.card_id_before_reveal = Some(old.clone());
-    }
-    if old.trim().is_empty()
-        || e.has(GameTag::BaconIsMagicItemDiscover)
-        || e.has(GameTag::BaconTrinket)
-        || e.has(GameTag::BaconHeroCanBeDrafted)
-        || e.has(GameTag::BaconSkin)
-        || old.starts_with("CREATED_BY_")
-    {
-        e.card_id = Box::from(card_id);
-    }
-    e.set_latest_card_id(card_id);
-    if show {
-        // revealedOnHistory 与 Forge 揭示：T2-06。
+    let forge = card_hooks::revealed_by_opponent_forge(st, id);
+    if let Some(e) = st.entities.get_mut(id) {
+        if e.info.guessed_card_state != GuessedCardState::None {
+            e.info.guessed_card_state = GuessedCardState::Revealed;
+        }
         let should_hide =
             hide_for_block && !e.info.revealed_on_history && !e.has(GameTag::DisplayedCreator);
-        e.info.hidden = should_hide || before_mulligan;
-        // 各卡牌特例（dredge / Fizzle / Triangulate / Repackage / Whizbang …）：T2-06。
-    } else if e.info.original_entity_was_created.is_none() {
-        e.info.original_entity_was_created = Some(e.info.created);
+        e.info.hidden = should_hide || before_mulligan || forge;
     }
-    // handleCopiedCard：T2-06。
-    st.parser.current_entity_id = id;
-    if !st.determined_players() {
-        lifecycle::determine_players_from_log(st);
-    }
-    if st.determined_players() {
-        invoke_queued_actions(st);
-    }
-    // joustReveals → playerJoust / opponentJoust：面板事件（T2-07）。
-}
-
-/// `HIDE_ENTITY`（只动隐藏标记；区域由随后的 `TAG_CHANGE` 改）。
-fn hide_entity(st: &mut GameState, entity: &EntityRef<'_>) {
-    let Some(id) = ref_id(entity) else {
-        return;
-    };
-    let togwaggle = st.parser.blocks.current().is_some_and(|b| {
-        b.card_id_is(cards::KING_TOGWAGGLE) || b.card_id_is(cards::KINGS_RANSOM_TOKEN)
-    });
-    if let Some(e) = st.entities.get_mut(id)
-        && togwaggle
-    {
-        e.info.hidden = true;
-    }
-    // guessedCardState / Plague / knownCardIds：T2-06。
+    card_hooks::after_show(st, id);
 }
 
 /// `META_DATA - Meta=OVERRIDE_HISTORY`。
@@ -481,7 +490,7 @@ fn override_history(st: &mut GameState) {
         return;
     };
     let source = st.entities.get(block.source_entity_id);
-    let is_player_hemet = block.card_id_is(cards::HEMET_JUNGLE_HUNTER)
+    let is_player_hemet = block.card_is(cards::HEMET_JUNGLE_HUNTER)
         && source.is_some_and(|e| e.is_controlled_by(player_id));
     if !is_player_hemet && let Some(b) = st.parser.blocks.current_mut() {
         b.hide_show_entities = true;
@@ -499,9 +508,10 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
                 entity: EntityRef::Bracket(b),
                 effect_card_id,
                 target,
+                trigger_keyword,
                 ..
             },
-        ) => Some((*block_type, *b, *effect_card_id, *target)),
+        ) => Some((*block_type, *b, *effect_card_id, *target, *trigger_keyword)),
         _ => None,
     };
     st.parser.max_block_id += 1;
@@ -509,18 +519,17 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
         id: st.parser.max_block_id,
         ..Block::default()
     };
-    if let Some((block_type, b, effect, target)) = matched {
+    if let Some((block_type, b, _, target, keyword)) = matched {
         block.block_type = Some(Box::from(block_type));
-        block.card_id = Some(Box::from(b.card_id));
-        block.trigger_keyword = Some(Box::from(effect));
-        block.target = bracket(&target)
-            .filter(|t| !t.card_id.is_empty())
-            .map(|t| Box::from(t.card_id));
+        block.card = EntityCardRef::from_log(b.card_id);
+        block.trigger_keyword = keyword.map(Box::from);
+        block.target =
+            bracket(&target).map_or(EntityCardRef::None, |t| EntityCardRef::from_log(t.card_id));
     }
     // secretsManager.onNewBlock：阶段 3。
     st.parser.blocks.push(block);
 
-    if let Some((block_type, b, _, _)) = matched {
+    if let Some((block_type, b, effect, ..)) = matched {
         if block_type == "PLAY" {
             st.last_play_block_time = Some(time);
             return true;
@@ -530,21 +539,35 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
             if let Some(cur) = st.parser.blocks.current_mut() {
                 cur.source_entity_id = source_id;
             }
-            let mut action_card_id: Box<str> = Box::from(b.card_id);
-            if !action_card_id.trim().is_empty()
-                && let Some(e) = st.entities.get(source_id)
-            {
-                action_card_id = e.card_id.clone();
-            }
-            if action_card_id.trim().is_empty() {
+            let logged = EntityCardRef::from_log(b.card_id);
+            if logged.is_none() {
                 return false;
             }
-            // TRIGGER / POWER 的逐卡分支（knownCardIds、英雄技能、奥秘触发…）：T2-06 / 阶段 3。
-            if block_type == "POWER"
-                && &*action_card_id == cards::REWIND_TIMELINE_TOKEN
-                && st.last_play_block_time.is_some()
-            {
-                st.rewind_requested = true;
+            let source = st.entities.get(source_id);
+            let mut action = Action {
+                card: source.map_or_else(|| logged.clone(), |e| e.card.clone()),
+                source: source.map(|e| e.id),
+                target: st
+                    .parser
+                    .blocks
+                    .current()
+                    .map_or(EntityCardRef::None, |b| b.target.clone()),
+                player: i64::from(b.player),
+            };
+            if action.card.is_none() {
+                return false;
+            }
+            if action.card.is(cards::SHUDDERWOCK) {
+                // 沙德沃克重放战吼：按被重放的那张算。
+                action.card = EntityCardRef::from_log(effect);
+            }
+            if action.card.is(cards::SHADOW_REFLECTION) {
+                action.card = logged;
+            }
+            if block_type == "TRIGGER" {
+                card_hooks::trigger_block(st, &action);
+            } else {
+                card_hooks::power_block(st, &action);
             }
             return true;
         }
@@ -577,7 +600,7 @@ fn block_end(st: &mut GameState) {
         invoke_queued_actions(st);
         st.joust_reveals = 0;
     }
-    // Chameleos / Abyssal Curse / 战棋块末：T2-06 / 阶段 3。
+    card_hooks::block_end(st);
     st.parser.blocks.pop();
     let id = st.parser.current_entity_id;
     if let Some(e) = st.entities.get_mut(id) {

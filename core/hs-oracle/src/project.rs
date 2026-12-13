@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use hs_log::TimelineLine;
-use hs_model::{LogTime, PlayerId};
+use hs_model::{EntityCardRef, FakeCardSpec, LogTime, PlayerId};
 
 use crate::record::{
     OracleGame, OracleGameEndSummary, OracleHeader, OracleRecord, OracleRewind, OracleState,
@@ -68,6 +68,38 @@ impl fmt::Display for StagePreset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// 引擎卡引用的 Oracle 写法：日志里的 `cardId` 原文；占位牌按 `record.rs` 的规范化口径写成
+/// `CREATED_BY_<规范 JSON>`（旧版 base64 只在这里有对应物，引擎里没有）。
+pub fn oracle_card_id(card: &EntityCardRef) -> String {
+    match card {
+        EntityCardRef::Fake(spec) => fake_card_id(spec),
+        _ => card.log_id().unwrap_or_default().to_owned(),
+    }
+}
+
+fn fake_card_id(spec: &FakeCardSpec) -> String {
+    // `serde_json::Map` 默认按键名升序。
+    let mut m = serde_json::Map::new();
+    let original = hs_carddb::db().card(spec.original_card_id).card_id();
+    m.insert("originalCardId".into(), original.as_str().into());
+    if let Some(t) = spec.card_type {
+        m.insert("type".into(), t.to_u32().into());
+    }
+    if let Some(r) = spec.rarity {
+        m.insert("rarity".into(), format!("{r:?}").to_lowercase().into());
+    }
+    if let Some(c) = spec.cost {
+        m.insert("cost".into(), c.into());
+    }
+    let tags: Vec<i64> = spec
+        .tags()
+        .iter()
+        .flat_map(|&(t, v)| [i64::from(t.to_u32()), v])
+        .collect();
+    m.insert("tags".into(), tags.into());
+    format!("CREATED_BY_{}", serde_json::Value::Object(m))
 }
 
 /// 所有受阶段 2 管理的顶级面板名。

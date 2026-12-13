@@ -16,17 +16,13 @@ pub(crate) fn update_zone_latches(st: &mut GameState, id: u32, value: i64) {
     }
     // 2.9：进入战场时是哪张卡。
     if value == i64::from(Zone::Play.to_u32()) {
-        let latest: Box<str> = Box::from(entity.latest_card_id());
-        entity.card_id_on_entering_play = Some(latest);
+        entity.card_on_entering_play = Some(entity.latest_card().clone());
     }
     mark_shuffled_into_deck(st, id);
 }
 
 fn is_far_sight(entity: Option<&Entity>) -> bool {
-    entity.is_some_and(|e| {
-        let c = &*e.card_id;
-        c == cards::FAR_SIGHT || c == cards::FAR_SIGHT_CORE || c == cards::FAR_SIGHT_VANILLA
-    })
+    entity.is_some_and(|e| e.card.is_any(cards::FAR_SIGHTS))
 }
 
 /// `markShuffledIntoDeck`：在 `zone` / `creator` / `displayed_creator` 三处都要调用。
