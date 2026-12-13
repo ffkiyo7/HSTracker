@@ -8,6 +8,7 @@ pub(crate) mod sha256;
 
 pub mod adapter;
 pub mod align;
+pub mod deviation;
 pub mod diff;
 pub mod driver;
 pub mod manifest;

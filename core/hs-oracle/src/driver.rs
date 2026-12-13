@@ -13,6 +13,7 @@ use hs_model::SourceFile;
 
 use crate::OracleError;
 use crate::align::{AlignOutcome, Aligner};
+use crate::deviation::ApprovedDeviation;
 use crate::manifest::{
     FixtureInput, ManifestGame, OracleInputs, SessionInput, load_fixture_deck_file, read_verified,
     read_verified_allow_empty,
@@ -294,6 +295,7 @@ pub fn drive_and_align<E, F>(
     oracle: &OracleGame,
     scope: &DiffScope,
     all_diffs: bool,
+    deviation: Option<&'static ApprovedDeviation>,
 ) -> AlignOutcome
 where
     E: AsEngineRef,
@@ -306,7 +308,7 @@ where
         deck,
         match_info,
         &mut make_engine,
-        || Aligner::new(oracle, scope, all_diffs),
+        || Aligner::new(oracle, scope, all_diffs).with_deviation(deviation),
     );
     let engine_ref = engine.engine_ref();
     let is_real = matches!(engine_ref, EngineRef::Real(_));
@@ -1527,6 +1529,10 @@ fn run_single_game(
     let deck = source.resolve_deck(&timeline, spec, mg.variant.as_deref(), db);
     let mi = crate::structure::match_info(spec, preferred_local_name);
 
+    let deviation = match engine_kind {
+        EngineKind::Real => ApprovedDeviation::for_game(&mg.slug),
+        EngineKind::Echo | EngineKind::Null => None,
+    };
     let mut outcome = match engine_kind {
         EngineKind::Echo => drive_and_align(
             &timeline,
@@ -1540,6 +1546,7 @@ fn run_single_game(
             &oracle_game,
             scope,
             all_diffs,
+            None,
         ),
         EngineKind::Null => {
             let rewinds: Vec<OracleRewind> = oracle_game
@@ -1562,6 +1569,7 @@ fn run_single_game(
                 &oracle_game,
                 scope,
                 all_diffs,
+                None,
             )
         }
         EngineKind::Real => drive_and_align(
@@ -1576,6 +1584,7 @@ fn run_single_game(
             &oracle_game,
             scope,
             all_diffs,
+            deviation,
         ),
     };
 
@@ -1594,6 +1603,7 @@ fn run_single_game(
         outcome.matched_rewinds,
         started.elapsed().as_millis() as u64,
     )
+    .with_deviation(deviation, outcome.deviation_samples)
     .with_identity(identity)
     .with_deck_pass(deck_pass))
 }
@@ -2142,6 +2152,7 @@ mod tests {
             &oracle,
             &DiffScope::full_phase2(),
             true,
+            None,
         );
 
         assert_eq!(

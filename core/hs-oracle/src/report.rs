@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::OracleError;
 use crate::align::StructuralMismatch;
+use crate::deviation::ApprovedDeviation;
 use crate::diff::FieldDiff;
 use crate::manifest::gm7_root;
 use crate::project::{DiffScope, normalize_array_indices};
@@ -29,6 +30,10 @@ pub struct GameReport {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
+    /// 本局登记的已批准偏差。
+    pub approved_deviation: Option<&'static str>,
+    /// 被它放行的采样点数。
+    pub deviation_samples: usize,
     /// 是否做了身份硬断言（只对真引擎；Oracle `header.player_id > 0` 就比，
     /// 引擎没推断出我方与推断错误同样记为失配；Oracle `player_id <= 0` 时不比）。
     pub identity_checked: bool,
@@ -64,6 +69,8 @@ impl GameReport {
             matched_written,
             matched_deduped,
             matched_rewinds,
+            approved_deviation: None,
+            deviation_samples: 0,
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
@@ -71,6 +78,18 @@ impl GameReport {
             replayed_without_deck: false,
             elapsed_ms,
         }
+    }
+
+    /// 记录已批准偏差的命中情况。
+    #[must_use]
+    pub fn with_deviation(
+        mut self,
+        deviation: Option<&'static ApprovedDeviation>,
+        samples: usize,
+    ) -> Self {
+        self.approved_deviation = deviation.map(|d| d.name);
+        self.deviation_samples = samples;
+        self
     }
 
     /// 记录身份硬断言结果。
@@ -101,6 +120,8 @@ impl GameReport {
             matched_written: 0,
             matched_deduped: 0,
             matched_rewinds: 0,
+            approved_deviation: None,
+            deviation_samples: 0,
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
@@ -276,6 +297,15 @@ impl RunReport {
             self.structural_error_games,
             self.elapsed_ms as f64 / 1000.0
         );
+        for g in self.games.iter().filter(|g| g.deviation_samples > 0) {
+            let _ = writeln!(
+                s,
+                "已批准的偏差：{} / {}，放行 {} 个采样点",
+                g.slug,
+                g.approved_deviation.unwrap_or(""),
+                g.deviation_samples
+            );
+        }
         if self.identity_checked_games > 0 {
             let _ = writeln!(
                 s,
