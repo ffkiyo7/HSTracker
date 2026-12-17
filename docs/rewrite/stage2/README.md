@@ -78,6 +78,8 @@ T2-08 的 DSL、生成器和编解码骨架可以和 T2-06 / T2-07 并行，但�
 | 名字 | 对局与行区间 | 字段 | 采样点 | 理由 |
 |---|---|---|---|---|
 | `sphere_of_sapience_position`（12-13 批准） | `Hearthstone_2026_12_05_14_38_36__g03` 第 0 段 L58990～L91792 | `player_tracker.top` / `bottom` | 338 | 旧版感知宝珠的条件写反，选了「留在牌库顶」也不记位置；新版记 |
+| `etc_sideboard_taken`（12-13 批准） | 78 局里 24 局、盲测 11 局，逐局行区间见 [T2-07.md](T2-07.md) 附录 | `player_tracker.sideboards[*].cards[*].count` | 3,877 + 1,585 | 旧版扣减条件永远不成立，从 E.T.C. 备牌拿走的牌仍显示 1 张；新版减掉 |
+| `no_deck_hand_highlight`（12-13 批准） | `Hearthstone_2026_12_05_19_45_39__g01__nodeck` L1671～L16017（284）；`fixture__2026-09-20-bug-t11` 第 0 段 L1305～L16805（351）、第 1 段 L21664～L42657（329）；`fixture__2026-10-05-g7-rewind__nodeck` L1138～L32184（398） | `player_tracker.cards[*].highlight_in_hand` | 1,362 | 没有卡组时旧版恒不高亮手里的牌；新版高亮 |
 
 ## 5. 两档测试（12-07 已拍板）
 

@@ -88,8 +88,8 @@ fn rows_without_deck(st: &GameState) -> Vec<CardRow> {
             created: e.is_stolen() && e.info.original_controller != id,
             ..RowGroupKey::new(listable(&e.card)?)
         };
-        // 旧版本想高亮手里的牌，但读的是一个从没赋过值的字段，恒不高亮；照抄。
-        Some((key, false))
+        // 旧版读的是一个从没赋过值的字段，恒不高亮（12-13 拍板：修）。
+        Some((key, e.is_in_zone(Zone::Hand) && e.is_controlled_by(id)))
     }));
     rows.extend(gifts_in_hand(st, Side::Player));
     rows.extend(group_rows(

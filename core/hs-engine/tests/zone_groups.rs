@@ -823,8 +823,8 @@ fn without_a_deck_the_list_is_what_was_seen() {
     assert!(v.groups.is_none() && v.sideboards.is_empty());
     assert_eq!(flat(&v.cards), {
         let mut e = vec![
-            (db::BT_753, 1, false, false),
-            (db::SC_010, 1, false, false),
+            (db::BT_753, 1, true, false),
+            (db::SC_010, 1, true, false),
             (db::SW_041, 1, false, false),
             (db::VAC_933t, 1, false, true),
         ];
@@ -853,6 +853,21 @@ fn the_opponent_is_only_grouped_once_a_deck_is_linked() {
     st.settings.group_cards_by_zone = true;
     let g = their_groups(&st);
     assert_conserved(&g, &[(db::BT_753, 2)]);
+}
+
+/// 链接的套牌里已经抽光、还在手里的牌，按对手自己的套牌找，不看我方的。
+#[test]
+fn the_linked_flat_list_highlights_the_opponents_own_cards() {
+    let mut st = theirs(&[(db::BT_753, 1), (db::SW_041, 1)]);
+    st.bound_deck = ours(&[(db::SC_010, 1)]).bound_deck;
+    st.settings = flat_settings();
+    put(&mut st, 10, db::BT_753, Zone::Hand, OPP, (Zone::Deck, OPP));
+    put(&mut st, 11, db::SC_010, Zone::Hand, OPP, (Zone::Hand, OPP))
+        .info
+        .created = true;
+    let mut want = vec![(db::BT_753, 0, true, false), (db::SW_041, 1, false, false)];
+    want.sort();
+    assert_eq!(flat(&opponent_tracker(&st).cards), want);
 }
 
 #[test]
@@ -948,6 +963,64 @@ fn sideboards_are_sorted_and_highlight_the_hand() {
     etc.sort();
     assert_eq!(flat(&v[0].cards), etc);
     assert_eq!(v[1].cards.len(), 3);
+}
+
+/// 从 E.T.C. 备牌里拿走的牌留在列表里，张数变 0；拿到手之后去了哪、变成什么都一样。
+#[test]
+fn a_card_taken_from_the_sideboard_is_deducted() {
+    let mut st = ours(&[(db::ETC_080, 1)]);
+    let deck = st.bound_deck.as_mut().unwrap();
+    deck.sideboards.push(DeckSideboard {
+        owner: db::ETC_080.into(),
+        cards: deck_cards(&[(db::TOY_644, 1), (db::JAIL_205, 1), (db::BT_753, 1)]),
+    });
+    for (id, card) in [(34, db::TOY_644), (35, db::JAIL_205), (36, db::BT_753)] {
+        put(&mut st, id, card, Zone::Setaside, ME, (Zone::Deck, ME)).was_set_aside_at_setup = true;
+    }
+    let left = |st: &GameState| -> Vec<(CardIdx, i32, bool)> {
+        let mut v: Vec<_> = player_tracker(st).sideboards[0]
+            .cards
+            .iter()
+            .map(|r| (r.card.known().unwrap(), r.count, r.highlight_in_hand))
+            .collect();
+        v.sort();
+        v
+    };
+    let expect = |toy: i32, held: bool| {
+        let mut v = vec![
+            (db::TOY_644, toy, held),
+            (db::JAIL_205, 1, false),
+            (db::BT_753, 1, false),
+        ];
+        v.sort();
+        v
+    };
+    assert_eq!(left(&st), expect(1, false));
+
+    // 发现时摆出来的选项不算拿走，选中的那张进手才算。
+    put(
+        &mut st,
+        185,
+        db::JAIL_205,
+        Zone::Setaside,
+        ME,
+        (Zone::Setaside, ME),
+    )
+    .set_tag(GameTag::CopiedFromEntityId, 35);
+    put(&mut st, 186, db::TOY_644, Zone::Hand, ME, (Zone::Hand, ME))
+        .set_tag(GameTag::CopiedFromEntityId, 34);
+    assert_eq!(left(&st), expect(0, true));
+
+    // 复制手里那张得到的不是从备牌拿的；拿第二次也不会变成负数。
+    put(&mut st, 187, db::BT_753, Zone::Hand, ME, (Zone::Hand, ME))
+        .set_tag(GameTag::CopiedFromEntityId, 186);
+    move_to(st.entities.get_mut(187).unwrap(), Zone::Graveyard);
+    put(&mut st, 188, db::TOY_644, Zone::Play, ME, (Zone::Hand, ME))
+        .set_tag(GameTag::CopiedFromEntityId, 34);
+    let e = st.entities.get_mut(186).unwrap();
+    e.card = db::CS2_182.into();
+    move_to(e, Zone::Play);
+    assert_eq!(left(&st), expect(0, false));
 }
 
 #[test]
