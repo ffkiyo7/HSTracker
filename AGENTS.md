@@ -21,6 +21,10 @@
   其余新增或升级依赖、工具链组件仍先问。
 - **`unsafe`**：放开 `hs-sys` 等第二个 `unsafe` crate 仍须先问。
 - **PR**：每个 task 一个分支一个 PR；`scripts/test.sh` 全绿、上面的 Xcode `build` 与 `test` 通过后，Claude 自己合进 `dev0923`。
+- **与红龙支线严格隔离**：重写工作不改 `Packages/RedDragonCore/`、`Packages/RedDragonSim/`、`Mods/RedDragon/`、
+  `docs/red-dragon/`，不合并、不 rebase 任何 `red-dragon/*` 分支。`docs/rewrite/status.md` 是两边唯一共用的文件：
+  重写只改阶段 2、3 各节、「已拍板」开头和文末「待你过目」「待批偏差」，不碰「独立子任务：红龙」小节、紧挨在
+  「等你拍板的问题」前面的几行和页首「更新日期」行（红龙分支在改这几处，碰了合并必冲突）。
 
 ## 线程与时序
 

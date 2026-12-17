@@ -1,6 +1,6 @@
 # HSTracker 重写状态（单页看板）
 
-> **更新日期**：2026-12-17 ｜ 权威设计：[blueprint.md](blueprint.md)
+> **更新日期**：2026-12-13 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
 - **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）、T2-06 ✅（12-12）、T2-07 ✅（12-13）**，下一步 T2-08（阶段 0 ✅、阶段 1 ✅）
@@ -130,6 +130,9 @@
 9. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 
 ## 已拍板
+- 重写的放权（12-17）：**5 条全部同意**，写进 [AGENTS.md](../../AGENTS.md)「重写的放权」：① 设计放置与阶段 3 任务书拆分由 Claude 自定，记本页「待你过目」；② 新增 Oracle 偏差先登记为「待批」照常推进，task 收尾一次性批，未批不得标 ✅；③ T2-09 spike 的 `polling` / `notify` 由 Claude 自己跑 `fetch`；④ 放开 `unsafe` 仍先问；⑤ 每个 task 一个 PR，`scripts/test.sh` 全绿 + Xcode `build` / `test` 通过后由 Claude 合并。已同步 [stage2/README.md](stage2/README.md) §4.4 / §6 / §7。
+- 与红龙支线隔离（12-17）：重写工作不改红龙支线的文件（`Packages/RedDragonCore/`、`Packages/RedDragonSim/`、`Mods/RedDragon/`、`docs/red-dragon/`），也不动本页的红龙小节；见 [AGENTS.md](../../AGENTS.md)「重写的放权」。
+- 前端（12-17 确认）：阶段 4 新建 `app/` 是**换工程不换界面**——视觉与交互照旧（D-06、硬约束 3），只甩掉与旧逻辑耦合的依赖（Realm、第三方包、手工 `pbxproj`）。蓝图 12-05 起就这么写，但此前没单独拍过板，今天补上。
 - 联网（12-06）：全体系只有两个联网步骤，都只在你手动执行时联网、下载只落 GM7：`sync-cards`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。工具链组件不在 `fetch` 里，下载前先报组件与大小，经你同意再装。
 - 测试预算（12-07）：拆两档执行——快档 `cargo test` ≤ 3 秒（单测 + 仓库内 15 份样本局 / 16 份对账），全量档 `oracle-diff` ≤ 15 秒（优化编译多线程跑全部 78 局语料）；已同步更新 [blueprint.md](blueprint.md) §8 与 [stage2/README.md](stage2/README.md) 第 5 节。
 - 依赖源（12-07）：**选方案 B**（仓库只留 `Cargo.lock` 清单，第三方源码放 GM7 缓存，不做 `cargo vendor` 入库；平时仍 100% 离线，以后想切 A 随时可切）；已同步更新 [blueprint.md](blueprint.md) D-11 / §6.1、[stage2/README.md](stage2/README.md) 第 6 节与 [stage2/T2-01.md](stage2/T2-01.md)。
@@ -168,8 +171,9 @@
   - 不分区又链接了对手卡组时，高亮查的是我方卡组：**修**，改查对手自己的；118 局没有这种情况，只有手写测试。
   - 没有卡组时从不高亮手牌：**修**。旧版 `Player.swift:478` 读的字段从没赋过值。登记偏差 `no_deck_hand_highlight`，3 局 1,362 个采样点（盲测为 0），行区间见 [stage2/README.md](stage2/README.md) §4.4。
   - 对手是华丽的威兹班时牌库区是空的：**先不修**，要搬一张套牌表，118 局没遇到过。
-- 重写的放权（12-17）：**5 条全部同意**，写进 [AGENTS.md](../../AGENTS.md)「重写的放权」：① 设计放置与阶段 3 任务书拆分由 Claude 自定，记本页「待你过目」；② 新增 Oracle 偏差先登记为「待批」照常推进，task 收尾一次性批，未批不得标 ✅；③ T2-09 spike 的 `polling` / `notify` 由 Claude 自己跑 `fetch`；④ 放开 `unsafe` 仍先问；⑤ 每个 task 一个 PR，`scripts/test.sh` 全绿 + Xcode `build` / `test` 通过后由 Claude 合并。已同步 [stage2/README.md](stage2/README.md) §4.4 / §6 / §7。
-- 前端（12-17 确认）：阶段 4 新建 `app/` 是**换工程不换界面**——视觉与交互照旧（D-06、硬约束 3），只甩掉与旧逻辑耦合的依赖（Realm、第三方包、手工 `pbxproj`）。蓝图 12-05 起就这么写，但此前没单独拍过板，今天补上。
+
+## 等你拍板的问题
+- 新品牌的名字、bundle id、数据目录名：阶段 3 结束前定，不影响 T2-07 及之后的阶段 2、3 任务。
 
 ## 待你过目
 （Claude 按「重写的放权」第 ① 条自定的事项：选了什么、为什么、怎么改回。你看过后挪进「已拍板」或打回。）
@@ -178,6 +182,3 @@
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）
 - 暂无。
-
-## 等你拍板的问题
-- 新品牌的名字、bundle id、数据目录名：阶段 3 结束前定，不影响 T2-07 及之后的阶段 2、3 任务。
