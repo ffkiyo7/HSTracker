@@ -57,6 +57,16 @@ impl LexResume {
         }
     }
 
+    /// 只续读单独一行、它的天数偏移已知（`.hsrec` 回放）：`line_no` 是这一行之前的原始行数。
+    /// 不做跨日判定，这一行的 `LogTime.day_offset` 就是 `day`。
+    pub const fn pinned(line_no: u32, day: u16) -> Self {
+        Self {
+            line_no,
+            days: DayCounter::pinned(day),
+            last_clock: None,
+        }
+    }
+
     /// 已经读过的原始行数（下一行的行号减 1）。
     pub const fn line_no(&self) -> u32 {
         self.line_no

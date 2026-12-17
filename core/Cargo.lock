@@ -32,9 +32,12 @@ dependencies = [
 name = "hs-io"
 version = "0.1.0"
 dependencies = [
+ "hs-carddb",
+ "hs-engine",
  "hs-log",
  "hs-model",
  "hs-proto",
+ "memchr",
  "notify",
 ]
 

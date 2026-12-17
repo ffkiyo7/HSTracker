@@ -52,6 +52,15 @@ impl DayCounter {
         }
     }
 
+    /// 天数固定为 `day`：`previous` 取极小值，任何当天秒数都不会比它早 12 小时以上，不进位。
+    pub(crate) const fn pinned(day: u16) -> Self {
+        Self {
+            start: None,
+            previous: Some(i64::MIN / 2),
+            day,
+        }
+    }
+
     /// 喂入一条保留行的当天秒数，返回它所在的天数偏移。
     pub(crate) fn advance(&mut self, secs: i64) -> u16 {
         match self.previous {

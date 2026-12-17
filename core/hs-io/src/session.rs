@@ -260,6 +260,16 @@ impl<'a> SessionLine<'a> {
         }
     }
 
+    /// 行内容（第二个空格之后）。
+    pub const fn content(&self) -> &'a str {
+        match self {
+            Self::Power(l) => l.content,
+            Self::LoadingScreen(l) => l.content,
+            Self::Decks(l) => l.content,
+            Self::GameNet(l) => l.content,
+        }
+    }
+
     /// `Power.log` / `LoadingScreen.log` 的行转成引擎时间轴行；另两份返回 `None`。
     pub const fn as_timeline(&self) -> Option<TimelineLine<'a>> {
         match *self {
@@ -294,6 +304,47 @@ impl SessionBatch {
             streams.push(lines.into_iter());
         }
         (merge_streams(streams), errors)
+    }
+
+    /// `line`（必须是本批 [`merged`](Self::merged) 产出的行）的整行原文，不含行尾 `\n`、保留 `\r`。
+    /// `.hsrec` 录制用。行不属于本批时返回 `None`。
+    pub fn raw_line_of(&self, line: &SessionLine<'_>) -> Option<&[u8]> {
+        let at = line.at();
+        let chunk = self.chunks.iter().find(|c| c.source == at.source)?;
+        let base = chunk.bytes.as_ptr() as usize;
+        let pos = (line.content().as_ptr() as usize).checked_sub(base)?;
+        if pos > chunk.bytes.len() {
+            return None;
+        }
+        let start = memchr::memrchr(b'\n', &chunk.bytes[..pos]).map_or(0, |i| i + 1);
+        let end = memchr::memchr(b'\n', &chunk.bytes[pos..]).map_or(chunk.bytes.len(), |i| pos + i);
+        Some(&chunk.bytes[start..end])
+    }
+}
+
+/// 单独一行（以 `\n` 结尾）重新词法：行号与天数偏移由调用方给（`.hsrec` 回放）。
+/// 这一行被过滤掉时返回 `None`。
+pub(crate) fn lex_pinned_line(
+    source: SourceFile,
+    bytes: &[u8],
+    line_no: u32,
+    day: u16,
+) -> Option<Result<SessionLine<'_>, LexError>> {
+    let start = LexResume::pinned(line_no.wrapping_sub(1), day);
+    fn first<'a, G: GrammarAlias>(
+        bytes: &'a [u8],
+        start: &LexResume,
+        wrap: impl Fn(Line<'a, G::Ev<'a>>) -> SessionLine<'a>,
+    ) -> Option<Result<SessionLine<'a>, LexError>> {
+        G::lex(bytes, start).next().map(|r| r.map(wrap))
+    }
+    match source {
+        SourceFile::Power => first::<hs_log_grammar::P>(bytes, &start, SessionLine::Power),
+        SourceFile::LoadingScreen => {
+            first::<hs_log_grammar::Ls>(bytes, &start, SessionLine::LoadingScreen)
+        }
+        SourceFile::Decks => first::<hs_log_grammar::D>(bytes, &start, SessionLine::Decks),
+        SourceFile::GameNet => first::<hs_log_grammar::Gn>(bytes, &start, SessionLine::GameNet),
     }
 }
 
