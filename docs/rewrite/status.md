@@ -3,7 +3,7 @@
 > **更新日期**：2026-12-13 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）、T2-06 ✅（12-12）、T2-07 ✅（12-13）**，下一步 T2-08（阶段 0 ✅、阶段 1 ✅）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）、T2-06 ✅（12-12）、T2-07 ✅（12-13）、T2-08 ✅（12-18）**，下一步 T2-09（阶段 0 ✅、阶段 1 ✅）
 
 ## 阶段 2 进度
 - [x] **T2-01 `core/` workspace 骨架与构建脚本（12-07）**
@@ -87,6 +87,15 @@
   - 与旧版不同、但语料比不出来的两处：同名卡附加信息不同时牌库 / 手牌 / 已打出各自分行（旧版牌库与已打出会合成一行、附加信息随机取一张）；不分区时奇利亚斯按本体记账，抽到后牌库行能正确扣掉。
   - **未经实战验证**（118 局没有，只有手写测试）：链接对手卡组（分区与不分区）、高弗雷行、按附加信息分行、我方拼好的奇利亚斯、有卡组时的不分区列表、排队态、对账配置以外的设置组合、华丽的威兹班。
 
+- [x] **T2-08 协议：`proto/schema.def` + `xtask gen-proto` + `hs-proto` + Swift 往返（12-18）**
+  - 结果：`xtask gen-proto --check` 通过；`xtask proto-roundtrip` **Rust → Swift → Rust 11 个用例逐字节一致、Swift → Rust → Swift 16 个用例值与字节一致**，两端 `SCHEMA_HASH = 0x6d4f9597a73d2aff`；`Proto.swift` 在 `swiftc -swift-version 6 -warnings-as-errors` 下零警告（`/usr/bin/swiftc` 直编，零 SwiftPM，产物与 module cache 在 GM7 `rust/tmp/`）。`scripts/test.sh` 首次 **6 步全绿**（协议两步不再跳过），`2-full` 78 局仍 0 Diff。
+  - `proto/schema.def`（308 行）：DSL 支持基础类型、`Option` / `Vec`、`struct`、带显式 u8 tag 与关联字段的 `enum`、`panels` 目录。15 个面板占住 `PanelId` 1～15（阶段 2 的 9 个 + 阶段 3 的 6 个）；`InputEvent` 7 个变体、`ColdRequest` / `ColdResponse` / `CardInfo` / `EngineConfig`。字段取舍见文末「待你过目」。
+  - 生成器 `core/xtask/src/gen_proto/`：手写递归下降（词法 + 语法约 300 行，另有校验与单测），零 `syn` / proc-macro，xtask 仍零 workspace 依赖。校验未定义类型、重复 tag / 字段 / 面板 id、类型引用成环、`Vec` 元素可能 0 字节（防畸形长度前缀空转）、Rust / Swift 关键字。`SCHEMA_HASH` 是规范化 AST（去注释与空白）的 FNV-1a 64；生成物头部另写一行 schema.def **原文**指纹，所以只改注释也会被 `--check` 拦下（SCHEMA_HASH 不变）。实测：Proto.swift 末尾加 1 个空格、generated.rs 加 1 个换行、schema.def 改一个注释字、改一个字段类型，`--check` 都退出 1；还原后退出 0。
+  - `hs-proto`：`codec`（小端读写、基础类型、`ProtoError`；长度前缀按「每元素最少字节」对剩余长度做下界检查，预分配上限 4096）、`frame`（`SnapshotBuilder`：逐面板比字节，不变沿用旧 generation，有变化帧 `version + 1`，全无变化返回同一帧字节；`FrameView`：校验 magic / schema_hash / 目录越界 / 未知或重复面板，`apply_changed` 只解 generation 变了的面板、失败整帧不生效）、`convert`（`hs-model` 视图 → 协议类型）、`card_info` / `handle_cold_request`。`#![forbid(unsafe_code)]`，`tree -p hs-proto -e normal` 只有 `hs-carddb` / `hs-carddb-data` / `hs-model`。测试时 dev-依赖 `hs-engine` / `hs-log`（不成环）。
+  - 测试（`test -p hs-proto` 14 项）：Golden 往返、generation 不变量（只改对手手牌时只有它与 `version` +1，无变化帧字节不变，改回旧值 generation 继续涨不回退）、帧头字节布局、畸形输入（任意长度截断、坏 magic、错 hash、offset / len 越界与溢出、未知 / 重复面板、`panel_count` 过大、载荷截短且不部分改写、非法 tag / bool / UTF-8、超大 `Vec`、多余字节）、2 万次确定性字节扰动零 panic；真引擎整链路：仓库 fixture `2026-09-14-standard` 每个块外采样点建帧、解码，内容与引擎视图逐面板相等，内容不变的帧不涨 version。
+  - 往返流程：`xtask proto-roundtrip` = `cargo run -p hs-proto --example proto_golden -- write` → `swiftc` 直编 `Proto.swift` + `core/hs-proto/tests/swift/roundtrip.swift` → Swift 驱动解码全部 Rust 用例、断言关键字段（中文串、`i32`/`i64`/`u64` 边界、占位牌、`None`/`Some`、空 `Vec`），按 generation 跳过未变面板（第二帧只解 `opponentHand`）、畸形输入只抛错，复编写 `.swift.bin`，并按同样的值构造 `InputEvent` / `ColdRequest` / `EngineConfig` → `proto_golden verify` 逐字节核对。用例值两边手写，`examples/proto_golden/cases.rs` 与 Swift 驱动要一起改。
+  - 设计放置（记「待你过目」）：`OpponentHandCard` 从 `hs-engine` 下沉 `hs-model`（引擎重导出，调用方不变），新增纯数据 `hs_model::SessionView` 与 `hs_engine::views::session()`；`SessionState` 仍是引擎机件。`GameState → SnapshotPanels` 的几行胶水不进 `hs-proto`（它不能依赖引擎），阶段 4 放 `hs-app`，现在写在测试里。
+
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
 - [x] 同日 A/B 与探针 `P0–P6 / V1–V3` 锁定 **1B 单透明窗 + 默认 0 全屏 `.mask` + 非对局 `orderOut` + 切回 `orderFrontRegardless()`**
@@ -126,8 +135,9 @@
 5. ~~**T2-05**~~ ✅ 12-09 完成（`hs-engine` 核心状态机，5 份代表语料与 78 份 2-core 均 0 Diff）。
 6. ~~**T2-06**~~ ✅ 12-12 完成（卡牌特例与 `EntityInfo` 全字段，78 局 `2-entities` 与 40 局盲测均 0 Diff）。
 7. ~~**T2-07**~~ ✅ 12-13 完成（行模型，78 局 `2-full` 与 40 局盲测均 0 Diff）。
-8. 按顺序推进 T2-08 协议 → T2-09 `hs-io` → 阶段 2 收口，停在阶段 3 门口（12-17 定的范围：阶段 3 任务书只起草、记「待你过目」，不动手实现）。依赖图见 [stage2/README.md](stage2/README.md)。
-9. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
+8. ~~**T2-08**~~ ✅ 12-18 完成（协议与 Rust↔Swift 双向往返，`scripts/test.sh` 6 步全绿）。
+9. 按顺序推进 T2-09 `hs-io` → 阶段 2 收口，停在阶段 3 门口（12-17 定的范围：阶段 3 任务书只起草、记「待你过目」，不动手实现）。依赖图见 [stage2/README.md](stage2/README.md)。
+10. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 
 ## 已拍板
 - 重写的放权（12-17）：**5 条全部同意**，写进 [AGENTS.md](../../AGENTS.md)「重写的放权」：① 设计放置与阶段 3 任务书拆分由 Claude 自定，记本页「待你过目」；② 新增 Oracle 偏差先登记为「待批」照常推进，task 收尾一次性批，未批不得标 ✅；③ T2-09 spike 的 `polling` / `notify` 由 Claude 自己跑 `fetch`；④ 放开 `unsafe` 仍先问；⑤ 每个 task 一个 PR，`scripts/test.sh` 全绿 + Xcode `build` / `test` 通过后由 Claude 合并。已同步 [stage2/README.md](stage2/README.md) §4.4 / §6 / §7。
@@ -178,6 +188,14 @@
 ## 待你过目
 （Claude 按「重写的放权」第 ① 条自定的事项：选了什么、为什么、怎么改回。你看过后挪进「已拍板」或打回。）
 - 合并门禁里「Xcode `test` 通过」的口径（12-17）：`dev0923`（`f3032fb4`）全套 577 项基线稳定只挂 `OfficialBuildTests.testHostAppIsRecognizedAsOfficial`（本机自签名，预期内）；`ZoneGroupsReplayTests.testACardCreatedIntoTheHandShowsUp` 全套满负载时偶发超时（等卡组发布限 5 秒），单独重跑 9 项全过。所以口径定为：除 `OfficialBuildTests` 外无失败，偶发项单独重跑通过即可。改回：把这两项也算失败，即要求全套 0 失败。
+- T2-08 类型放置（12-18）：`OpponentHandCard` 从 `hs-engine/src/views/opponent_hand.rs` 搬到 `hs-model/src/panels.rs`（引擎原路径重导出）；新增纯数据 `hs_model::SessionView` 与 `hs_engine::views::session()`，引擎内部的 `SessionState` 不动（blueprint §3.1 把它定为解析器机件）。理由：`hs-proto` 只能依赖 `hs-model` + `hs-carddb`（T2-01 依赖图），同 12-12 方案 C 的「数据下沉、机件留引擎」。`GameState → SnapshotPanels` 的组装胶水（四行 `views::* → into()`）不放 `hs-proto`，阶段 4 进 `hs-app`。改回：给 `hs-proto` 加 `hs-engine` 依赖、在里面直接转换（要改依赖图）。
+- T2-08 面板字段取舍（12-18）：
+  - 有数据源的 4 个面板照搬阶段 2 视图：`playerTracker` / `opponentTracker`（行字段全带，外加后端算好的卡名后缀 `suffix`，前端不做规则）、`opponentHand`（8 个字段）、`sessionState`（`Idle` / `InQueue{排队阶段原文, 是否选了卡组}` / `InGame{场景, GameType, FormatType}`）。卡只传 `CardIdx`，中英文名走冷查询 `CardInfo`；占位牌（`CREATED_BY_…`）与卡库里没有的 id（如 `PET_15_4`）也能传。
+  - `syncAlerts`：定 5 种告警（log.config 不存在、缺节、节配置不对、缺 `GameNetLogger.log`、找不到会话目录），数据源是 T2-09 的 log.config 诊断。
+  - `boardHud`、`turnTimer`、`playerResources`、`opponentResources` 和阶段 3 的 6 个面板：阶段 2 没有数据源，只占 `PanelId` 放空结构体，等阶段 3 / 4 真正要显示时再加字段（加字段会改 `SCHEMA_HASH`，两端一起重新生成即可）。改回：现在就按旧版浮层补字段，但没有数据源只能填默认值。
+  - `InputEvent` 7 个变体：悬停（卡 / 实体 / 无）、设置变更、窗口几何（`f32`）、炉石进程状态、手动指定卡组、链接对手卡组（引擎已有这个输入）、Mirror 旁注（键值对，core 不解析）。卡组按卡 id 原文传，与 `Decks.log` 解出来的一致。`ColdRequest` 只有按 `CardIdx` / 卡 id / dbfId 查卡；`EngineConfig` 只有日志目录、log.config 路径、语料目录（可关）、记牌器设置。
+- T2-08 新鲜度校验口径（12-18）：生成物头部多写一行 schema.def 原文指纹，按 T2-08 §5「改 schema.def 任意一字节都失败」从严执行，只改注释也要重跑 `gen-proto`。改回：去掉这行，只按 SCHEMA_HASH（注释不算改动）。
+- T2-08 Swift 运行时（12-18）：`Proto.swift` 只用标准库、不 import Foundation，字符串解码用 `String(validating:as:)`（要求 macOS 15，与阶段 4 新 App 的最低版本一致）。阶段 4 要注意：D-11 让新工程默认 `MainActor` 隔离，`Proto.swift` 若直接放进 App target，生成的类型会被隔离到主线程、后台解不了帧；要么放独立 target，要么让生成器加 `nonisolated`。现在的往返测试按 swiftc 默认（不隔离）编译。
 
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）

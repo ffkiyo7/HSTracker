@@ -8,5 +8,10 @@ publish.workspace = true
 hs-carddb.workspace = true
 hs-model.workspace = true
 
+# 仅测试：真引擎视图 → 快照帧的整链路（hs-engine 不依赖 hs-proto，不成环）。
+[dev-dependencies]
+hs-engine.workspace = true
+hs-log.workspace = true
+
 [lints]
 workspace = true

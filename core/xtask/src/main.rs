@@ -1,10 +1,11 @@
 //! 仓库内开发工具入口：`scripts/build-rust.sh xtask <子命令> [参数]`。
 //!
-//! T2-01 搭骨架；`sync-cards` 由 T2-02 落地，其余子命令由后续 task 填。
+//! T2-01 搭骨架；`sync-cards` 由 T2-02 落地，`gen-proto` / `proto-roundtrip` 由 T2-08 落地。
 //!
 //! xtask **不依赖** `hs-carddb-data` 及其下游 crate：`CardDefs.bin` 不入库，新克隆没有它时
 //! `hs-carddb-data` 的 build.rs 会报错，xtask 必须在这种状态下也能编出来跑 `sync-cards` 自举。
 
+mod gen_proto;
 mod sync_cards;
 
 use std::process::ExitCode;
@@ -58,6 +59,10 @@ enum Outcome {
     Help,
     /// `sync-cards`（T2-02），带其余参数。
     SyncCards(Vec<String>),
+    /// `gen-proto`（T2-08），带其余参数。
+    GenProto(Vec<String>),
+    /// `proto-roundtrip`（T2-08），带其余参数。
+    ProtoRoundtrip(Vec<String>),
     /// 已知子命令但尚未实现：子命令名与负责的 task。
     NotImplemented(&'static str, &'static str),
     /// 用法错误（缺子命令或未知子命令），退出 2。
@@ -71,6 +76,8 @@ fn dispatch(args: &[String]) -> Outcome {
     match cmd.as_str() {
         "-h" | "--help" | "help" => Outcome::Help,
         "sync-cards" => Outcome::SyncCards(args[1..].to_vec()),
+        "gen-proto" => Outcome::GenProto(args[1..].to_vec()),
+        "proto-roundtrip" => Outcome::ProtoRoundtrip(args[1..].to_vec()),
         other => match COMMANDS.iter().find(|(name, _, _)| *name == other) {
             Some((name, _, task)) => Outcome::NotImplemented(name, task),
             None => Outcome::Usage(format!("未知子命令：{other}")),
@@ -86,6 +93,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Outcome::SyncCards(rest) => sync_cards::run(&rest),
+        Outcome::GenProto(rest) => gen_proto::run(&rest),
+        Outcome::ProtoRoundtrip(rest) => gen_proto::roundtrip(&rest),
         Outcome::NotImplemented(name, task) => {
             eprintln!("xtask {name}：尚未实现（由 {task} 落地）");
             ExitCode::FAILURE
@@ -134,6 +143,14 @@ mod tests {
         assert_eq!(
             dispatch(&args(&["oracle-diff"])),
             Outcome::NotImplemented("oracle-diff", "T2-04")
+        );
+        assert_eq!(
+            dispatch(&args(&["gen-proto", "--check"])),
+            Outcome::GenProto(args(&["--check"]))
+        );
+        assert_eq!(
+            dispatch(&args(&["proto-roundtrip"])),
+            Outcome::ProtoRoundtrip(vec![])
         );
         assert!(matches!(dispatch(&args(&[])), Outcome::Usage(_)));
         assert!(matches!(dispatch(&args(&["bogus"])), Outcome::Usage(_)));
