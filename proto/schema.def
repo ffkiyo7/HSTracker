@@ -1,0 +1,308 @@
+# HSTracker 跨语言协议的唯一真相源（T2-08，blueprint §3.4）。
+#
+# 由 `scripts/build-rust.sh xtask gen-proto` 生成：
+#   core/hs-proto/src/generated.rs      Rust 类型 + 编解码
+#   app/Sources/Generated/Proto.swift   Swift 类型 + 编解码
+# 两端同一个 SCHEMA_HASH（规范化 AST 的 FNV-1a 64）。改了本文件必须重跑 gen-proto 并提交生成物，
+# `gen-proto --check` 会拦下没同步的提交。
+#
+# 语法：
+#   struct Name { field: Type, ... }
+#   enum Name { Unit = 0, WithData(field: Type, ...) = 1, ... }     # tag 为 u8，必须显式写
+#   panels { panel_name = <u16 id>: StructName, ... }               # 热快照面板目录
+# 基础类型：bool u8 u16 u32 u64 i32 i64 f32 string bytes；容器：Option<T>、Vec<T>。
+# 编码：位置式小端定长；string / bytes / Vec 前缀 u32 长度；Option 前缀 u8 0|1；enum 前缀 u8 tag。
+# 字段名一律 snake_case（Swift 侧生成 camelCase），不得用 Swift / Rust 关键字。
+#
+# 面板字段取舍见 docs/rewrite/status.md「待你过目」（T2-08）。
+
+# ─── 卡牌引用 ───────────────────────────────────────────────────────────────
+
+# 已知标签（占位牌用）：GameTag 数值 + 值。
+struct CardTag {
+    tag: u32,
+    value: i64,
+}
+
+# 「由某张牌生成、具体是什么未知」的占位牌（旧版 CREATED_BY_…）。
+# card_type / rarity 为 hs-carddb 枚举数值。
+struct FakeCard {
+    original_card_idx: u32,
+    card_type: Option<u32>,
+    rarity: Option<u32>,
+    cost: Option<i32>,
+    tags: Vec<CardTag>,
+}
+
+# 实体上的卡引用。Known 传 CardIdx，静态信息由 hs_card_info 冷查询取。
+enum CardRef {
+    None = 0,
+    Known(card_idx: u32) = 1,
+    Fake(card: FakeCard) = 2,
+    Unknown(card_id: string) = 3,
+}
+
+# 同名卡分行用的附加信息。Assembled 的 0 表示自身那一半。
+enum ExtraInfo {
+    None = 0,
+    Incindius(turn_played: i32, counter: u16) = 1,
+    Assembled(first_half_dbf_id: u32, second_half_dbf_id: u32) = 2,
+}
+
+# ─── 记牌器行模型（T2-07）────────────────────────────────────────────────────
+
+enum ZoneStatus {
+    None = 0,
+    Graveyard = 1,
+    Burned = 2,
+}
+
+struct CardRow {
+    card: CardRef,
+    count: i32,
+    cost: i32,
+    attack: i32,
+    health: i32,
+    is_created: bool,
+    zone_status: ZoneStatus,
+    was_discarded: bool,
+    highlight_in_hand: bool,
+    jousted: bool,
+    extra_info: ExtraInfo,
+    deck_list_index: Option<i64>,
+    # 卡名后缀（伊辛迪奥斯的 "(+N)"），后端算好，前端只显示。
+    suffix: Option<string>,
+}
+
+struct CardZoneGroups {
+    deck: Vec<CardRow>,
+    hand: Vec<CardRow>,
+    played: Vec<CardRow>,
+}
+
+struct Sideboard {
+    owner: CardRef,
+    cards: Vec<CardRow>,
+}
+
+struct TrackerCounts {
+    deck: i64,
+    hand: i64,
+    has_coin: bool,
+    game_started: bool,
+}
+
+# ─── 对手手牌 ──────────────────────────────────────────────────────────────
+
+enum CardMark {
+    None = 0,
+    Coin = 1,
+    Returned = 2,
+    Mulliganed = 3,
+    Created = 4,
+    DrawnByEntity = 5,
+    Kept = 6,
+    Forged = 7,
+    Shattered = 8,
+    ShatterCombined = 9,
+    Prepared = 10,
+}
+
+struct OpponentHandCard {
+    entity_id: u32,
+    zone_pos: i64,
+    card: CardRef,
+    mark: CardMark,
+    turn: i64,
+    created: bool,
+    creator_card: Option<CardRef>,
+    cost_reduction: i64,
+}
+
+# ─── 会话态 ────────────────────────────────────────────────────────────────
+
+enum GameMode {
+    Invalid = 0,
+    Gameplay = 1,
+    Hub = 2,
+    Tournament = 3,
+    Adventure = 4,
+    Other(name: string) = 5,
+}
+
+enum SessionPhase {
+    Idle = 0,
+    InQueue(find_game_state: string, deck_bound: bool) = 1,
+    InGame(mode: GameMode, game_type: string, format_type: string) = 2,
+}
+
+# ─── 同步告警（T2-09 log.config 诊断起有数据源）────────────────────────────
+
+enum SyncAlert {
+    # log.config 文件不存在。
+    LogConfigMissing = 0,
+    # 缺某个节（Power / LoadingScreen / Decks）。
+    LogSectionMissing(section: string) = 1,
+    # 某个节存在但配置不对（如 [Power] Verbose 不是 true）。
+    LogSectionMisconfigured(section: string, key: string) = 2,
+    # 当前会话目录里没有 GameNetLogger.log。
+    GameNetLoggerMissing = 3,
+    # 找不到炉石会话目录。
+    SessionDirMissing = 4,
+}
+
+# ─── 热快照面板 ────────────────────────────────────────────────────────────
+
+struct PlayerTrackerPanel {
+    groups: Option<CardZoneGroups>,
+    cards: Vec<CardRow>,
+    top: Vec<CardRow>,
+    bottom: Vec<CardRow>,
+    sideboards: Vec<Sideboard>,
+    godfrey_cards: Vec<CardRow>,
+    counts: TrackerCounts,
+}
+
+struct OpponentTrackerPanel {
+    cards: Vec<CardRow>,
+    groups: Option<CardZoneGroups>,
+    godfrey_cards: Vec<CardRow>,
+    counts: TrackerCounts,
+}
+
+struct OpponentHandPanel {
+    cards: Vec<OpponentHandCard>,
+}
+
+struct SessionStatePanel {
+    phase: SessionPhase,
+}
+
+struct SyncAlertsPanel {
+    alerts: Vec<SyncAlert>,
+}
+
+# 阶段 2 没有数据源的面板：先占住 PanelId，只放空壳，字段由阶段 3 / 4 按需扩展。
+struct BoardHudPanel {}
+struct TurnTimerPanel {}
+struct PlayerResourcesPanel {}
+struct OpponentResourcesPanel {}
+
+# 阶段 3（hs-rules）面板：只占 PanelId 的空壳。
+struct SecretsPanel {}
+struct PlayerCountersPanel {}
+struct OpponentCountersPanel {}
+struct PlayerEffectsPanel {}
+struct OpponentEffectsPanel {}
+struct HoverTooltipPanel {}
+
+panels {
+    player_tracker = 1: PlayerTrackerPanel,
+    opponent_tracker = 2: OpponentTrackerPanel,
+    opponent_hand = 3: OpponentHandPanel,
+    board_hud = 4: BoardHudPanel,
+    turn_timer = 5: TurnTimerPanel,
+    player_resources = 6: PlayerResourcesPanel,
+    opponent_resources = 7: OpponentResourcesPanel,
+    session_state = 8: SessionStatePanel,
+    sync_alerts = 9: SyncAlertsPanel,
+    secrets = 10: SecretsPanel,
+    player_counters = 11: PlayerCountersPanel,
+    opponent_counters = 12: OpponentCountersPanel,
+    player_effects = 13: PlayerEffectsPanel,
+    opponent_effects = 14: OpponentEffectsPanel,
+    hover_tooltip = 15: HoverTooltipPanel,
+}
+
+# ─── 前端 → 后端输入事件 ───────────────────────────────────────────────────
+
+# 记牌器设置（影响行内容的那几项）。
+struct TrackerSettings {
+    group_cards_by_zone: bool,
+    show_player_get: bool,
+    show_opponent_created: bool,
+    highlight_discarded: bool,
+    remove_cards_from_deck: bool,
+    highlight_cards_in_hand: bool,
+    clear_trackers_end: bool,
+}
+
+# 卡组里的一张牌：卡 id 原文 + 张数（与 Decks.log deckstring 解出来的一致）。
+struct DeckCard {
+    card_id: string,
+    count: u32,
+}
+
+struct DeckSideboard {
+    owner_card_id: string,
+    cards: Vec<DeckCard>,
+}
+
+struct DeckDef {
+    player_class: string,
+    cards: Vec<DeckCard>,
+    sideboards: Vec<DeckSideboard>,
+}
+
+enum HoverTarget {
+    None = 0,
+    Card(card_idx: u32) = 1,
+    Entity(entity_id: u32) = 2,
+}
+
+enum InputEvent {
+    Hover(target: HoverTarget) = 0,
+    SettingsChanged(settings: TrackerSettings) = 1,
+    # 炉石窗口位置与大小（点），scale 为 backingScaleFactor。
+    WindowGeometry(x: f32, y: f32, width: f32, height: f32, scale: f32) = 2,
+    HearthstoneProcessState(running: bool, frontmost: bool) = 3,
+    # 手动指定卡组；None 表示取消手动指定、回到日志自动识别。
+    ManualDeckOverride(deck: Option<DeckDef>) = 4,
+    # 链接对手卡组；None 表示取消链接。
+    LinkOpponentDeck(cards: Option<Vec<DeckCard>>) = 5,
+    # 可选的 Mirror 提示（core 不感知 Mirror，D-07；只作为带键值的旁注进 .hsrec）。
+    OptionalMirrorHint(key: string, value: string) = 6,
+}
+
+# ─── 冷查询 ────────────────────────────────────────────────────────────────
+
+# 卡牌静态信息（hs_card_info）。枚举字段为 hs-carddb 数值；mechanics 为 GameTag 数值，文档顺序。
+struct CardInfo {
+    card_idx: u32,
+    dbf_id: u32,
+    card_id: string,
+    name_zh: string,
+    name_en: string,
+    cost: i32,
+    attack: i32,
+    health: i32,
+    card_class: u32,
+    card_type: u32,
+    rarity: u32,
+    card_set: Option<u32>,
+    collectible: bool,
+    mechanics: Vec<u32>,
+}
+
+enum ColdRequest {
+    CardInfo(card_idx: u32) = 0,
+    CardByCardId(card_id: string) = 1,
+    CardByDbfId(dbf_id: u32) = 2,
+}
+
+enum ColdResponse {
+    NotFound = 0,
+    Card(info: CardInfo) = 1,
+    Error(message: string) = 2,
+}
+
+# hs_create 的配置。
+struct EngineConfig {
+    # 炉石 Logs/ 父目录。
+    logs_root: string,
+    # log.config 路径。
+    log_config_path: string,
+    # .hsrec 语料根目录；None 表示不录。
+    corpus_root: Option<string>,
+    settings: TrackerSettings,
+}
