@@ -3,7 +3,8 @@
 > **更新日期**：2026-12-13 ｜ 权威设计：[blueprint.md](blueprint.md)
 
 ## 当前阶段
-- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）**：任务已拆为 T2-01～T2-09，总览与退出标准见 [stage2/README.md](stage2/README.md)；**T2-01 ✅、T2-02 ✅、T2-03 ✅、T2-04 ✅（12-07）、T2-05 ✅（12-09）、T2-06 ✅（12-12）、T2-07 ✅（12-13）、T2-08 ✅（12-18）**，下一步 T2-09（阶段 0 ✅、阶段 1 ✅）
+- **阶段 2：Rust 核心骨架与日志引擎（不含 `hs-rules`）✅ 收口（12-18）**：T2-01～T2-09 全部完成，8 条退出标准逐条核对见下方「阶段 2 退出标准」；总览见 [stage2/README.md](stage2/README.md)（阶段 0 ✅、阶段 1 ✅）
+- **阶段 3：停在门口**。任务书草案在 [stage3/README.md](stage3/README.md)，等你过目；`hs-rules` 一行没写（12-17 定的范围）
 
 ## 阶段 2 进度
 - [x] **T2-01 `core/` workspace 骨架与构建脚本（12-07）**
@@ -96,8 +97,8 @@
   - 往返流程：`xtask proto-roundtrip` = `cargo run -p hs-proto --example proto_golden -- write` → `swiftc` 直编 `Proto.swift` + `core/hs-proto/tests/swift/roundtrip.swift` → Swift 驱动解码全部 Rust 用例、断言关键字段（中文串、`i32`/`i64`/`u64` 边界、占位牌、`None`/`Some`、空 `Vec`），按 generation 跳过未变面板（第二帧只解 `opponentHand`）、畸形输入只抛错，复编写 `.swift.bin`，并按同样的值构造 `InputEvent` / `ColdRequest` / `EngineConfig` → `proto_golden verify` 逐字节核对。用例值两边手写，`examples/proto_golden/cases.rs` 与 Swift 驱动要一起改。
   - 设计放置（记「待你过目」）：`OpponentHandCard` 从 `hs-engine` 下沉 `hs-model`（引擎重导出，调用方不变），新增纯数据 `hs_model::SessionView` 与 `hs_engine::views::session()`；`SessionState` 仍是引擎机件。`GameState → SnapshotPanels` 的几行胶水不进 `hs-proto`（它不能依赖引擎），阶段 4 放 `hs-app`，现在写在测试里。
 
-- [ ] **T2-09 `hs-io`（进行中，12-18 第一段完成；分支 `rewrite/t2-09-io`，未合并）**
-  - 第一段（不依赖 `hs-proto`）已完成；`.hsrec` 要等 T2-08 合进 `dev0923` 后做。
+- [x] **T2-09 `hs-io`：会话发现、文件监听、`.hsrec`、连续会话（12-18）**
+  - 结果：`hs-io` 测试全绿；连续会话重放 46 局 + 盲测 40 局对独立重放 Oracle **0 Diff**；`.hsrec` 录了再放与直接喂入**逐帧逐字节一致**（仓库 fixture + GM7 全部 16 个原始会话）；`scripts/test.sh` 6 步全绿；没有新偏差。
   - **Q8 spike**：
     - `polling` 3.12.0 没有 `EVFILT_VNODE`（源码 TODO，过滤器 trait 是私有 `unsafe trait`，外部补不上），淘汰。
     - `notify` 8.2.2 默认 FSEvents 后端：文件一直开着写（炉石就是这样）时追加**收不到** `Modify(Data)`，关文件后才报，淘汰。
@@ -110,6 +111,7 @@
     - `log_config.rs`：照抄旧版 `CoreManager.setup` 的检查，只查 Power / LoadingScreen / Decks 三节，Power 要求 `Verbose=true`；给出改好的建议文本，**不写文件**。
     - `watcher.rs` `LogsWatcher`：kqueue 唤醒，250 ms 兜底轮询；kqueue 初始化失败时退回纯轮询；会话切换时先把旧会话读完，再报 `SessionStarted`。
     - `feed.rs` `SessionFeeder`：把 Decks / LoadingScreen / GameNet 行翻成引擎输入（排队状态、绑卡组、MatchInfo），规则照抄 `GoldenOracleExportTests` 的 `gm7Deck` 与 `matchInfo`。
+    - `hsrec.rs` 飞行记录仪：按喂入顺序记下每一行通过过滤的日志原文（文件、原始行号、跨日天数偏移）和每条非日志 `InputEvent` 的 `hs-proto` 编码，尾标带记录数与 CRC32；读的时候先整份校验再交出记录，半截文件、改坏一个字节、schema 不同都报错不 panic。回放按记下的行号与天数偏移逐行重新词法（`hs-log` 新增 `LexResume::pinned`），所以从会话中段开始录的一段也能还原出一模一样的行。原子写盘（先 `.tmp` 再 `rename`）到 `<语料根>/<YYYY-MM>/<game_id>.hsrec`。
   - **连续会话重放**（`hs-oracle/src/continuous.rs`）：一个会话目录从头到尾只用一台引擎，经 `SessionTailer` 读入、经 `SessionFeeder` 喂入，与逐局独立重放的 Oracle 对账。
     - GM7 5 个会话 46 局全部 **0 Diff**、卡组无不符。
     - 盲测 40 局（`oracle-holdout-t2-06`）**40 / 40 0 Diff**。
@@ -118,12 +120,27 @@
   - **测试**：
     - `tests/tailer_io.rs`：半行分 3 次写、截断、原子替换 / 删除重建、会话切换（含过期目录、启动时间下限、非法目录名）、log.config 三种诊断、纯轮询 ≤ 300 ms（实测最坏 260 ms）、kqueue p99 ≤ 50 ms（实测 0.2–0.9 ms，含 inode 替换和新建 `Decks.log`）、按块续接与整文件词法逐行一致。
     - 全量档：GM7 全部原始会话 4 个文件按 ≤ 400 KB 分块续接，230 万行与整文件词法完全一致。
-    - 连续重放两条测试（debug 档约 4.7 s）放在全量档；`scripts/test.sh` 5 步全绿（协议一步因 T2-08 未落地跳过），共 30 s。
+    - `tests/hsrec_roundtrip.rs`：仓库练习局 fixture 加手写的 Decks / GameNet 行，按变长块追加、分批续读，每 97 行插一条模拟输入（悬停、设置变更、窗口、进程状态、链接对手卡组、Mirror 旁注轮流），录成 `.hsrec`、原子写盘、读回；两台全新引擎同步推进，1,961 步、48 帧逐字节一致；抽样截断与改字节全部报错。全量档：GM7 全部 16 个原始会话各录两遍（整段、从第二局入口起），共 427 万步、58,491 帧逐字节一致（debug 档约 19 s）。
+    - 连续重放两条测试（debug 档约 4.7 s）和上面两条 GM7 测试放在全量档；`scripts/test.sh` 6 步全绿。
   - **耗时**：
-    - 快档 229 项全过，**2.71–2.75 s**（≤ 3 s，余量比 T2-07 的 2.1 s 紧）。
-    - `bench lex-power` 中位数 19.4–19.8 ms（门槛 20 ms）。改动前后 A/B 同机对比无退化，但机器负载约 4.4 时余量只剩 0.2–0.6 ms。
+    - 快档 256 项全过，**2.75–2.78 s**（≤ 3 s，余量比 T2-07 的 2.1 s 紧；含 T2-08 新增的协议测试）。
+    - `bench lex-power` 中位数：第一段 19.4–19.8 ms（负载约 4.4）；收尾复测 18.16 / 18.91 ms（负载约 2.8），门槛 20 ms。改动前后 A/B 同机对比无退化。
+    - `.hsrec` 大小：整段会话 2–62 MB，约为保留行原文加每行 13 字节记录头；按局平均约 2 MB（`12_05_20_41_21` 18 局 33.7 MB），与 blueprint 的估计一致。没有压缩。
     - `clippy -D warnings`、`fmt --check` 通过。
-  - **没实测**：kqueue 唤醒与会话切换只在临时目录里模拟过，没对着正在运行的炉石客户端跑；实机排队、换模式、重启客户端时的会话切换都没实测。
+  - **连续重放覆盖不到的会话**：`12_01_23_52_12`、`12_03_22_34_54`、`12_03_23_19_51`、`12_03_23_55_37` 共 15 局的 `LoadingScreen.log` 是 0 字节（旧版停读时截断了它，12-05 起归档才保住），这些局在 Oracle 里都是合成开局。连续喂法看不到 `Gameplay.Start`，没有对应物，所以不比；这正是 `per_game_independent_replay` / `synthetic_reconnect_resets` 两项既定偏差的范围（阶段 2 退出标准 6）。这 4 个会话的 `.hsrec` 录放一致性照常测过。
+  - **留给阶段 4**：按局切 `.hsrec`（局末写盘）、引擎 panic 时落盘，要看引擎的对局边界，放在 `hs-app`；`hs-io` 只提供录制器、读取器、路径与原子写盘。
+  - **没实测**：kqueue 唤醒与会话切换只在临时目录里模拟过，没对着正在运行的炉石客户端跑；实机排队、换模式、重启客户端时的会话切换都没实测；`.hsrec` 没在实机对局里录过。
+
+## 阶段 2 退出标准（12-18 核对，[stage2/README.md](stage2/README.md) §3）
+- [x] 1. 快档 `scripts/build-rust.sh test` 全绿、≤ 3 s：256 项，**2.75–2.78 s**（热缓存、不含编译）。余量只剩约 0.2 s，见「待你过目」。
+- [x] 2. `oracle-diff --stage 2-full` 78 份 **0 Diff**、≤ 15 s：1.87–2.18 s；只放行 3 条已批偏差的登记采样点（`etc_sideboard_taken` 3,877、`no_deck_hand_highlight` 1,362、`sphere_of_sapience_position` 338）。
+- [x] 3. 28 MB `Power.log` 词法 ≤ 20 ms：中位数 **18.16 / 18.91 ms**（两轮，负载约 2.8）。负载约 4.4 时测到过 19.8 ms。
+- [x] 4. `player_id` 78 局 100% 一致：`oracle-diff` 身份硬断言 **78 / 78**。
+- [x] 5. 协议生成物新鲜度 + Rust↔Swift 双向 Golden 往返：`scripts/test.sh` 第 4、5 步通过（T2-08）。
+- [x] 6. `hs-io` 集成测试全绿；连续重放对独立重放 Oracle 0 Diff：5 个会话 46 局 + 盲测 40 局全部 0 Diff。另有 4 个早期会话 15 局 `LoadingScreen.log` 为 0 字节，Oracle 里全是合成开局，连续喂法没有对应物，属于 `per_game_independent_replay` / `synthetic_reconnect_resets` 两项既定偏差的范围，不比（逐项说明见上方 T2-09）。
+- [x] 7. 全部 10 个 crate 继承 workspace lint `unsafe_code = "forbid"`（没有 `hs-sys`）；`tree -e normal` 下 `hs-model` / `hs-log` / `hs-engine` / `hs-carddb` 零 `serde`。第三方依赖 `notify` → `kqueue` / `kqueue-sys` / `mio` / `libc` 内部有 `unsafe`（系统调用封装），我们自己的代码里没有，见「待你过目」。
+- [x] 8. 记录项（不设门）：整局引擎重放中位数 9.68 ms、单批最坏 0.266 ms、检查点环峰值 5,956 KiB（T2-07 测，见上方）。
+- 没实测：文件监听、会话切换、`.hsrec` 录制都没对着正在运行的炉石客户端跑过（只在临时目录与 GM7 归档上模拟）。
 
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
@@ -165,8 +182,9 @@
 6. ~~**T2-06**~~ ✅ 12-12 完成（卡牌特例与 `EntityInfo` 全字段，78 局 `2-entities` 与 40 局盲测均 0 Diff）。
 7. ~~**T2-07**~~ ✅ 12-13 完成（行模型，78 局 `2-full` 与 40 局盲测均 0 Diff）。
 8. ~~**T2-08**~~ ✅ 12-18 完成（协议与 Rust↔Swift 双向往返，`scripts/test.sh` 6 步全绿）。
-9. 按顺序推进 T2-09 `hs-io` → 阶段 2 收口，停在阶段 3 门口（12-17 定的范围：阶段 3 任务书只起草、记「待你过目」，不动手实现）。依赖图见 [stage2/README.md](stage2/README.md)。
-10. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
+9. ~~**T2-09**~~ ✅ 12-18 完成（`hs-io`、`.hsrec`、连续会话；阶段 2 退出标准 8 条全部通过）。
+10. **阶段 3 门口**：任务书草案 [stage3/README.md](stage3/README.md) 等你过目（12-17 定的范围：只起草，不动手实现 `hs-rules`）。你点头后从 T3-01 开工。
+11. 阶段 2 只比实体层与行模型。`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` 归阶段 3，投影清单见 README 第 4.2 节。
 
 ## 已拍板
 - 重写的放权（12-17）：**5 条全部同意**，写进 [AGENTS.md](../../AGENTS.md)「重写的放权」：① 设计放置与阶段 3 任务书拆分由 Claude 自定，记本页「待你过目」；② 新增 Oracle 偏差先登记为「待批」照常推进，task 收尾一次性批，未批不得标 ✅；③ T2-09 spike 的 `polling` / `notify` 由 Claude 自己跑 `fetch`；④ 放开 `unsafe` 仍先问；⑤ 每个 task 一个 PR，`scripts/test.sh` 全绿 + Xcode `build` / `test` 通过后由 Claude 合并。已同步 [stage2/README.md](stage2/README.md) §4.4 / §6 / §7。
@@ -243,11 +261,26 @@
 - T2-09 `create_game_count` 语义变更（12-18）：上一局已结束时，`CREATE_GAME` 从 1 重新计数（原先整个进程一直累加）。逐局独立重放看不出区别，所以 78 局对账不受影响。不改的话，连续会话里第二局起都被当成重连。改回：`hs-engine/src/power.rs`。
 - T2-09 log.config 只管 3 节（12-18）：照旧版只检查、只建议 Power / LoadingScreen / Decks。GameNet 日志不靠 log.config（炉石默认就写），只检查文件在不在。建议文本保留其他节原样，`hs-io` 不写文件，由阶段 4 的 App 决定写不写。
 - T2-09 余量偏紧的三处（12-18，只记录）：
-  - 快档 2.7 s（预算 3 s）。
+  - 快档 2.75–2.78 s（预算 3 s；T2-08 加的协议测试也在里面）。
   - 纯轮询最坏 260 ms（断言 ≤ 300 ms）。
-  - `bench lex-power` 19.4–19.8 ms（门槛 20 ms，同机 A/B 无退化，靠近门槛是机器负载造成的）。
+  - `bench lex-power` 18.2–19.8 ms（门槛 20 ms，同机 A/B 无退化，高的那几次是机器负载约 4.4 时测的）。
   - 哪项先撞线，就先挪档或查负载，不放宽预算。
 - 分支名（12-18）：开工时 T2-08 的 worktree 占着分支名 `rewrite/t2-09`（上面是 T2-08 的提交 `37089435`，后来由那边改名 `rewrite/t2-08` 合并），所以 T2-09 用 `rewrite/t2-09-io`。我没动那个分支。
+- T2-09 `.hsrec` 格式里 spec 没写到的取舍（12-18，已同步 [stage2/T2-09.md](stage2/T2-09.md) §3.3）：
+  - 日志行记录多存一个 `day: u16`（跨日天数偏移）。不存的话，从会话中段开始录的一局回放时不知道已经跨了几天，时间会错。
+  - 只记**通过过滤**的行（喂给引擎的那些），不记被过滤掉的原文：跨日计数只看保留行，所以结果一样，文件小得多。改回：多记一种「原始块」记录。
+  - 文件头的会话开始时刻是目录名的**本地钟面时间**折成的秒数，不是 spec 写的 UTC：目录名不带时区，`core/` 又不读系统时区。字段名改成 `session_start_local_secs`。
+  - 读取是整份读进内存后一次校验完再交出记录（单局约 2 MB），不是边读边交：这样半截文件绝不会被当成短局读进去。CRC32 是手写的查表实现，没加依赖。
+  - `carddb_build` 由调用方传入：`hs-io` 按 T2-01 依赖图不依赖 `hs-carddb`。
+  - 按局切文件、局末写盘、引擎 panic 时落盘都要看引擎的对局边界，`hs-io` 不依赖引擎，所以留给阶段 4 的 `hs-app`。`hs-io` 只提供录制器、读取器、路径和原子写盘。
+  - 测试里「直接喂」和「录了再放」共用的那套喂法（`tests/hsrec_roundtrip.rs` 的 `Live`：日志行 → 引擎 + `SessionFeeder`，悬停 / 窗口 / 进程状态 / Mirror 旁注不进引擎，顶层块结束、会话层动作、非日志输入之后发一帧）是阶段 4 `hs-app` 胶水的测试替身，不是正式实现。
+  - `hs-io` 的 dev-依赖加了 `hs-engine`、`hs-carddb`（只测试用，不成环）。
+- T2-09 第三方依赖里的 `unsafe`（12-18，如实记录）：我们自己的 10 个 crate 全是 `unsafe_code = "forbid"`，没建 `hs-sys`，没直调 `libc`。但选用的 `notify` 依赖链 `kqueue` / `kqueue-sys` / `mio` / `libc` 内部有 `unsafe`（kqueue 系统调用的 FFI 封装），和标准库一样是第三方实现。如果你的「unsafe 禁止」也要管第三方依赖，就只能退回纯 250 ms 轮询：删掉 `watcher.rs` 的 kqueue 部分、`Cargo.toml` 去掉 `notify`，延迟从 p99 不到 1 ms 变成最坏约 260 ms。
+- T2-09 连续重放没覆盖的 4 个会话（12-18）：`12_01_23_52_12`、`12_03_22_34_54`、`12_03_23_19_51`、`12_03_23_55_37` 共 15 局的 `LoadingScreen.log` 是 0 字节，Oracle 里全是合成开局。连续喂法没有对应物，按退出标准 6 归到两项既定偏差，没写测试去断言「哪里不同」。改回：给这 4 个会话写一条测试，断言连续重放在这 15 局里一局都不进入对局（只证明「确实没有对应物」）。
+- 阶段 3 任务书草案（12-18）：[stage3/README.md](stage3/README.md)。T3-01～T3-09 按 Oracle 字段切，每个任务摘掉投影清单里的一项，顺序照 blueprint：盘点与骨架 → L1 → 计数器 → 奥秘 → L2 → L3 → EffectSystem → 台账与审计 → 收口。草案第 5 节列了 5 个要你定的点，其中两条最要紧：
+  - `related_cards` 横跨 3 个任务，要给对账器加一个按卡过滤的临时口径。
+  - 快档已经 2.75 s，建议把 16 份 fixture 的全字段对账挪进全量档。这是改已拍板的预算口径，所以没动。
+  - 没写任何 `hs-rules` 代码。改回：整份草案作废重拆即可，没有代码依赖它。
 
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）
