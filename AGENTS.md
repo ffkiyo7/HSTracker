@@ -9,6 +9,19 @@
 - Conventional Commits 前缀（`feat` / `fix` / `perf` / `docs` / `chore` / `build` / `test`），merge commit 不加。
 - 不带 `Co-Authored-By:` 署名行（2026-12-05 用户拍板）。commit message、PR 标题和描述、PR / issue 评论里不写 `Claude-Session:`、任何 `claude.ai` 会话 / 项目 / 线程链接（含「Requested by … · project thread」）和「Generated with / by Claude Code」行；工具自动加上的，发完立刻删掉。
 
+## 重写的放权（2026-12-17 用户拍板）
+
+只管 `core/`、`proto/`、`app/` 的重写工作；目的是让用户只在任务收尾时介入一次。
+
+- **设计放置与任务书**：类型放哪个 crate、spec 没写到的字段取舍、阶段 3 任务书拆分，Claude 自定，记进
+  `docs/rewrite/status.md`「待你过目」（写清选了什么、为什么、怎么改回），不停工等批。
+- **新增 Oracle 偏差**：先列行号与影响面，登记进 `deviation.rs` 并标为「待批」、记进 status.md「待批偏差」，
+  照常推进；task 收尾时一次性交用户批。有未批偏差的 task 不得标 ✅。
+- **联网**：T2-09 spike 的 `polling`、`notify` 两个候选，Claude 可自己跑 `scripts/build-rust.sh fetch`；
+  其余新增或升级依赖、工具链组件仍先问。
+- **`unsafe`**：放开 `hs-sys` 等第二个 `unsafe` crate 仍须先问。
+- **PR**：每个 task 一个分支一个 PR；`scripts/test.sh` 全绿、上面的 Xcode `build` 与 `test` 通过后，Claude 自己合进 `dev0923`。
+
 ## 线程与时序
 
 - `HearthWatcher/` 回调在各自队列。写 SwiftUI view model 必须先 `DispatchQueue.main.async`，同一份状态在同一个 main block 内提交，禁止 `main.sync`。

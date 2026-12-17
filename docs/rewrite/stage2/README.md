@@ -71,7 +71,7 @@ T2-08 的 DSL、生成器和编解码骨架可以和 T2-06 / T2-07 并行，但�
 
 ### 4.4 已登记偏差
 
-照单收录 `manifest.json` 的 10 项 `known_deviations`（见 status.md）。新增偏差一律**先列出具体行号与影响面、经用户核实确认**后再写入对账器白名单和本节（其中 Rewind 同毫秒吞行已于 12-07 拍板原则：若确实撞上旧版吞行 bug，保留新版正确行为并登记为有意修复，不复刻旧 bug，见 T2-05）。
+照单收录 `manifest.json` 的 10 项 `known_deviations`（见 status.md）。新增偏差一律**先列出具体行号与影响面**；12-17 起不必停工等批：先写入对账器并标「待批」、记进 status.md「待批偏差」，task 收尾时一次性**经用户核实确认**，有未批偏差的 task 不得标 ✅（见 `AGENTS.md`「重写的放权」）。确认后再写入本节（其中 Rewind 同毫秒吞行已于 12-07 拍板原则：若确实撞上旧版吞行 bug，保留新版正确行为并登记为有意修复，不复刻旧 bug，见 T2-05）。
 
 已登记的新增偏差（代码在 `core/hs-oracle/src/deviation.rs`，采样点数必须正好相符，多一个少一个都报结构失配）：
 
@@ -99,7 +99,7 @@ T2-08 的 DSL、生成器和编解码骨架可以和 T2-06 / T2-07 并行，但�
 - `unicode-normalization`：只用于 `xtask sync-cards` 的卡名 NFC 硬门；运行期直接 `str::cmp`。
 - 不引 `rayon`（用 `std::thread::scope`）。
 - `hs-io` 的文件事件依赖由 T2-09 spike 决定（`polling` / `notify` / 自建 `hs-sys` 三选一）。
-- 联网（12-06 用户拍板）：全体系只有两个联网步骤，都只在用户手动执行时联网、下载只落 GM7：`xtask sync-cards --fetch`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。其余构建与测试一律 `--offline --locked`。
+- 联网（12-06 用户拍板）：全体系只有两个联网步骤，都只在用户手动执行时联网、下载只落 GM7：`xtask sync-cards --fetch`（只连 github.com）和 `scripts/build-rust.sh fetch`（只连 crates.io，仅在新增或升级依赖时跑）。其余构建与测试一律 `--offline --locked`。例外（12-17 用户拍板）：T2-09 spike 的 `polling`、`notify` 两个候选可由 Claude 自己跑 `fetch`。
 - 工具链组件（`clippy` / `rustfmt` 等）不在 `fetch` 里，下载前先报组件与大小，经用户同意再装。
 - 依赖源（12-07 已拍板方案 B）：不进仓库 vendor，离线来源为 GM7 缓存 + 入库的 `Cargo.lock`（见 T2-01 第 3 节第 4 条）。
 
@@ -107,5 +107,5 @@ T2-08 的 DSL、生成器和编解码骨架可以和 T2-06 / T2-07 并行，但�
 
 - 工具链与 `CARGO_TARGET_DIR` 只在 `/Volumes/GM7/rust/`；一律通过 `scripts/build-rust.sh` 调 cargo，不直接用裸 `cargo`。
 - 只新增 `core/`、`proto/`、`scripts/build-rust.sh` 等新目录或新文件；**不动旧 `HSTracker/` 工程与 `project.pbxproj`**（T2-04 若需读旧导出器常量，只读不改）。
-- 直接在 `dev0923` 上以小 commit 推进（12-07 已拍板，不另拉重写分支；Conventional Commits，不带 `Co-Authored-By:`）；每个 task 收尾只更新 `docs/rewrite/status.md`（12-07 已拍板停用 `docs/PLAN.md`，现行 `AGENTS.md` 已同步更新）。
+- 以 `dev0923` 为基座（12-07 已拍板，不另拉长期重写分支）；每个 task 一个短分支一个 PR，`scripts/test.sh` 全绿、Xcode `build` 与 `test` 通过后由 Claude 合并（12-17 用户拍板）；Conventional Commits，不带 `Co-Authored-By:`；每个 task 收尾只更新 `docs/rewrite/status.md`（12-07 已拍板停用 `docs/PLAN.md`，现行 `AGENTS.md` 已同步更新）。
 - 每个 task 文档的验收命令必须能原样复制执行；结果（耗时、0 Diff 份数）写进 status.md。
