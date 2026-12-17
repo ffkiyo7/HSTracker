@@ -10,6 +10,7 @@ hs-carddb.workspace = true
 hs-model.workspace = true
 hs-log.workspace = true
 hs-engine.workspace = true
+hs-io.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

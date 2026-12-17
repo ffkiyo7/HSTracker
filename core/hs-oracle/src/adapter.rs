@@ -60,6 +60,15 @@ impl EngineAdapter {
     fn state(&self) -> &GameState {
         self.engine.state()
     }
+
+    /// 排队阶段变化（连续会话重放用，`hs_io::SessionFeeder` 给出）。
+    pub fn queue_state(&mut self, find_game_state: &str, deck: Option<&BoundDeck>) {
+        let spec = deck.map(deck_spec);
+        self.engine.step(InputEvent::QueueState {
+            find_game_state,
+            deck: spec.as_ref(),
+        });
+    }
 }
 
 fn deck_spec(deck: &BoundDeck) -> DeckSpec {

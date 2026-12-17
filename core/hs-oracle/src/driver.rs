@@ -264,7 +264,7 @@ fn source_file_name<'a>(line: &TimelineLine<'_>, power_file_name: &'a str) -> &'
 }
 
 #[derive(Debug, Clone, Copy)]
-struct DriverCheckpoint {
+pub(crate) struct DriverCheckpoint {
     segment: u32,
     play_line_no: u32,
     setup_pending: bool,
@@ -429,13 +429,13 @@ where
 
 /// 单遍重放的结论。
 #[derive(Debug)]
-struct PassOutput {
-    mismatch: Option<String>,
-    inferred_player_id: Option<hs_model::PlayerId>,
+pub(crate) struct PassOutput {
+    pub(crate) mismatch: Option<String>,
+    pub(crate) inferred_player_id: Option<hs_model::PlayerId>,
 }
 
 /// 单遍重放的采样接收方：对账用 [`Aligner`]；只要引擎结论时用 [`NoSink`]。
-trait PassSink {
+pub(crate) trait PassSink {
     fn on_state_sample(
         &mut self,
         segment: u32,
@@ -494,6 +494,298 @@ impl PassSink for NoSink {
     fn on_game_end_summary(&mut self, _: u32, _: u32, _: &str, _: &OracleGameEndSummary) {}
 }
 
+/// 单局的生命周期输入（开局、绑定卡组、MatchInfo）由谁给：独立重放照抄导出器，按局前切好的结构给
+/// （[`KnownLifecycle`]）；连续会话重放由实时的 `hs_io::SessionFeeder` 在逐行之间给，这里不做事
+/// （[`NoLifecycle`]，见 `crate::continuous`）。
+pub(crate) trait Lifecycle {
+    /// 合成开局 / 重连局的 `createIndex` 处（真 LoadingScreen 局不调）。
+    fn at_create_index(&mut self, segment: u32, engine: &mut EngineRef<'_>);
+    /// 合成开局 / 重连局的 setup 采样前（真 LoadingScreen 局不调）。
+    fn at_setup(&mut self, segment: u32, time: hs_model::LogTime, engine: &mut EngineRef<'_>);
+    /// 非 `PowerTaskList` 行喂完之后（Rewind 已处理）。
+    fn after_other_line(&mut self, line: &TimelineLine<'_>, engine: &mut EngineRef<'_>);
+    /// 一行处理完的末尾（PTL 行在 COMPLETE / Rewind / 尾巴处提前返回时不调）。
+    fn at_line_end(&mut self, index: usize, engine: &mut EngineRef<'_>);
+}
+
+/// 独立重放：局前已知的卡组与 MatchInfo（`GoldenOracleExportTests.swift:499-631`）。
+pub(crate) struct KnownLifecycle<'a> {
+    spec: &'a GameSpec,
+    deck: Option<&'a BoundDeck>,
+    match_info: Option<&'a MatchInfo>,
+    baseline: BaselineMode,
+}
+
+impl Lifecycle for KnownLifecycle<'_> {
+    fn at_create_index(&mut self, segment: u32, engine: &mut EngineRef<'_>) {
+        engine.reset();
+        if segment == 0 {
+            engine.bind_deck(self.deck);
+        }
+    }
+
+    fn at_setup(&mut self, segment: u32, time: hs_model::LogTime, engine: &mut EngineRef<'_>) {
+        if segment == 0 {
+            engine.on_synthetic_game_start(self.baseline, time);
+        } else {
+            engine.on_synthetic_reconnect(time);
+        }
+        if let Some(info) = self.match_info {
+            engine.apply_match_info(info);
+        }
+    }
+
+    fn after_other_line(&mut self, line: &TimelineLine<'_>, engine: &mut EngineRef<'_>) {
+        if let TimelineLine::LoadingScreen(ls) = line
+            && is_match_info_trigger(ls.content)
+            && let Some(info) = self.match_info
+        {
+            engine.apply_match_info(info);
+        }
+    }
+
+    fn at_line_end(&mut self, index: usize, engine: &mut EngineRef<'_>) {
+        if self.spec.real_loading_screen && index == self.spec.entry_index {
+            engine.bind_deck(self.deck);
+        }
+    }
+}
+
+/// 不给任何生命周期输入（连续会话重放由调用方在逐行之间喂）。
+pub(crate) struct NoLifecycle;
+
+impl Lifecycle for NoLifecycle {
+    fn at_create_index(&mut self, _: u32, _: &mut EngineRef<'_>) {}
+    fn at_setup(&mut self, _: u32, _: hs_model::LogTime, _: &mut EngineRef<'_>) {}
+    fn after_other_line(&mut self, _: &TimelineLine<'_>, _: &mut EngineRef<'_>) {}
+    fn at_line_end(&mut self, _: usize, _: &mut EngineRef<'_>) {}
+}
+
+/// `LoadingScreen` 行是否触发 MatchInfo（导出器 `applyMatchInfo` 的两个时机）。
+pub(crate) fn is_match_info_trigger(c: &str) -> bool {
+    (c.starts_with("LoadingScreen.OnSceneLoaded")
+        && c.contains("currMode=GAMEPLAY")
+        && !c.contains("prevMode=GAMEPLAY"))
+        || (c.starts_with("MulliganManager.HandleGameStart")
+            && c.contains("IsPastBeginPhase()=True"))
+}
+
+/// 单局重放的逐行游标：采样时序（setup / out_of_block / block_end / segment_end / game_end_state /
+/// eof）、重连分段与 Rewind 暂存全在这里，独立重放与连续会话重放共用。
+pub(crate) struct PassCursor<'s> {
+    spec: &'s GameSpec,
+    check_deck: bool,
+    segment: u32,
+    setup_pending: bool,
+    out_of_block: usize,
+    driver_checkpoints: Vec<DriverCheckpoint>,
+    completed: bool,
+    // 对齐 GoldenOracleExportTests.swift:536-542：重连会重建全部实体，卡组只在首段结束时检查一次。
+    deck_checked: bool,
+    mismatch: Option<String>,
+    inferred_player_id: Option<hs_model::PlayerId>,
+}
+
+impl<'s> PassCursor<'s> {
+    /// `check_deck`：是否在首段结束 / 局末取 `deck_mismatch()`（独立重放 = 是否带了卡组）。
+    pub(crate) fn new(spec: &'s GameSpec, check_deck: bool) -> Self {
+        Self {
+            spec,
+            check_deck,
+            segment: 0,
+            setup_pending: true,
+            out_of_block: 0,
+            driver_checkpoints: Vec::new(),
+            completed: false,
+            deck_checked: false,
+            mismatch: None,
+            inferred_player_id: None,
+        }
+    }
+
+    /// 已在 `STATE=COMPLETE` 处结束。
+    pub(crate) const fn completed(&self) -> bool {
+        self.completed
+    }
+
+    fn restore_after_rewind(&mut self, rw: RewindEvent) {
+        if let Some(pos) = self
+            .driver_checkpoints
+            .iter()
+            .rposition(|cp| cp.segment == rw.segment && cp.play_line_no == rw.play_line_no)
+        {
+            let cp = self.driver_checkpoints[pos];
+            self.setup_pending = cp.setup_pending;
+            self.out_of_block = cp.out_of_block;
+            if !cp.deck_checked {
+                self.deck_checked = false;
+                self.mismatch = None;
+            }
+            self.driver_checkpoints.truncate(pos);
+        }
+    }
+
+    fn sample<S: PassSink>(
+        &self,
+        engine: &mut EngineRef<'_>,
+        sink: &mut S,
+        line_no: u32,
+        sfile: &str,
+        kind: SampleKind,
+    ) {
+        engine.on_sample_point(self.segment, line_no, kind);
+        engine.drain_deferred();
+        let state = engine.view().project_state(self.segment);
+        sink.on_state_sample(self.segment, line_no, sfile, kind, &state);
+    }
+
+    /// 处理时间轴第 `i` 行（`entry_index <= i < end_index`）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step<S: PassSink, L: Lifecycle>(
+        &mut self,
+        i: usize,
+        l: &TimelineLine<'_>,
+        power_file_name: &str,
+        engine: &mut EngineRef<'_>,
+        sink: &mut S,
+        lifecycle: &mut L,
+    ) {
+        let spec = self.spec;
+        let line_no = l.at().line_no;
+        let sfile = source_file_name(l, power_file_name);
+
+        // 1. 重连分段切换（boundaryIndex 之前采 segment_end）
+        if (self.segment as usize) + 1 < spec.segments.len()
+            && spec.segments[self.segment as usize + 1].boundary_index == i
+        {
+            self.sample(engine, sink, line_no, sfile, SampleKind::SegmentEnd);
+            if self.check_deck && !self.deck_checked {
+                self.mismatch = engine.view().deck_mismatch();
+                self.deck_checked = true;
+            }
+            self.segment += 1;
+            self.setup_pending = true;
+            self.out_of_block = 0;
+        }
+
+        // 2. 合成开局/重连：先在 createIndex 处 reset + bind_deck（不可与下方 setup 合并）
+        if !spec.real_loading_screen && i == spec.segments[self.segment as usize].create_index {
+            lifecycle.at_create_index(self.segment, engine);
+        }
+
+        // 3. 已回溯的 Rewind 触发块尾巴：旧版 `isRewound` 跳过的行，不采样、不计块外行数。
+        if engine.skips_rewound_tail_line(l) {
+            engine.push(l);
+            return;
+        }
+
+        // 4. PowerTaskList 行 vs 其他行
+        if is_power_task_list(l) {
+            // 在 `PLAY` 块开始行进入采样判定之前保存驱动与对齐器检查点（不设上限、不丢弃）：
+            // 若该 PLAY 块被回溯，落在本行上的暂存 out_of_block 也需一并丢弃。
+            if is_play_block_start(l) {
+                self.driver_checkpoints.push(DriverCheckpoint {
+                    segment: self.segment,
+                    play_line_no: line_no,
+                    setup_pending: self.setup_pending,
+                    out_of_block: self.out_of_block,
+                    deck_checked: self.deck_checked,
+                });
+                sink.on_play_block_start(self.segment, line_no);
+            }
+
+            let before_outside = !engine.in_block();
+            let is_bs = is_block_start(l);
+            if is_bs && before_outside {
+                if self.setup_pending {
+                    if !spec.real_loading_screen {
+                        lifecycle.at_setup(self.segment, l.time(), engine);
+                    }
+                    self.sample(engine, sink, line_no, sfile, SampleKind::Setup);
+                    self.setup_pending = false;
+                    self.out_of_block = 0;
+                } else if self.out_of_block > 0 {
+                    self.sample(engine, sink, line_no, sfile, SampleKind::OutOfBlock);
+                    self.out_of_block = 0;
+                }
+            }
+
+            let complete_line = is_complete(l);
+            if complete_line {
+                self.sample(engine, sink, line_no, sfile, SampleKind::GameEndState);
+            }
+
+            let outcome = engine.push(l);
+            if self.inferred_player_id.is_none() {
+                self.inferred_player_id = engine.view().hand_inferred_player_id();
+            }
+            if let Some(rw) = outcome.rewind {
+                self.restore_after_rewind(rw);
+                sink.on_rewind(rw, sfile);
+                return;
+            }
+
+            let after_outside = !outcome.in_block_after;
+            if !before_outside && after_outside {
+                self.sample(engine, sink, line_no, sfile, SampleKind::BlockEnd);
+                self.out_of_block = 0;
+            } else if before_outside && after_outside && !is_bs {
+                self.out_of_block += 1;
+            }
+
+            if complete_line {
+                engine.drain_deferred();
+                let summary = engine
+                    .view()
+                    .project_game_end_summary(self.segment, line_no);
+                sink.on_game_end_summary(self.segment, line_no, sfile, &summary);
+                self.completed = true;
+                return;
+            }
+        } else {
+            let outcome = engine.push(l);
+            if self.inferred_player_id.is_none() {
+                self.inferred_player_id = engine.view().hand_inferred_player_id();
+            }
+            if let Some(rw) = outcome.rewind {
+                self.restore_after_rewind(rw);
+                sink.on_rewind(rw, sfile);
+                return;
+            }
+            lifecycle.after_other_line(l, engine);
+        }
+
+        lifecycle.at_line_end(i, engine);
+    }
+
+    /// 局末：没走到 `COMPLETE` 的补一个 eof 采样；首段没检查过的检测绑定卡组是否不符
+    /// （`GoldenOracleExportTests.swift:636-639`）。
+    pub(crate) fn finish<S: PassSink>(
+        mut self,
+        timeline: &[TimelineLine<'_>],
+        power_file_name: &str,
+        engine: &mut EngineRef<'_>,
+        sink: &mut S,
+    ) -> PassOutput {
+        let spec = self.spec;
+        if !self.completed {
+            let last_idx = spec.entry_index.max(spec.end_index.saturating_sub(1));
+            if let Some(last) = timeline.get(last_idx) {
+                let line_no = last.at().line_no;
+                let sfile = source_file_name(last, power_file_name);
+                self.sample(engine, sink, line_no, sfile, SampleKind::Eof);
+            }
+        }
+        if self.check_deck && !self.deck_checked {
+            self.mismatch = engine.view().deck_mismatch();
+        }
+        PassOutput {
+            mismatch: self.mismatch,
+            inferred_player_id: self.inferred_player_id,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive_single_pass<S: PassSink>(
     timeline: &[TimelineLine<'_>],
@@ -505,214 +797,34 @@ fn drive_single_pass<S: PassSink>(
     sink: &mut S,
 ) -> PassOutput {
     let engine = &mut engine_ref;
-    let baseline = if spec.is_practice() {
-        BaselineMode::Adventure
-    } else {
-        BaselineMode::Tournament
+    let mut lifecycle = KnownLifecycle {
+        spec,
+        deck,
+        match_info,
+        baseline: if spec.is_practice() {
+            BaselineMode::Adventure
+        } else {
+            BaselineMode::Tournament
+        },
     };
-
-    let mut segment: u32 = 0;
-    let mut setup_pending = true;
-    let mut out_of_block: usize = 0;
-    let mut driver_checkpoints: Vec<DriverCheckpoint> = Vec::new();
-    let mut completed = false;
-    // 对齐 GoldenOracleExportTests.swift:536-542：重连会重建全部实体，卡组只在首段结束时检查一次。
-    let mut deck_checked = false;
-    let mut mismatch: Option<String> = None;
-    let mut inferred_player_id: Option<hs_model::PlayerId> = None;
-
+    let mut cursor = PassCursor::new(spec, deck.is_some());
     for (offset, l) in timeline[spec.entry_index..spec.end_index]
         .iter()
         .enumerate()
     {
-        let i = spec.entry_index + offset;
-        let line_no = l.at().line_no;
-        let sfile = source_file_name(l, power_file_name);
-
-        // 1. 重连分段切换（boundaryIndex 之前采 segment_end）
-        if (segment as usize) + 1 < spec.segments.len()
-            && spec.segments[segment as usize + 1].boundary_index == i
-        {
-            engine.on_sample_point(segment, line_no, SampleKind::SegmentEnd);
-            engine.drain_deferred();
-            let state = engine.view().project_state(segment);
-            sink.on_state_sample(segment, line_no, sfile, SampleKind::SegmentEnd, &state);
-            if deck.is_some() && !deck_checked {
-                mismatch = engine.view().deck_mismatch();
-                deck_checked = true;
-            }
-            segment += 1;
-            setup_pending = true;
-            out_of_block = 0;
-        }
-
-        // 2. 合成开局/重连：先在 createIndex 处 reset + bind_deck（不可与下方 setup 合并）
-        if !spec.real_loading_screen && i == spec.segments[segment as usize].create_index {
-            engine.reset();
-            if segment == 0 {
-                engine.bind_deck(deck);
-            }
-        }
-
-        // 3. 已回溯的 Rewind 触发块尾巴：旧版 `isRewound` 跳过的行，不采样、不计块外行数。
-        if engine.skips_rewound_tail_line(l) {
-            engine.push(l);
-            continue;
-        }
-
-        // 4. PowerTaskList 行 vs 其他行
-        if is_power_task_list(l) {
-            // 在 `PLAY` 块开始行进入采样判定之前保存驱动与对齐器检查点（不设上限、不丢弃）：
-            // 若该 PLAY 块被回溯，落在本行上的暂存 out_of_block 也需一并丢弃。
-            if is_play_block_start(l) {
-                driver_checkpoints.push(DriverCheckpoint {
-                    segment,
-                    play_line_no: line_no,
-                    setup_pending,
-                    out_of_block,
-                    deck_checked,
-                });
-                sink.on_play_block_start(segment, line_no);
-            }
-
-            let before_outside = !engine.in_block();
-            let is_bs = is_block_start(l);
-            if is_bs && before_outside {
-                if setup_pending {
-                    if !spec.real_loading_screen {
-                        if segment == 0 {
-                            engine.on_synthetic_game_start(baseline, l.time());
-                        } else {
-                            engine.on_synthetic_reconnect(l.time());
-                        }
-                        if let Some(info) = match_info {
-                            engine.apply_match_info(info);
-                        }
-                    }
-                    engine.on_sample_point(segment, line_no, SampleKind::Setup);
-                    engine.drain_deferred();
-                    let state = engine.view().project_state(segment);
-                    sink.on_state_sample(segment, line_no, sfile, SampleKind::Setup, &state);
-                    setup_pending = false;
-                    out_of_block = 0;
-                } else if out_of_block > 0 {
-                    engine.on_sample_point(segment, line_no, SampleKind::OutOfBlock);
-                    engine.drain_deferred();
-                    let state = engine.view().project_state(segment);
-                    sink.on_state_sample(segment, line_no, sfile, SampleKind::OutOfBlock, &state);
-                    out_of_block = 0;
-                }
-            }
-
-            let complete_line = is_complete(l);
-            if complete_line {
-                engine.on_sample_point(segment, line_no, SampleKind::GameEndState);
-                engine.drain_deferred();
-                let state = engine.view().project_state(segment);
-                sink.on_state_sample(segment, line_no, sfile, SampleKind::GameEndState, &state);
-            }
-
-            let outcome = engine.push(l);
-            if inferred_player_id.is_none() {
-                inferred_player_id = engine.view().hand_inferred_player_id();
-            }
-            if let Some(rw) = outcome.rewind {
-                if let Some(pos) = driver_checkpoints
-                    .iter()
-                    .rposition(|cp| cp.segment == rw.segment && cp.play_line_no == rw.play_line_no)
-                {
-                    let cp = driver_checkpoints[pos];
-                    setup_pending = cp.setup_pending;
-                    out_of_block = cp.out_of_block;
-                    if !cp.deck_checked {
-                        deck_checked = false;
-                        mismatch = None;
-                    }
-                    driver_checkpoints.truncate(pos);
-                }
-                sink.on_rewind(rw, sfile);
-                continue;
-            }
-
-            let after_outside = !outcome.in_block_after;
-            if !before_outside && after_outside {
-                engine.on_sample_point(segment, line_no, SampleKind::BlockEnd);
-                engine.drain_deferred();
-                let state = engine.view().project_state(segment);
-                sink.on_state_sample(segment, line_no, sfile, SampleKind::BlockEnd, &state);
-                out_of_block = 0;
-            } else if before_outside && after_outside && !is_bs {
-                out_of_block += 1;
-            }
-
-            if complete_line {
-                engine.drain_deferred();
-                let summary = engine.view().project_game_end_summary(segment, line_no);
-                sink.on_game_end_summary(segment, line_no, sfile, &summary);
-                completed = true;
-                break;
-            }
-        } else {
-            let outcome = engine.push(l);
-            if inferred_player_id.is_none() {
-                inferred_player_id = engine.view().hand_inferred_player_id();
-            }
-            if let Some(rw) = outcome.rewind {
-                if let Some(pos) = driver_checkpoints
-                    .iter()
-                    .rposition(|cp| cp.segment == rw.segment && cp.play_line_no == rw.play_line_no)
-                {
-                    let cp = driver_checkpoints[pos];
-                    setup_pending = cp.setup_pending;
-                    out_of_block = cp.out_of_block;
-                    if !cp.deck_checked {
-                        deck_checked = false;
-                        mismatch = None;
-                    }
-                    driver_checkpoints.truncate(pos);
-                }
-                sink.on_rewind(rw, sfile);
-                continue;
-            }
-            if let TimelineLine::LoadingScreen(ls) = l {
-                let c = ls.content;
-                let triggers_match_info = (c.starts_with("LoadingScreen.OnSceneLoaded")
-                    && c.contains("currMode=GAMEPLAY")
-                    && !c.contains("prevMode=GAMEPLAY"))
-                    || (c.starts_with("MulliganManager.HandleGameStart")
-                        && c.contains("IsPastBeginPhase()=True"));
-                if triggers_match_info && let Some(info) = match_info {
-                    engine.apply_match_info(info);
-                }
-            }
-        }
-
-        if spec.real_loading_screen && i == spec.entry_index {
-            engine.bind_deck(deck);
+        cursor.step(
+            spec.entry_index + offset,
+            l,
+            power_file_name,
+            engine,
+            sink,
+            &mut lifecycle,
+        );
+        if cursor.completed() {
+            break;
         }
     }
-
-    if !completed {
-        let last_idx = spec.entry_index.max(spec.end_index.saturating_sub(1));
-        if let Some(last) = timeline.get(last_idx) {
-            let line_no = last.at().line_no;
-            let sfile = source_file_name(last, power_file_name);
-            engine.on_sample_point(segment, line_no, SampleKind::Eof);
-            engine.drain_deferred();
-            let state = engine.view().project_state(segment);
-            sink.on_state_sample(segment, line_no, sfile, SampleKind::Eof, &state);
-        }
-    }
-
-    // 对齐 GoldenOracleExportTests.swift:636-639：首段没检查过的，局末检测绑定卡组是否不符。
-    if deck.is_some() && !deck_checked {
-        mismatch = engine.view().deck_mismatch();
-    }
-
-    PassOutput {
-        mismatch,
-        inferred_player_id,
-    }
+    cursor.finish(timeline, power_file_name, engine, sink)
 }
 
 /// 身份硬断言结果（README 退出标准 4）。
@@ -728,7 +840,7 @@ pub struct IdentityCheck {
 
 /// 只有 Oracle 自身没有确定的我方 id（`<= 0`）时不比（`None`）；
 /// Oracle 有 id 而引擎没推断出来，与推断错误同等记为失败（`inferred = None`）。
-fn check_identity(
+pub(crate) fn check_identity(
     inferred: Option<hs_model::PlayerId>,
     oracle_player_id: i64,
 ) -> Option<IdentityCheck> {

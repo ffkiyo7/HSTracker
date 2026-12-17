@@ -8,6 +8,12 @@ publish.workspace = true
 hs-model.workspace = true
 hs-log.workspace = true
 hs-proto.workspace = true
+memchr.workspace = true
+notify.workspace = true
+
+[dev-dependencies]
+hs-carddb.workspace = true
+hs-engine.workspace = true
 
 [lints]
 workspace = true

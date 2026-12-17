@@ -36,7 +36,7 @@ impl SessionClock {
 }
 
 /// 单个文件的跨日状态机。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DayCounter {
     start: Option<i64>,
     previous: Option<i64>,
@@ -49,6 +49,15 @@ impl DayCounter {
             start: clock.session_start_secs.map(i64::from),
             previous: None,
             day: 0,
+        }
+    }
+
+    /// 天数固定为 `day`：`previous` 取极小值，任何当天秒数都不会比它早 12 小时以上，不进位。
+    pub(crate) const fn pinned(day: u16) -> Self {
+        Self {
+            start: None,
+            previous: Some(i64::MIN / 2),
+            day,
         }
     }
 

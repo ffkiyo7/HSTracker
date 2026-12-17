@@ -319,7 +319,8 @@ pub struct GameState {
     pub settings: TrackerSettings,
     /// 会话态。
     pub session: SessionState,
-    /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）。
+    /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）；上一局已结束时的 `CREATE_GAME`
+    /// 重新从 1 数。
     pub create_game_count: u32,
     /// 本行触发了 Rewind（行处理完由引擎取走）。
     pub(crate) rewind_requested: bool,
