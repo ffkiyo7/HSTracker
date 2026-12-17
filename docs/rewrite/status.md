@@ -177,7 +177,7 @@
 
 ## 待你过目
 （Claude 按「重写的放权」第 ① 条自定的事项：选了什么、为什么、怎么改回。你看过后挪进「已拍板」或打回。）
-- 暂无。
+- 合并门禁里「Xcode `test` 通过」的口径（12-17）：`dev0923`（`f3032fb4`）全套 577 项基线稳定只挂 `OfficialBuildTests.testHostAppIsRecognizedAsOfficial`（本机自签名，预期内）；`ZoneGroupsReplayTests.testACardCreatedIntoTheHandShowsUp` 全套满负载时偶发超时（等卡组发布限 5 秒），单独重跑 9 项全过。所以口径定为：除 `OfficialBuildTests` 外无失败，偶发项单独重跑通过即可。改回：把这两项也算失败，即要求全套 0 失败。
 
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）
