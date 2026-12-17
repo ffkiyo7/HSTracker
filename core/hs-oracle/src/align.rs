@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use crate::deviation::ApprovedDeviation;
 use crate::diff::{
     DiffLocation, FieldDiff, compare_game_end_summary, compare_header, compare_rewind,
     compare_state,
@@ -60,6 +61,15 @@ pub enum StructuralMismatch {
         /// Oracle `header.player_id`。
         oracle_player_id: i64,
     },
+    /// 已批准偏差的采样点数与登记的不一致。
+    DeviationCountMismatch {
+        /// 偏差名。
+        name: &'static str,
+        /// 登记的采样点数。
+        expected: usize,
+        /// 实际不同的采样点数。
+        actual: usize,
+    },
     /// 对局结束时 Oracle 还有未消费记录。
     TrailingOracleRecords {
         /// 剩余条数。
@@ -94,6 +104,14 @@ impl fmt::Display for StructuralMismatch {
                 f,
                 "采样点失配（Rewind）：Rust 发出 Rewind(seg={}, play={}, rewind={})，{reason}",
                 event.segment, event.play_line_no, event.rewind_line_no
+            ),
+            Self::DeviationCountMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "已批准的偏差 {name} 应正好涉及 {expected} 个采样点，实际 {actual} 个"
             ),
             Self::TrailingOracleRecords {
                 remaining,
@@ -132,6 +150,8 @@ pub struct AlignOutcome {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
+    /// 被已批准的偏差放行的采样点数。
+    pub deviation_samples: usize,
     /// 身份硬断言（驱动在对齐结束后填写；`None` 表示未比对）。
     pub identity: Option<crate::driver::IdentityCheck>,
     /// 卡组绑定两遍重放的过程（驱动在对齐结束后填写）。
@@ -156,6 +176,7 @@ struct AlignCheckpoint {
     matched_written: usize,
     matched_deduped: usize,
     matched_rewinds: usize,
+    deviation_samples: usize,
 }
 
 /// 逐采样点流式对齐器。
@@ -172,6 +193,8 @@ pub struct Aligner<'a> {
     matched_deduped: usize,
     matched_rewinds: usize,
     checkpoints: Vec<AlignCheckpoint>,
+    deviation: Option<&'static ApprovedDeviation>,
+    deviation_samples: usize,
 }
 
 impl<'a> Aligner<'a> {
@@ -189,6 +212,39 @@ impl<'a> Aligner<'a> {
             matched_deduped: 0,
             matched_rewinds: 0,
             checkpoints: Vec::new(),
+            deviation: None,
+            deviation_samples: 0,
+        }
+    }
+
+    /// 按已批准的偏差放行（只给真引擎用）。
+    #[must_use]
+    pub fn with_deviation(mut self, deviation: Option<&'static ApprovedDeviation>) -> Self {
+        self.deviation = deviation;
+        self
+    }
+
+    /// 比对一个状态采样点；落在已批准偏差里的字段只计数。
+    fn check_state(&mut self, oracle: &OracleState, rust: &OracleState, loc: DiffLocation<'_>) {
+        let want_more = self.want_more_diffs();
+        let deviation = self
+            .deviation
+            .filter(|d| d.covers(loc.segment, loc.line_no));
+        let Some(d) = deviation else {
+            if want_more {
+                let (scope, all) = (self.scope, self.all_diffs);
+                compare_state(oracle, rust, scope, loc, all, &mut self.diffs);
+            }
+            return;
+        };
+        let mut found = Vec::new();
+        compare_state(oracle, rust, self.scope, loc, true, &mut found);
+        let before = found.len();
+        found.retain(|f| !d.allows(&f.field_path));
+        self.deviation_samples += usize::from(found.len() < before);
+        if want_more {
+            let keep = if self.all_diffs { found.len() } else { 1 };
+            self.diffs.extend(found.into_iter().take(keep));
         }
     }
 
@@ -217,6 +273,7 @@ impl<'a> Aligner<'a> {
             matched_written: self.matched_written,
             matched_deduped: self.matched_deduped,
             matched_rewinds: self.matched_rewinds,
+            deviation_samples: self.deviation_samples,
         });
     }
 
@@ -271,16 +328,7 @@ impl<'a> Aligner<'a> {
             self.last_state_idx = Some(self.cursor);
             self.cursor += 1;
             self.matched_written += 1;
-            if self.want_more_diffs() {
-                compare_state(
-                    state,
-                    rust_state,
-                    self.scope,
-                    loc,
-                    self.all_diffs,
-                    &mut self.diffs,
-                );
-            }
+            self.check_state(state, rust_state, loc);
             return;
         }
 
@@ -343,16 +391,7 @@ impl<'a> Aligner<'a> {
             return;
         }
         self.matched_deduped += 1;
-        if self.want_more_diffs() {
-            compare_state(
-                state,
-                rust_state,
-                self.scope,
-                loc,
-                self.all_diffs,
-                &mut self.diffs,
-            );
-        }
+        self.check_state(state, rust_state, loc);
     }
 
     /// 处理局末总结（强制点）。
@@ -424,6 +463,7 @@ impl<'a> Aligner<'a> {
         self.matched_written = cp.matched_written;
         self.matched_deduped = cp.matched_deduped;
         self.matched_rewinds = cp.matched_rewinds;
+        self.deviation_samples = cp.deviation_samples;
 
         if self.structural_error.is_some() {
             return;
@@ -477,6 +517,17 @@ impl<'a> Aligner<'a> {
                 first_remaining: describe_record(self.oracle.records.get(self.cursor)),
             });
         }
+        if let Some(d) = self.deviation
+            && self.structural_error.is_none()
+            && d.is_countable(self.scope)
+            && d.samples != self.deviation_samples
+        {
+            self.structural_error = Some(StructuralMismatch::DeviationCountMismatch {
+                name: d.name,
+                expected: d.samples,
+                actual: self.deviation_samples,
+            });
+        }
         if !self.all_diffs && self.diffs.len() > 1 {
             self.diffs.truncate(1);
         }
@@ -486,6 +537,7 @@ impl<'a> Aligner<'a> {
             matched_written: self.matched_written,
             matched_deduped: self.matched_deduped,
             matched_rewinds: self.matched_rewinds,
+            deviation_samples: self.deviation_samples,
             identity: None,
             deck_pass: crate::driver::DeckPass::default(),
         }
@@ -629,6 +681,100 @@ mod tests {
         assert_eq!(out.diffs.len(), 1);
         assert_eq!(out.diffs[0].line_no, 20);
         assert_eq!(out.diffs[0].field_path, "turn");
+    }
+
+    static TURN_DEVIATION: ApprovedDeviation = ApprovedDeviation {
+        name: "unit",
+        slug: "unit",
+        segment: 0,
+        lines: (15, 35),
+        fields: &["turn"],
+        samples: 2,
+    };
+
+    /// 放行区间内的登记字段只计数；区间外、别的字段、次数不对都照样报。
+    #[test]
+    fn an_approved_deviation_is_counted_and_nothing_else_is() {
+        let game = make_game(vec![
+            state_rec(0, 10, SampleKind::Setup, 0),
+            state_rec(0, 40, SampleKind::Eof, 0),
+        ]);
+        let scope = DiffScope::full_phase2();
+        let run = |changed: &[(u32, &str)]| {
+            let mut a = Aligner::new(&game, &scope, true).with_deviation(Some(&TURN_DEVIATION));
+            for (line, kind) in [
+                (10, SampleKind::Setup),
+                (20, SampleKind::BlockEnd),
+                (30, SampleKind::BlockEnd),
+                (40, SampleKind::Eof),
+            ] {
+                let mut s = state(0, 0);
+                for (_, field) in changed.iter().filter(|(l, _)| *l == line) {
+                    match *field {
+                        "turn" => s.turn = 7,
+                        _ => s.step = "OTHER".to_owned(),
+                    }
+                }
+                a.on_state_sample(0, line, "Power.log", kind, &s);
+            }
+            a.finish()
+        };
+
+        let ok = run(&[(20, "turn"), (30, "turn")]);
+        assert!(ok.is_ok(), "{ok:?}");
+        assert_eq!(ok.deviation_samples, 2);
+
+        let short = run(&[(20, "turn")]);
+        assert!(matches!(
+            short.structural_error,
+            Some(StructuralMismatch::DeviationCountMismatch {
+                expected: 2,
+                actual: 1,
+                ..
+            })
+        ));
+
+        let other = run(&[(20, "turn"), (30, "turn"), (30, "step")]);
+        assert_eq!(other.diffs.len(), 1);
+        assert_eq!(other.diffs[0].field_path, "step");
+
+        let outside = run(&[(20, "turn"), (30, "turn"), (40, "turn")]);
+        assert_eq!(outside.diffs.len(), 1);
+        assert_eq!(outside.diffs[0].line_no, 40);
+    }
+
+    /// 回溯丢弃的采样点也退回计数。
+    #[test]
+    fn a_rewind_takes_back_the_deviation_samples() {
+        let game = make_game(vec![
+            state_rec(0, 10, SampleKind::Setup, 0),
+            OracleRecord::Rewind(OracleRewind {
+                segment: 0,
+                play_line_no: 16,
+                rewind_line_no: 25,
+            }),
+            state_rec(0, 40, SampleKind::Eof, 0),
+        ]);
+        let scope = DiffScope::full_phase2();
+        let mut a = Aligner::new(&game, &scope, false).with_deviation(Some(&TURN_DEVIATION));
+        a.on_state_sample(0, 10, "Power.log", SampleKind::Setup, &state(0, 0));
+        a.on_play_block_start(0, 16);
+        a.on_state_sample(0, 20, "Power.log", SampleKind::BlockEnd, &state(0, 7));
+        a.on_rewind(
+            RewindEvent {
+                segment: 0,
+                play_line_no: 16,
+                rewind_line_no: 25,
+            },
+            "Power.log",
+        );
+        for line in [28, 32] {
+            a.on_state_sample(0, line, "Power.log", SampleKind::BlockEnd, &state(0, 7));
+        }
+        a.on_state_sample(0, 40, "Power.log", SampleKind::Eof, &state(0, 0));
+        let out = a.finish();
+        assert!(out.is_ok(), "{out:?}");
+        assert_eq!(out.deviation_samples, 2);
     }
 
     #[test]

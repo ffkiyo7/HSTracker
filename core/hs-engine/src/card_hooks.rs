@@ -315,6 +315,15 @@ pub(crate) fn after_show(st: &mut GameState, id: u32) {
     }
     if opponents && card.is(cards::SPLENDIFEROUS_WHIZBANG) {
         st.opponent.is_playing_whizbang = true;
+        // 旧版按职业查出威兹班的固定套牌当作对手卡组，但取出来的每张牌张数都是 0，等于链接了一副空卡组。
+        if st
+            .opponent
+            .original_class
+            .as_deref()
+            .is_some_and(|c| c != "neutral")
+        {
+            st.known_opponent_deck = Some(Vec::new());
+        }
     }
 }
 

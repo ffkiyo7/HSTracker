@@ -195,25 +195,21 @@ fn fixture_tier_oracle_reconciliation() {
     assert_eq!(null_report.diff_games, 1);
     assert!(!null_report.games[0].diffs.is_empty());
 
-    // T2-06：真引擎在全部 16 份 fixture 上 `2-entities` 0 Diff，身份硬断言全部比上且一致
+    // 真引擎在全部 16 份 fixture 上 `2-full` 0 Diff，身份硬断言全部比上且一致
     // （62 份 GM7 局走 CLI 验证）。
     let real_started = Instant::now();
     let real_cfg = RunConfig {
         oracle_dir: default_oracle_dir(),
         engine: EngineKind::Real,
-        scope: DiffScope {
-            preset: hs_oracle::project::StagePreset::Stage2Entities,
-            sections: None,
-            fields: None,
-        },
+        scope: DiffScope::full_phase2(),
         slugs: None,
         source_type_filter: Some("fixture".to_owned()),
         all_diffs: false,
         verify_sha256: false,
     };
-    let real_report = run_reconciliation(&real_cfg).expect("真引擎 2-entities 对账失败");
+    let real_report = run_reconciliation(&real_cfg).expect("真引擎 2-full 对账失败");
     println!(
-        "FIXTURE TIER REAL 2-entities: {} games, passed={}, identity checked={} ok={}, elapsed={} ms",
+        "FIXTURE TIER REAL 2-full: {} games, passed={}, identity checked={} ok={}, elapsed={} ms",
         real_report.total_games,
         real_report.passed_games,
         real_report.identity_checked_games,
@@ -223,7 +219,7 @@ fn fixture_tier_oracle_reconciliation() {
     assert_eq!(real_report.total_games, 16);
     assert!(
         real_report.all_passed(),
-        "真引擎 2-entities 应 0 Diff：\n{}",
+        "真引擎 2-full 应 0 Diff：\n{}",
         real_report.format_human()
     );
     assert_eq!(real_report.identity_checked_games, 16);

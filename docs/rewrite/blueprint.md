@@ -32,9 +32,10 @@
 | **D-07** | `HearthMirror` 边界 | `core/` 零感知 Mirror；纯日志已覆盖日志目录、模式/赛制、双方身份、卡组与备牌（`Decks.log`）、排队状态（`GameNetLogger.log`）、入场序号（`ZONE_POSITION`）。Swift 定义 `InGameHoverSource` 端口：内置几何兜底（手牌 + 场面 + 奥秘 + 发现/组装，趁 Mirror 仍可用在后台采集校准数据），可选外挂单目录 `OptionalMirrorHints`（`#if canImport(HearthMirror)`、场景与光标门控将读频从 ~385 次/秒降至平时约 5 次/秒、悬停手牌峰值约 60 次/秒【推断】、专用线程 + 200ms 看门狗熔断、退出不在主线程调 `destroy`）。**已拍板采用方案 A，若到阶段 4 时 Mirror 仍坏则直接跳过、等效切入方案 B** |
 | **D-08** | 卡库封装与同步 | 仅保留构筑 `CardDefs.xml` 与 `zhCN + enUS` 文本（磁盘 `6.41 MB`【实测】）；构建期预烘焙 `CardDefs.bin` 并通过独立叶子 crate `hs-carddb-data` 以 `include_bytes!` 嵌入只读常量段 `__TEXT,__const`（内核按需分页，零 `unsafe`，零文件错配，且改查询代码不触发大文件重编）；游戏内词条（系列/关键词/职业）从客户端 `Strings/zhCN/GLOBAL.txt` 直接生成进卡库，移出 `.xcstrings` |
 | **D-09** | 规则分层与两级护栏 | `RelatedCardsSystem/Cards/` 下约 1,180 个规则文件拆为 L1 静态数据表 + L2 声明式谓词 `CardFilterExpr`（构建期算池与运行期算高亮共用同一求值器）+ L3 强类型 Rust Hook（具体划分比例在阶段 3 盘点确定），静态 `match` 注册彻底淘汰运行时反射。防错按触发源分两级：**代码/规则错硬阻断编译与测试**，**新游戏数据漂移与待处置新卡走审计门 + 运行期醒目提示**，绝不在补丁日卡死日常构建 |
-| **D-10** | 持久化与迁移 | 移除 Realm（占现主二进制 `__text` 32% / `4.14 MB`【实测】），改用 Rust `hs-storage` + 非 bundled `rusqlite`（通过 `SDKROOT` 链接系统 `libsqlite3.tbd`）；在旧版加一次性 Realm → JSON 导出供新 App 首启导入 |
+| **D-10** | 持久化与迁移 | 移除 Realm（占现主二进制 `__text` 32% / `4.14 MB`【实测】），改用 Rust `hs-storage` + 非 bundled `rusqlite`（通过 `SDKROOT` 链接系统 `libsqlite3.tbd`）；在旧版加一次性 JSON 导出（Realm 里的卡组与战绩 + `UserDefaults` 里的偏好设置）供新 App 首启导入 |
 | **D-11** | 工程与工具链 | 最低系统版本 **`macOS 15.0`**；新 `app/` 开 Swift 6 + `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`；Xcode 原生同步文件夹（`PBXFileSystemSynchronizedRootGroup`）彻底淘汰手工登记 `pbxproj`；Swift 第三方包（现 `Package.resolved` 共 14 条：8 个直接依赖 + 1 个传递依赖 `realm-core` + 5 个残留锁条目）**全部归零**；Rust 工具链与 `CARGO_TARGET_DIR` 固定位于 `/Volumes/GM7/rust/`，离线 `--locked` 构建（12-07 已拍板方案 B：仓库只留 `Cargo.lock`，第三方依赖源码缓存在 GM7，不做 `cargo vendor` 入库）；Debug 包亦链接优化态 Rust 核心（`opt-level = 2` + `line-tables-only`） |
 | **D-12** | 仓库演进与正确性验收 | 同仓库直接在 `dev0923` 上推进（12-07 已拍板，不另拉重写分支），新增顶层 `core/` 与 `app/`，保留旧 `HSTracker/` 直至切换完成；以旧引擎离线回放导出器构建 **Golden Oracle**，新后端每批规则对齐输出最终行模型 **0 Diff** 后推进下一批 |
+| **D-13** | 品牌更换（12-13 已拍板） | 全部换成自己的品牌，随重写分阶段进行：阶段 3 结束前定名，阶段 4 起 `app/` 直接用新品牌，阶段 6 改仓库名与文档。旧 `HSTracker/` 不改名（它是 Oracle 基准，阶段 6 整块删除），`core/` 的 `hs-*` crate 不动；时间表见 §8 |
 
 ---
 
@@ -213,7 +214,8 @@ core/
 
 - 采用非 bundled `rusqlite`（构建脚本通过 `xcrun --show-sdk-path` 显式传 `SDKROOT` 链接 macOS SDK 的 `libsqlite3.tbd`），`hs-storage` 保持 `#![forbid(unsafe_code)]`。
 - 表结构覆盖：卡组表（含版本、赛制、卡表、E.T.C. 备牌关联表）、对局记录表（按现有 Realm `GameStats` 共 28 个持久化字段【核实】逐字段映射：构筑相关的全部字段如 `game_type`/`format_type`/`opponent_class`/`result`/`coin`/`turns`/`note`/双方玩家名/`wasConceded`/`hearthstoneBuild`/`hsDeckId`/`cardback`/`season`/时间戳/持续时长/套牌版本/可选段位与星级全部保留，竞技场/战棋/佣兵专属字段丢弃）、用户偏好表。支持按「对局模式 + 赛制（标准/狂野/经典/幻变）」实时分桶聚合战绩与局末小结查询。
-- **数据迁移**：在旧版 `dev0923` 增设一次性「导出全部卡组与历史战绩为 JSON」入口（因 Rust 无法直接读取 `.realm`），新 App 首次启动自动导入并校验记录条数与逐字段抽样一致。
+- **数据迁移**：在旧版 `dev0923` 增设一次性「导出全部卡组、历史战绩与偏好设置为 JSON」入口（因 Rust 无法直接读取 `.realm`），新 App 首次启动自动导入并校验记录条数与逐字段抽样一致。
+- **偏好设置迁移**（12-13 已拍板）：旧设置存在 `UserDefaults`（域 `net.hearthsim.hstracker`，键定义在 `HSTracker/Core/Settings.swift` 与 `Fork/Settings+Fork.swift`），随同一份 JSON 导出，导入「用户偏好表」。阶段 5 先列旧键 → 新键对照表：新 App 仍有的功能（含浮层位置与缩放）逐项迁移；已砍功能的键，以及 HSReplay / 试用登录凭据不迁，在表里注明原因。旧版没写过的键用旧版默认值；导入时遇到对照表外的键要列出来，不静默丢弃。
 
 ---
 
@@ -424,9 +426,15 @@ HSTracker/
 | **阶段 1：Golden Oracle 基线** | 在 `dev0923` 上基于 `LogFallbackTests`（15 份 fixture / 15 局 + 新归档局）构建离线最终行模型导出器 | 稳定产出每个 `BLOCK_END` 的标准 JSON 快照，覆盖分区、`ExtraInfo`、奥秘、计数器、高亮与关联卡 |
 | **阶段 2：Rust 核心骨架与日志引擎** | 建 `core/` workspace：`proto/schema.def` + `xtask gen-proto` + `xtask sync-cards` + `hs-carddb(-data)` + `hs-model` + `hs-log` + `hs-engine`（区域/锁存/排队/Rewind 检查点环）+ `hs-io` | 协议跨语言 Golden 往返全绿；`hs-engine` 跑完全部语料**区域与行模型对 Oracle 0 Diff**；28 MB 日志词法解析 ≤ 20 ms（12-06 拆为 T2-01～T2-09，完整退出标准与投影清单见 `stage2/README.md`） |
 | **阶段 3：全量规则迁入（分批对账）** | 盘点确定 L1/L2/L3 比例并依次迁入 `hs-rules`：L1 静态卡池 → 66 种计数器 → 奥秘 → L2 `CardFilterExpr` → L3 特例 Hook → `EffectSystem`；接入 `rules/ledger.toml` 与 HDT 差集脚本 | 每批均实现 Oracle **0 Diff**；第一级硬护栏与 `xtask audit --strict` 全绿；两档测试（12-07 已拍板）：快档 `cargo test`（仓库 fixture 档）**≤ 3 秒**，全量档 `oracle-diff`（全部语料，release 多线程）**≤ 15 秒** |
-| **阶段 4：新 Swift 6 前端（回放优先）** | 建 `app/`（同步文件夹、macOS 15、零第三方包）；先做**离线回放驱动模式**（不开炉石即可 10× 速驱动 UI 压测与视觉比对），再接窗口拓扑（1A/1B）、栅格化卡条、悬停端口与可选 `OptionalMirrorHints` | 视觉逐项对齐现行自研卡条与浮层；10× 速回放满足主线程 p99 ≤ 1 ms 阈值（否则仅卡条列表下沉 `CALayer`） |
-| **阶段 5：存储、外围窗口与迁移** | 实现 `hs-storage`（SQLite）、`dev0923` Realm → JSON 导出器与新 App 首启导入；迁移卡组管理、统计窗口（模式/赛制分桶）、局末小结、设置窗、Dock 菜单 | 历史卡组与战绩 100% 无损迁入，UI 全链路可用 |
-| **阶段 6：双跑切换与清场** | 新旧 App 交替实机验证数日，复测 4K 165Hz 帧率与内存验收红线；通过后移除旧 `HSTracker/` 与历史依赖，归档旧文档，启用新 `AGENTS.md` | 全部验收指标达标，仓库清场完成 |
+| **阶段 4：新 Swift 6 前端（回放优先）** | 建 `app/`（同步文件夹、macOS 15、零第三方包），工程名、bundle id、数据目录、日志标识、图标直接用新品牌；先做**离线回放驱动模式**（不开炉石即可 10× 速驱动 UI 压测与视觉比对），再接窗口拓扑（1A/1B）、栅格化卡条、悬停端口与可选 `OptionalMirrorHints` | 视觉逐项对齐现行自研卡条与浮层；10× 速回放满足主线程 p99 ≤ 1 ms 阈值（否则仅卡条列表下沉 `CALayer`） |
+| **阶段 5：存储、外围窗口与迁移** | 实现 `hs-storage`（SQLite）、`dev0923` 一次性 JSON 导出器（卡组、战绩、偏好设置）与新 App 首启导入；迁移卡组管理、统计窗口（模式/赛制分桶）、局末小结、设置窗、Dock 菜单；设置窗、关于页和文案用新名字 | 历史卡组与战绩 100% 无损迁入，偏好设置按对照表逐项核对一致，UI 全链路可用 |
+| **阶段 6：双跑切换与清场** | 新旧 App 交替实机验证数日，复测 4K 165Hz 帧率与内存验收红线；通过后移除旧 `HSTracker/` 与历史依赖，归档旧文档，启用新 `AGENTS.md`；GitHub 仓库名、README 改成新品牌 | 全部验收指标达标，仓库清场完成 |
+
+**品牌更换（12-13 已拍板）**：
+- 阶段 3 结束前定好新名字、bundle id、数据目录名，这是阶段 4 的开工前提；图标和主色可以晚些，阶段 4 内完成。
+- 名字不含 HSTracker / HearthSim / HSReplay，避开暴雪商标。
+- 新 App 的 bundle id 和数据目录从第一天起与旧版分开，阶段 6 才能新旧并存实测；定下后不再改，否则系统权限要重新授权、数据要再迁一次。
+- `LICENSE` 里原作者（HearthSim、Benjamin Michotte）的版权声明保留，关于页致谢里也带上。
 
 ### 「无卡顿」量化验收红线（已拍板：**Release 包**，同日同系统 4K 165Hz 全屏对比「不开记牌器」）
 
@@ -473,7 +481,7 @@ HSTracker/
 ### 第四步：平时打牌顺手留心
 
 - 若在止血前再遇**记牌条区域显示错位**，记下大致时间（到分钟）以及「1 秒内自愈」还是「一直错到下次操作」，便于用归档的 `Power.log` 校验新状态机。
-- 进入阶段 5 切换前，在旧版点一次「导出卡组与战绩 JSON」，供新 App 首启导入。
+- 进入阶段 5 切换前，在旧版点一次「导出卡组、战绩与偏好设置 JSON」，供新 App 首启导入。
 
 ---
 

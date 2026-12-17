@@ -7,7 +7,7 @@
 //!
 //! 卡牌特例：区块产物与猜牌在 `card_hooks`（固定产物表 `card_tables`）、标签变化在 `tag_card_hooks`、
 //! 牌的去向在 `player_events`、回合切换在 `turn_hooks`、高弗雷虚空在 `godfrey`、选择行在 `choices`。
-//! 行模型归 T2-07，`hs-rules` 归阶段 3。
+//! 记牌器的行模型在 [`views`]，是状态的纯函数；`hs-rules` 归阶段 3。
 
 #![forbid(unsafe_code)]
 
@@ -32,17 +32,18 @@ mod turn_hooks;
 pub mod views;
 mod zone_latches;
 
+use hs_carddb::CardIdx;
 use hs_log::TimelineLine;
-use hs_model::{EntityCardRef, GameTag, LogTime, Step, Zone};
+use hs_model::{EntityCardRef, GameTag, LogTime, Step, TrackerSettings, Zone};
 
 pub use block::{Block, BlockStack};
 pub use lifecycle::{MatchInfo, match_info_from_players};
 pub use rewind::{CHECKPOINT_CAPACITY, CheckpointRing, PlayCheckpoint};
 pub use state::{
-    CardHookState, DeckLocation, DeckSpec, DeferredCheck, Entity, EntityArena, EntityInfo,
-    FindGameState, GameResult, GameState, GodfreyCard, GuessedCardState, InGameInfo, KnownCard,
-    Mode, OfferedChoice, ParserState, PendingChoice, PlayerState, PlayerTurn, PredictedCard,
-    SessionState, Side, StoredCard, UNKNOWN_HUMAN_PLAYER,
+    CardHookState, DeckCard, DeckLocation, DeckSideboard, DeckSpec, DeferredCheck, Entity,
+    EntityArena, EntityInfo, FindGameState, GameResult, GameState, GodfreyCard, GuessedCardState,
+    InGameInfo, KnownCard, Mode, OfferedChoice, ParserState, PendingChoice, PlayerState,
+    PlayerTurn, PredictedCard, SessionState, Side, StoredCard, UNKNOWN_HUMAN_PLAYER,
 };
 pub use tag_actions::QueuedTagAction;
 
@@ -58,6 +59,10 @@ pub enum InputEvent<'a> {
     Reset,
     /// 绑定卡组（`None` 表示不绑定）。
     BindDeck(Option<&'a DeckSpec>),
+    /// 链接 / 取消链接对手卡组。
+    LinkOpponentDeck(Option<&'a [DeckCard]>),
+    /// 记牌器设置变了。
+    SettingsChanged(TrackerSettings),
     /// 合成开局（segment 0 且没有真实 `LoadingScreen.log`）。
     SyntheticGameStart {
         /// 进入对局前的场景（练习 `Adventure`，其余 `Tournament`）。
@@ -177,7 +182,14 @@ impl Engine {
         let in_block_before = self.state.in_block();
         let mut events = Vec::new();
         let mut skipped = false;
-        let keeps_pre_drain = matches!(input, InputEvent::DrainDeferred | InputEvent::Line(_));
+        // 卡组与设置来自外部，回溯时单独带过去，不影响检查点。
+        let keeps_pre_drain = matches!(
+            input,
+            InputEvent::DrainDeferred
+                | InputEvent::Line(_)
+                | InputEvent::LinkOpponentDeck(_)
+                | InputEvent::SettingsChanged(_)
+        );
         match input {
             InputEvent::Line(line) => skipped = self.push_line(line, &mut events),
             InputEvent::Reset => {
@@ -186,6 +198,10 @@ impl Engine {
                 lifecycle::reset(&mut self.state);
             }
             InputEvent::BindDeck(deck) => self.state.bound_deck = deck.cloned(),
+            InputEvent::LinkOpponentDeck(deck) => {
+                self.state.known_opponent_deck = deck.map(<[DeckCard]>::to_vec);
+            }
+            InputEvent::SettingsChanged(settings) => self.state.settings = settings,
             InputEvent::SyntheticGameStart { baseline, time } => {
                 lifecycle::synthetic_game_start(&mut self.state, baseline, time);
             }
@@ -277,7 +293,11 @@ impl Engine {
             // 恢复检查点之前取当前块深度：POWER 块在顶层（无父块）时只跳到它自己的 `BLOCK_END`，
             // 不越界吞掉下一个顶层块。
             self.rewind_tail_depth = self.state.parser.blocks.depth().min(2);
-            self.state = cp.state;
+            // 卡组与设置是用户给的，不随对局回溯。
+            let old = std::mem::replace(&mut self.state, cp.state);
+            self.state.bound_deck = old.bound_deck;
+            self.state.known_opponent_deck = old.known_opponent_deck;
+            self.state.settings = old.settings;
             events.push(EngineEvent::Rewind {
                 segment: cp.segment,
                 play_line_no: cp.play_line_no,
@@ -306,13 +326,12 @@ impl Engine {
     pub fn deck_mismatch(&self) -> Option<String> {
         let st = &self.state;
         let deck = st.bound_deck.as_ref()?;
-        let listed = |id: &str| deck.cards.iter().any(|c| &**c == id);
-        let side = |id: &str| deck.sideboard_cards.iter().any(|c| &**c == id);
-        let db = hs_carddb::db();
-        let collectible = |id: &str| {
-            db.by_card_id(id)
-                .is_some_and(|idx| db.card(idx).collectible())
+        let listed = |id: CardIdx| deck.cards.iter().any(|c| c.card.is(id));
+        let side = |id: CardIdx| {
+            let mut cards = deck.sideboards.iter().flat_map(|s| &s.cards);
+            cards.any(|c| c.card.is(id))
         };
+        let collectible = |id: &CardIdx| hs_carddb::db().card(*id).collectible();
         let mut missing: Vec<String> = Vec::new();
         for e in st.entities.iter() {
             if e.info.original_zone != Some(Zone::Deck)
@@ -328,20 +347,20 @@ impl Engine {
             if e.info.created || e.creator_id() > 0 {
                 continue;
             }
-            let ids: Vec<&str> = [&e.card, &e.info.original_card, &e.info.card_before_reveal]
+            let ids: Vec<CardIdx> = [&e.card, &e.info.original_card, &e.info.card_before_reveal]
                 .into_iter()
-                .filter_map(EntityCardRef::log_id)
-                .filter(|id| !id.is_empty() && collectible(id))
+                .filter_map(EntityCardRef::known)
+                .filter(collectible)
                 .collect();
             if ids.is_empty() {
                 continue;
             }
             let shown = || e.card.log_id().unwrap_or_default();
             if e.was_set_aside_at_setup {
-                if !ids.iter().any(|id| side(id) || listed(id)) {
+                if !ids.iter().any(|&id| side(id) || listed(id)) {
                     missing.push(format!("setaside:{}", shown()));
                 }
-            } else if !ids.iter().any(|id| listed(id)) {
+            } else if !ids.iter().any(|&id| listed(id)) {
                 missing.push(shown().to_owned());
             }
         }

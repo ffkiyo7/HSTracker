@@ -89,8 +89,13 @@ pub(crate) fn game_start(st: &mut GameState, time: LogTime) {
 
 /// `Game.gameEnd()`（`handleEndGame` 只记一次）。
 pub(crate) fn game_end(st: &mut GameState) {
-    if !st.handled_game_end {
-        st.handled_game_end = true;
+    if st.handled_game_end {
+        return;
+    }
+    st.handled_game_end = true;
+    if st.is_traditional_match() {
+        st.opponent.is_playing_whizbang = false;
+        st.known_opponent_deck = None;
     }
 }
 
