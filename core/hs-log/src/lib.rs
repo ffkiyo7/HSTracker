@@ -8,7 +8,7 @@
 //!   进入下一天；
 //! - **绝不 panic**：通过过滤却不认识的行产出 `Unknown`，内容不是合法 UTF-8 的行产出 [`LexError`]。
 //!
-//! 不做状态推进（T2-05）、文件监听（T2-09）。零 serde、零正则、零 `unsafe`。
+//! 不做状态推进（T2-05）、文件监听（T2-09；分批续读见 [`Lexer::resume`]）。零 serde、零正则、零 `unsafe`。
 
 mod clock;
 pub mod decks;
@@ -28,7 +28,7 @@ pub use entity::{BracketEntity, EntityRef};
 pub use game_net::{GameNetEvent, lex_game_net};
 pub use loading_screen::{LoadingScreenEvent, lex_loading_screen};
 pub use power::{PowerEvent, PowerSource, TagKey, TagValue, lex_power};
-pub use scan::{LexStats, Lexer};
+pub use scan::{LexResume, LexStats, Lexer};
 pub use timeline::{TimelineLine, merge_timeline};
 
 use hs_model::{LineRef, LogTime};

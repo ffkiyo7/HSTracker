@@ -36,7 +36,7 @@ impl SessionClock {
 }
 
 /// 单个文件的跨日状态机。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DayCounter {
     start: Option<i64>,
     previous: Option<i64>,

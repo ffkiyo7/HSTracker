@@ -38,10 +38,38 @@ pub struct LexStats {
     pub odd_fraction: u32,
 }
 
+/// 续读状态：输入分批到达（每批都是以 `\n` 结尾的完整行）时，批与批之间保存的行号、跨日计数与
+/// 时钟缓存（T2-09 `hs-io` 的文件跟踪用）。一批接一批续读，与把这些批拼起来整块词法逐行一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexResume {
+    line_no: u32,
+    days: DayCounter,
+    last_clock: Option<(u128, i64, i64)>,
+}
+
+impl LexResume {
+    /// 文件开头的状态。
+    pub fn new(clock: &SessionClock) -> Self {
+        Self {
+            line_no: 0,
+            days: DayCounter::new(clock),
+            last_clock: None,
+        }
+    }
+
+    /// 已经读过的原始行数（下一行的行号减 1）。
+    pub const fn line_no(&self) -> u32 {
+        self.line_no
+    }
+}
+
 /// 某种日志的词法器：借用整块输入，逐行产出 `Result<Line, LexError>`。
 #[derive(Debug, Clone)]
 pub struct Lexer<'a, G> {
     src: &'a [u8],
+    /// 切行到 `pos >= limit` 为止：整块输入是 `len + 1`（末尾无 `\n` 的残段与末尾空段也算一行，
+    /// 同旧版）；续读批次是 `len`（批次只含完整行，末尾 `\n` 之后不再切出空段）。
+    limit: usize,
     /// 整块输入是合法 UTF-8 时的 `&str` 视图（快路径：直接切片，不再逐行校验）。
     text: Option<&'a str>,
     pos: usize,
@@ -57,6 +85,7 @@ impl<'a, G: Grammar> Lexer<'a, G> {
     pub(crate) fn new(bytes: &'a [u8], clock: &SessionClock) -> Self {
         Self {
             src: bytes,
+            limit: bytes.len() + 1,
             text: std::str::from_utf8(bytes).ok(),
             pos: 0,
             line_no: 0,
@@ -67,6 +96,31 @@ impl<'a, G: Grammar> Lexer<'a, G> {
         }
     }
 
+    /// 从 `state` 接着词法一批**完整行**（`bytes` 为空或以 `\n` 结尾）：行号、跨日与时钟缓存
+    /// 接着上一批。末尾 `\n` 之后不再切出空段。
+    pub fn resume(bytes: &'a [u8], state: &LexResume) -> Self {
+        Self {
+            src: bytes,
+            limit: bytes.len(),
+            text: std::str::from_utf8(bytes).ok(),
+            pos: 0,
+            line_no: state.line_no,
+            days: state.days,
+            stats: LexStats::default(),
+            last_clock: state.last_clock,
+            grammar: std::marker::PhantomData,
+        }
+    }
+
+    /// 当前续读状态（迭代完毕后即下一批的起点）。
+    pub const fn resume_state(&self) -> LexResume {
+        LexResume {
+            line_no: self.line_no,
+            days: self.days,
+            last_clock: self.last_clock,
+        }
+    }
+
     /// 到目前为止的计数（迭代完毕后即全文件计数）。
     pub const fn stats(&self) -> LexStats {
         self.stats
@@ -74,7 +128,7 @@ impl<'a, G: Grammar> Lexer<'a, G> {
 
     /// 下一段原始行：`(start, end)`，`end` 已去掉尾部 `\r`。
     fn next_raw(&mut self) -> Option<(usize, usize)> {
-        if self.pos > self.src.len() {
+        if self.pos >= self.limit {
             return None;
         }
         let start = self.pos;
