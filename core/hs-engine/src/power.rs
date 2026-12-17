@@ -25,7 +25,13 @@ pub(crate) fn handle_power_line(st: &mut GameState, line: &Line<'_, PowerEvent<'
         }
         match &line.event {
             PowerEvent::Print(PowerSource::GameState, PrintPower::CreateGame) => {
-                st.create_game_count += 1;
+                // 上一局已结束（或引擎刚建）时这是新对局，从第 0 段数起；对局进行中再见到是重连，段号 + 1。
+                // 连续喂多局时不这样清零，第二局起的 Rewind / 检查点会带着上一局累计的段号（T2-09 Q10）。
+                st.create_game_count = if st.game_ended {
+                    1
+                } else {
+                    st.create_game_count + 1
+                };
                 lifecycle::clear_log_game_info(st);
             }
             PowerEvent::GameInfo(info) => lifecycle::handle_game_info(st, info),

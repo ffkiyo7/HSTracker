@@ -442,7 +442,13 @@ pub fn select_gm7_deck(
     let found = decks
         .iter()
         .rfind(|d| d.time <= create && lower.is_none_or(|lo| lo < d.time))?;
-    let parsed = deckstring::decode(found.deck_string).ok()?;
+    bound_deck_from_deckstring(found.name, found.deck_string, db)
+}
+
+/// 由一块 `Finding Game With Deck:` 的卡组名与 deckstring 解码出 [`BoundDeck`]（`gm7Deck` 的后半段；
+/// 连续会话重放也用它解码 `hs_io::SessionFeeder` 实时选出的卡组）。
+pub fn bound_deck_from_deckstring(name: &str, deck_string: &str, db: &CardDb) -> Option<BoundDeck> {
+    let parsed = deckstring::decode(deck_string).ok()?;
     if parsed.cards.is_empty() {
         return None;
     }
@@ -500,7 +506,7 @@ pub fn select_gm7_deck(
     }
 
     Some(BoundDeck {
-        name: found.name.to_owned(),
+        name: name.to_owned(),
         player_class,
         hero_id,
         cards,

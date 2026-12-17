@@ -77,7 +77,7 @@ pub enum InputEvent<'a> {
     },
     /// MatchInfo（离线由日志玩家名补齐）。
     MatchInfo(&'a MatchInfo),
-    /// 排队（`FindGame` 状态变化）；对局中忽略。
+    /// 排队（`FindGame` 状态变化）；对局中忽略，`INVALID`（不排了）回到 `Idle`。
     QueueState {
         /// 排队阶段原文。
         find_game_state: &'a str,
@@ -211,10 +211,16 @@ impl Engine {
                 find_game_state,
                 deck,
             } => {
+                // `INVALID`：不在排队了（取消、出错）。配上对局时的 `SERVER_GAME_STARTED → INVALID`
+                // 由会话层吞掉（`hs_io::SessionFeeder`），排队态保持到开局。
                 if self.state.session.in_game().is_none() {
-                    self.state.session = SessionState::InQueue {
-                        find_game_state: FindGameState(Box::from(find_game_state)),
-                        deck: deck.cloned(),
+                    self.state.session = if find_game_state == "INVALID" {
+                        SessionState::Idle
+                    } else {
+                        SessionState::InQueue {
+                            find_game_state: FindGameState(Box::from(find_game_state)),
+                            deck: deck.cloned(),
+                        }
                     };
                 }
             }

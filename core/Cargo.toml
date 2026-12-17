@@ -27,8 +27,8 @@ hs-log = { path = "hs-log" }
 hs-engine = { path = "hs-engine" }
 hs-proto = { path = "hs-proto" }
 hs-oracle = { path = "hs-oracle" }
-# hs-io 暂无下游引用（T2-02 起 xtask 不再链接 workspace crate，见 xtask/src/main.rs），
-# 未被引用的 workspace 依赖 cargo 会告警；有下游时再加回。
+# hs-oracle 的连续会话重放（T2-09）用 hs-io 读会话目录。
+hs-io = { path = "hs-io" }
 
 # 仅测试 / xtask / hs-oracle / oracle-diff（hs-model、hs-log、hs-engine、hs-carddb 保持零 serde）
 serde = { version = "1", features = ["derive"] }
@@ -38,6 +38,8 @@ quick-xml = "0.42"
 unicode-normalization = "0.1"
 # hs-log 可用
 memchr = "2"
+# 仅 hs-io：文件事件通知（T2-09 Q8 spike 选定，只开 kqueue 后端；FSEvents 收不到持续追加）
+notify = { version = "8", default-features = false, features = ["macos_kqueue"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

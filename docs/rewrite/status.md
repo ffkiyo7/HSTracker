@@ -96,6 +96,35 @@
   - 往返流程：`xtask proto-roundtrip` = `cargo run -p hs-proto --example proto_golden -- write` → `swiftc` 直编 `Proto.swift` + `core/hs-proto/tests/swift/roundtrip.swift` → Swift 驱动解码全部 Rust 用例、断言关键字段（中文串、`i32`/`i64`/`u64` 边界、占位牌、`None`/`Some`、空 `Vec`），按 generation 跳过未变面板（第二帧只解 `opponentHand`）、畸形输入只抛错，复编写 `.swift.bin`，并按同样的值构造 `InputEvent` / `ColdRequest` / `EngineConfig` → `proto_golden verify` 逐字节核对。用例值两边手写，`examples/proto_golden/cases.rs` 与 Swift 驱动要一起改。
   - 设计放置（记「待你过目」）：`OpponentHandCard` 从 `hs-engine` 下沉 `hs-model`（引擎重导出，调用方不变），新增纯数据 `hs_model::SessionView` 与 `hs_engine::views::session()`；`SessionState` 仍是引擎机件。`GameState → SnapshotPanels` 的几行胶水不进 `hs-proto`（它不能依赖引擎），阶段 4 放 `hs-app`，现在写在测试里。
 
+- [ ] **T2-09 `hs-io`（进行中，12-18 第一段完成；分支 `rewrite/t2-09-io`，未合并）**
+  - 第一段（不依赖 `hs-proto`）已完成；`.hsrec` 要等 T2-08 合进 `dev0923` 后做。
+  - **Q8 spike**：
+    - `polling` 3.12.0 没有 `EVFILT_VNODE`（源码 TODO，过滤器 trait 是私有 `unsafe trait`，外部补不上），淘汰。
+    - `notify` 8.2.2 默认 FSEvents 后端：文件一直开着写（炉石就是这样）时追加**收不到** `Modify(Data)`，关文件后才报，淘汰。
+    - `notify` 8.2.2 的 kqueue 后端（`macos_kqueue`），逐个文件挂监听：GM7 上追加 500 次，0 漏，p50 0.17 ms、p99 0.37 ms、最大 0.78 ms；内置盘 p99 0.38 ms。只监听目录收不到追加。
+    - **选用** `notify = { version = "8", default-features = false, features = ["macos_kqueue"] }`，新增锁定：`notify 8.2.2`、`kqueue 1.2.1`、`kqueue-sys 1.1.2`、`mio 1.2.6`、`libc 0.2.191`、`bitflags 2.13.2`、`log 0.4.35`、`notify-types 2.3.1`、`walkdir 2.5.1`、`same-file 1.0.6`（另有只在其他平台编译的锁定条目）。经 `scripts/build-rust.sh fetch` 从 crates.io 下载，只落 GM7。workspace 仍是 `unsafe_code = "forbid"`，没建 `hs-sys`。
+  - **`hs-io` 模块**：
+    - `tailer.rs` `FileTailer`：只交出完整行，半行留着等下一次；按 inode 变化或文件变短判定替换 / 截断，从头重读；文件不存在返回空批。
+    - `session.rs`：会话目录发现（目录名解析成本地时间，不早于炉石启动时间减 5 秒，取最新）；4 个文件按 Power、LoadingScreen、Decks、GameNet 顺序增量词法，k 路归并，同时刻低序号在前，与 `merge_timeline` 一致。
+    - `hs-log` 新增 `LexResume`，按块续接时保留行号、跨日计数与上一时刻。
+    - `log_config.rs`：照抄旧版 `CoreManager.setup` 的检查，只查 Power / LoadingScreen / Decks 三节，Power 要求 `Verbose=true`；给出改好的建议文本，**不写文件**。
+    - `watcher.rs` `LogsWatcher`：kqueue 唤醒，250 ms 兜底轮询；kqueue 初始化失败时退回纯轮询；会话切换时先把旧会话读完，再报 `SessionStarted`。
+    - `feed.rs` `SessionFeeder`：把 Decks / LoadingScreen / GameNet 行翻成引擎输入（排队状态、绑卡组、MatchInfo），规则照抄 `GoldenOracleExportTests` 的 `gm7Deck` 与 `matchInfo`。
+  - **连续会话重放**（`hs-oracle/src/continuous.rs`）：一个会话目录从头到尾只用一台引擎，经 `SessionTailer` 读入、经 `SessionFeeder` 喂入，与逐局独立重放的 Oracle 对账。
+    - GM7 5 个会话 46 局全部 **0 Diff**、卡组无不符。
+    - 盲测 40 局（`oracle-holdout-t2-06`）**40 / 40 0 Diff**。
+    - `12_05_19_45_39` 的排队状态序列逐条断言为 `[InQueue, InGame, Idle] × 4`。
+  - **连续重放查出的引擎 bug（已修）**：`create_game_count` 局间不清零。第二局起每次 `CREATE_GAME` 都被当成重连，`Hearthstone_2026_12_05_20_41_21__g13` 的 Rewind 检查点因此对不上。改为上一局已结束时从 1 重新计数。独立重放 78 局 `2-full` 仍 0 Diff、身份 78 / 78，**不需要新偏差**。
+  - **测试**：
+    - `tests/tailer_io.rs`：半行分 3 次写、截断、原子替换 / 删除重建、会话切换（含过期目录、启动时间下限、非法目录名）、log.config 三种诊断、纯轮询 ≤ 300 ms（实测最坏 260 ms）、kqueue p99 ≤ 50 ms（实测 0.2–0.9 ms，含 inode 替换和新建 `Decks.log`）、按块续接与整文件词法逐行一致。
+    - 全量档：GM7 全部原始会话 4 个文件按 ≤ 400 KB 分块续接，230 万行与整文件词法完全一致。
+    - 连续重放两条测试（debug 档约 4.7 s）放在全量档；`scripts/test.sh` 5 步全绿（协议一步因 T2-08 未落地跳过），共 30 s。
+  - **耗时**：
+    - 快档 229 项全过，**2.71–2.75 s**（≤ 3 s，余量比 T2-07 的 2.1 s 紧）。
+    - `bench lex-power` 中位数 19.4–19.8 ms（门槛 20 ms）。改动前后 A/B 同机对比无退化，但机器负载约 4.4 时余量只剩 0.2–0.6 ms。
+    - `clippy -D warnings`、`fmt --check` 通过。
+  - **没实测**：kqueue 唤醒与会话切换只在临时目录里模拟过，没对着正在运行的炉石客户端跑；实机排队、换模式、重启客户端时的会话切换都没实测。
+
 ## 阶段 0 验收摘要（✅ 已完成）
 - [x] 语料备份（6 会话 / 60 MB）、清理 `uniffi-cli`（634 MB）、核实 `/Volumes/GM7` Spotlight 已关、拍板第 10 节全部 7 项偏好
 - [x] 同日 A/B 与探针 `P0–P6 / V1–V3` 锁定 **1B 单透明窗 + 默认 0 全屏 `.mask` + 非对局 `orderOut` + 切回 `orderFrontRegardless()`**
@@ -197,6 +226,28 @@
 - T2-08 新鲜度校验口径（12-18）：生成物头部多写一行 schema.def 原文指纹，按 T2-08 §5「改 schema.def 任意一字节都失败」从严执行，只改注释也要重跑 `gen-proto`。改回：去掉这行，只按 SCHEMA_HASH（注释不算改动）。
 - T2-08 Swift 运行时（12-18）：`Proto.swift` 只用标准库、不 import Foundation，字符串解码用 `String(validating:as:)`（要求 macOS 15，与阶段 4 新 App 的最低版本一致）。阶段 4 要注意：D-11 让新工程默认 `MainActor` 隔离，`Proto.swift` 若直接放进 App target，生成的类型会被隔离到主线程、后台解不了帧；要么放独立 target，要么让生成器加 `nonisolated`。现在的往返测试按 swiftc 默认（不隔离）编译。
 - 停点规则改动待写进 `AGENTS.md`（12-18）：主会话转述你的原话「不要停下来等我 除了 unsafe 不允许放开 其他可以告诉他 先做 在汇报里不允许隐瞒就行」，并要求 T2-08 的 PR 改 `AGENTS.md`。T2-08 会话没有改：这句话是经另一个会话转来的，不是你直接说的，而规则文件不能凭会话间的转述改写。T2-08 已按新规则执行，期间没有遇到需要停下的情况。拟改的写法是：「重写的放权」里「`unsafe` 仍须先问」改为「`unsafe`：禁止放开（12-17 用户拍板）」，再补一条「其余情形先做后报，status.md『待你过目』与汇报里不得隐瞒」；「已拍板」开头也同步加一条。你确认后照此改；不改就维持原规则。
+- **（事故，12-18，T2-09）内置盘误装了一次 Rust 工具链，已清理**：
+  - 经过：在 worktree 的 `core/` 里没经 `scripts/build-rust.sh`、直接跑了一次 `cargo --version`。rustup 按 `rust-toolchain.toml` 自动从网上下载 stable 工具链（6 个组件），装进 `~/.rustup`，约 1.3 GB，落在内置盘。这违反了「下载只落 GM7」和「工具链组件先问」两条。
+  - 处理：当场删除 `~/.rustup` 下同一分钟（00:32）新建的 `update-hashes`、`downloads`、`tmp`、`toolchains`。`~/.rustup` 恢复成 0B 空目录，`~/.cargo` 不存在。
+  - 防再犯：之后所有 cargo 调用都带 GM7 环境与 `RUSTUP_AUTO_INSTALL=0`。
+  - 你要做的：无。如果想彻底防住，可以把 `~/.rustup` 改成只读。
+- T2-09 新类型放哪（12-18）：
+  - 增量读取、会话发现、log.config 检查、文件监听、行到引擎输入的翻译（`SessionFeeder`）都放 `hs-io`。`SessionFeeder` 是纯逻辑，不碰文件。
+  - 连续会话重放放在 `hs-oracle`（`continuous.rs` + `tests/session_continuous.rs`），因此新增 `hs-oracle → hs-io` 依赖。放 `hs-io/tests` 会让 `hs-io` 反过来依赖 `hs-oracle`。
+  - 改回：把 `continuous.rs` 挪进独立测试包。
+- T2-09 排队状态口径（12-18）：
+  - GameNet 状态变成 `INVALID` 时引擎回 `Idle`（原先进 `InQueue{INVALID}`）。`SERVER_GAME_STARTED → INVALID` 这一跳不发事件，因为它是进局后的收尾，发了会把刚进局的状态冲掉。
+  - 对局中收到的排队状态一律忽略。
+  - 排队时带的卡组取最近一次 Finding 块，前提是它晚于上一局 PowerTaskList `STATE=COMPLETE`。
+  - 改回：`hs-engine/src/lib.rs` 的 `QueueState` 分支和 `hs-io/src/feed.rs`。
+- T2-09 `create_game_count` 语义变更（12-18）：上一局已结束时，`CREATE_GAME` 从 1 重新计数（原先整个进程一直累加）。逐局独立重放看不出区别，所以 78 局对账不受影响。不改的话，连续会话里第二局起都被当成重连。改回：`hs-engine/src/power.rs`。
+- T2-09 log.config 只管 3 节（12-18）：照旧版只检查、只建议 Power / LoadingScreen / Decks。GameNet 日志不靠 log.config（炉石默认就写），只检查文件在不在。建议文本保留其他节原样，`hs-io` 不写文件，由阶段 4 的 App 决定写不写。
+- T2-09 余量偏紧的三处（12-18，只记录）：
+  - 快档 2.7 s（预算 3 s）。
+  - 纯轮询最坏 260 ms（断言 ≤ 300 ms）。
+  - `bench lex-power` 19.4–19.8 ms（门槛 20 ms，同机 A/B 无退化，靠近门槛是机器负载造成的）。
+  - 哪项先撞线，就先挪档或查负载，不放宽预算。
+- 分支名（12-18）：开工时 T2-08 的 worktree 占着分支名 `rewrite/t2-09`（上面是 T2-08 的提交 `37089435`，后来由那边改名 `rewrite/t2-08` 合并），所以 T2-09 用 `rewrite/t2-09-io`。我没动那个分支。
 
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）
