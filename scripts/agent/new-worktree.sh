@@ -6,7 +6,8 @@
 #
 # 用法：
 #   scripts/agent/new-worktree.sh <rewrite|red-dragon|maint> <名字>   新建分支 + worktree + 补齐
-#   scripts/agent/new-worktree.sh --prep <worktree 路径>              只补齐（比如 app 自己建的 worktree）
+#   scripts/agent/new-worktree.sh --prep <worktree 路径>              只补齐（比如 app 自己建的 worktree；
+#                                                                     分支名再改成本线前缀：git branch -m rewrite/<名字>）
 #
 # 分支名：rewrite/<名字>、red-dragon/<名字>、fix/<名字>；worktree 在 .claude/worktrees/<名字>。
 # infra 线（chore/agent-*）由用户自己开。
@@ -74,8 +75,7 @@ if [[ "$FROM" == origin/* ]]; then git -C "$MAIN" fetch --quiet origin "${FROM#o
 WT="$MAIN/.claude/worktrees/$NAME"
 [ ! -e "$WT" ] || { echo "$WT 已存在" >&2; exit 64; }
 git -C "$MAIN" worktree add -b "$BR" "$WT" "$FROM"
-git -C "$WT" config "branch.$BR.agentLane" "$LANE"
 [ "$LANE" = red-dragon ] || prep "$WT"
 echo
 echo "worktree：$WT（分支 $BR，线 $LANE，起点 $FROM）"
-echo "在里面开会话：cd '$WT' && claude --permission-mode auto"
+echo "在里面开工：cd '$WT'（规则见 AGENTS.md）"

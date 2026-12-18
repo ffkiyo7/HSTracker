@@ -1,7 +1,7 @@
 # 重写的工程约束
 
 重写（`core/`、`proto/`、`app/`）长期有效的约束。设计本身以 [blueprint.md](blueprint.md) 和各任务书为准，本页只收跨任务、
-容易被后来的任务改坏的规矩。标「门禁」的由 `scripts/agent/` 的 hook 或检查脚本机器执行，见 [../agent/README.md](../agent/README.md)。
+容易被后来的任务改坏的规矩。标「门禁」的由 `scripts/agent/` 的检查脚本或 CI 机器执行，见 [../agent/README.md](../agent/README.md)。
 改这里的条目要用户点头；进度和待办写 [status.md](status.md)。
 
 ## 依赖、联网与磁盘

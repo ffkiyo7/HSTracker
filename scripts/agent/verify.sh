@@ -1,10 +1,10 @@
 #!/bin/bash
-# 交付验证：本线的全套检查，结果绑定到当前 commit，写成证据给 merge-gate.sh 和汇报用。
-# 工作区必须干净（证据只认已提交的 commit）。耗时：重写约 20 分钟（Xcode test 约 15 分钟），
-# 请在后台跑，跑完读最后的汇总。
+# 交付验证：本线的全套检查，结果绑定到当前 commit。任何助手都一样：commit 之后跑，没全过不算交付。
+# 工作区必须干净（证据只认已提交的 commit）。耗时：重写约 20 分钟（Xcode test 约 15 分钟），请在后台跑。
+# 跑完打印一段「验收证据」，原样贴进 PR 描述；merge-gate.sh 读同一份证据。
 #
-# 用法：scripts/agent/verify.sh [--lane <线>] [--skip-xcode]
-#   --skip-xcode  只给 infra / 文档改动用；重写线带这个参数的证据 merge-gate 不认
+# 用法：scripts/agent/verify.sh [--skip-xcode]
+#   --skip-xcode  只给门禁 / 纯文档改动用；重写线带这个参数的证据 merge-gate 不认
 #
 # 证据：$(git rev-parse --git-common-dir)/agent/evidence/<sha>.json，日志在同名目录。
 # 退出码：0 全过；1 有项没过；3 环境缺失；64 用法错误或工作区不干净。
@@ -13,35 +13,15 @@ set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 64
 cd "$ROOT"
-# ---- 改用集成分支上的那份门禁脚本跑自己：PR 分支改了 scripts/agent/ 也不影响判定。
-# 这只防「跑偏」，不是安全边界（真正的边界是 CI + 分支保护，见 docs/agent/README.md 第 8 节）。
-_self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-case "$_self_dir" in
-*/hstracker-gate.*/scripts/agent) ;;  # 已经是从 origin/dev0923 现解出来的那份
-*)
-    _me=$(basename "${BASH_SOURCE[0]}")
-    _bsha=$(git rev-parse --verify --quiet 'origin/dev0923^{commit}' || true)
-    if [ -n "$_bsha" ] && git cat-file -e "$_bsha:scripts/agent/$_me" 2>/dev/null; then
-        # 每次现解到新的临时目录，不复用缓存：缓存解出来之后可能被改过
-        _gdir=$(mktemp -d "${TMPDIR:-/tmp}/hstracker-gate.XXXXXX") || exit 64
-        git archive "$_bsha" scripts/agent | tar -x -C "$_gdir" || exit 64
-        exec /bin/bash "$_gdir/scripts/agent/$_me" "$@"
-    fi
-    echo "（origin/dev0923 上还没有 scripts/agent/$_me，用本分支的；只有引入门禁的那个分支会这样）" >&2
-    ;;
-esac
 AGENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="python3 -B"
-LANE=""
 SKIP_XCODE=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --lane) LANE="$2"; shift 2 ;;
-        --skip-xcode) SKIP_XCODE=1; shift ;;
-        *) echo "verify.sh：不认识的参数 $1" >&2; exit 64 ;;
-    esac
-done
-[ -n "$LANE" ] || LANE=$($PY "$AGENT/lane.py" which --quiet)
+case "${1:-}" in
+    "") ;;
+    --skip-xcode) SKIP_XCODE=1 ;;
+    *) echo "verify.sh：不认识的参数 $1" >&2; exit 64 ;;
+esac
+LANE=$($PY "$AGENT/lane.py" which --quiet)
 
 if [ -n "$(git status --porcelain)" ]; then
     echo "verify.sh：工作区有未提交的改动，先 commit（证据只认 commit）" >&2
@@ -59,9 +39,9 @@ STEPS_JSON="$LOGDIR/steps.jsonl"
 : > "$STEPS_JSON"
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-# 证据是给合并门看的：基座不认 agentBase，按本线默认基座（重写 = origin/dev0923）
-BASE=$($PY "$AGENT/lane.py" base --lane "$LANE" --default)
-MB=$(git merge-base "$BASE" HEAD)
+# 证据是给合并门看的：基座不认 agentBase，一律按 origin/dev0923 算
+BASE=$(json_get "m['base_ref']")
+MB=$(git merge-base "$BASE" HEAD) || { echo "verify.sh：找不到基座 $BASE（先 git fetch origin）" >&2; exit 3; }
 
 NICE=""
 DAEMON=0
@@ -162,9 +142,8 @@ need_gm7() { gm7_ok || { echo "GM7 未挂载"; return 3; }; }
 echo "verify.sh：线 $LANE，分支 $BRANCH，commit ${SHA:0:12}，基座 ${MB:0:12}"
 [ $DAEMON = 1 ] && echo "（红龙守护进程在跑：计时类结果只作参考）"
 
-step "check.sh（快检）" "$AGENT/check.sh" --lane "$LANE" --default-base
-step "lane check（只看已提交）" $PY "$AGENT/lane.py" check --lane "$LANE" --committed
-step "lane check（CI 口径）" $PY "$AGENT/lane.py" check --ci --branch "$BRANCH" --base "$(json_get "m['base_ref']")"
+step "check.sh（快检）" "$AGENT/check.sh" --base "$BASE"
+step "越线（CI 口径：一个 PR 一条线）" $PY "$AGENT/lane.py" check --ci --branch "$BRANCH" --base "$BASE"
 
 case "$LANE" in
     rewrite)
@@ -218,7 +197,7 @@ case "$LANE" in
         step "门禁脚本单测" $PY -m unittest discover -s scripts/agent/tests -v
         ;;
     *)
-        echo "线 $LANE 没有交付验证（先归线）"; overall=1 ;;
+        echo "线 $LANE 没有交付验证：分支名先改成 rewrite/、red-dragon/、fix/ 或 chore/agent- 开头"; overall=1 ;;
 esac
 
 ok=true
@@ -237,6 +216,18 @@ json.dump({
 EOF
 
 echo
+echo "---- 验收证据（原样贴进 PR 描述的「验收」一节）----"
+$PY - "$EVDIR/$SHA.json" <<'EOF'
+import json, sys
+ev = json.load(open(sys.argv[1], encoding="utf-8"))
+print(f"`scripts/agent/verify.sh` @ `{ev['sha'][:12]}`（线 {ev['lane']}，{ev['finished_at']}）：{'全过' if ev['ok'] else '没过'}")
+for s in ev["steps"]:
+    mark = {0: "✅", 3: "⚠️ 环境缺失"}.get(s["rc"], f"❌ 退出码 {s['rc']}")
+    print(f"- {mark} {s['name']}（{s['seconds']} s）")
+if ev.get("skip_xcode"): print("- ⚠️ 带了 --skip-xcode：没跑 Xcode build / test")
+if ev.get("daemon_running"): print("- ⚠️ 验证时红龙守护进程在跑：计时类结果只作参考")
+EOF
+echo "----"
 echo "证据：$EVDIR/$SHA.json"
 if [ $overall -ne 0 ]; then echo "verify.sh 没过。"; exit 1; fi
 if [ $envmiss -ne 0 ]; then echo "verify.sh 环境缺失，不要绕过，停下说明。"; exit 3; fi

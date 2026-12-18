@@ -2,7 +2,7 @@
 #
 # 用 pull_request_target：workflow 文件和检查脚本都取 dev0923 上的那份，PR 改不了审自己的规则和 CI。
 # 规矩：这里绝不执行 PR 里的代码，PR 只当数据读（git diff / git show / 读 .xcstrings JSON）。
-# 要执行 PR 代码的检查（门禁脚本单测）放在 agent-gate-tests.yml，用 pull_request。
+# 门禁脚本自己的单测由 check.sh / verify.sh 在本地跑（infra 线），这里不执行 PR 代码。
 # 不加 if 条件（跳过的 job 会被当成通过）；不用任何密钥；分支名经环境变量传入，不拼进脚本。
 name: agent-lanes
 on:
@@ -32,8 +32,15 @@ jobs:
           git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/remotes/pr/head"
           test "$(git rev-parse refs/remotes/pr/head)" = "$PR_SHA"
           git worktree add --detach "$RUNNER_TEMP/pr" "$PR_SHA"
-      - name: 一个 PR 只属于一条线、红龙不进 dev0923、共用看板分节
+      - name: 一个 PR 只属于一条线、红龙不进 dev0923、看板行数
         run: python3 -B scripts/agent/lane.py check --ci --base "origin/$BASE_REF" --head "$PR_SHA" --branch "$HEAD_REF"
+      - name: 受保护文档（只提示，不拦；动了就只由用户合）
+        run: |
+          out=$(python3 -B scripts/agent/lane.py protected --base "origin/$BASE_REF" --head "$PR_SHA") || {
+            echo "::warning::$out"
+            { echo "### ⚠️ 受保护文档"; echo; echo "$out"; echo; echo "这个 PR 只由用户合，merge-gate.sh 不会自合并。"; } >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "$out"
       - name: 新 .swift 在 project.pbxproj 登记 4 处
         run: python3 -B scripts/agent/lane.py pbxproj-check --committed --base "origin/$BASE_REF" --head "$PR_SHA"
       - name: .xcstrings 规则

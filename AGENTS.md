@@ -13,29 +13,48 @@
 
 只管 `core/`、`proto/`、`app/` 的重写工作；目的是让用户只在任务收尾时介入一次。长期工程约束见 `docs/rewrite/constraints.md`。
 
-- **设计放置与任务书**：类型放哪个 crate、spec 没写到的字段取舍、阶段 3 任务书拆分，Claude 自定，记进
-  `docs/rewrite/status.md`「待你过目」（写清选了什么、为什么、怎么改回），不停工等批。
+- **设计放置与任务书**：类型放哪个 crate、spec 没写到的字段取舍、单个任务书（`stage*/T*.md`），助手自定，记进
+  `docs/rewrite/status.md`「待你过目」（写清选了什么、为什么、怎么改回），不停工等批。阶段任务书 `stage*/README.md`
+  是受保护文档（见下），可以起草，由用户合。
 - **新增 Oracle 偏差**：先列行号与影响面，登记进 `deviation.rs` 并标为「待批」、记进 status.md「待批偏差」，
   照常推进；task 收尾时一次性交用户批。有未批偏差的 task 不得标 ✅。
 - **联网**：新增或升级依赖、工具链组件、新的联网步骤先问（T2-09 spike 的那次放行已用完）。
 - **`unsafe`**：放开 `hs-sys` 等第二个 `unsafe` crate 仍须先问。
-- **PR**：每个 task 一个分支一个 PR；`scripts/test.sh` 全绿、上面的 Xcode `build` 与 `test` 通过后，Claude 自己合进 `dev0923`。
+- **PR**：每个 task 一个分支一个 PR；`scripts/agent/verify.sh` 全过（含 `scripts/test.sh` 和 Xcode `build` / `test`）后，
+  助手经 `scripts/agent/merge-gate.sh <PR号>` 自己合进 `dev0923`。
 - **与红龙支线严格隔离**：重写工作不改 `Packages/RedDragonCore/`、`Packages/RedDragonSim/`、`Mods/RedDragon/`、
   `docs/red-dragon/`，不合并、不 rebase 任何 `red-dragon/*` 分支。两边不再共用看板：红龙进度只写 `docs/red-dragon/status.md`，
   不写 `docs/rewrite/status.md`。
 
 ## 两条线与门禁
 
-- 主线（整体重写）和支线（红龙贼模型训练）的路径归属只以 `scripts/agent/lanes.json` 为准；一个分支、一个 PR 只属于一条线。
-  分支名前缀定线（`rewrite/*`、`red-dragon/*`、`fix/*` 旧 App 维护、`chore/agent-*` 门禁），`claude/*` 这类自动起名的分支先
-  `python3 scripts/agent/lane.py declare <线>`。理由：跨线改动会在共用看板上冲突，红龙的训练状态也会被别的线的构建打断。
-- 越线和危险命令由 hook 当场拦；每轮结束 Stop hook 跑 `scripts/agent/check.sh`；交付前跑 `scripts/agent/verify.sh` 留证据；
-  重写 PR 自合并只走 `scripts/agent/merge-gate.sh`。全貌、验收阶梯和必须停下的事见 `docs/agent/README.md`。
-- 不是 Claude Code 的助手（没有上面那些 hook）：每轮改完自己跑 `scripts/agent/check.sh`，不过就接着修；
-  commit 后跑 `scripts/agent/verify.sh`，没全过不算交付。
-- 门禁文件（`.claude/settings.json`、`.claude/hooks/`、`scripts/agent/`、`REVIEW.md`、`.github/workflows/`）只由用户改，因为被检查的会话不该能改检查本身。
-- `dev0923`、`master`、`dev` 上不直接改文件，改动从 worktree 分支经 PR 进来；`scripts/agent/new-worktree.sh` 开 worktree 并补齐
+所有助手（不分模型和工具）照同一套做，规则只在本文件，执行只靠 `scripts/agent/` 的脚本和 CI，不依赖任何助手专属的 hook。
+
+- **线**：主线（整体重写）和支线（红龙贼模型训练）的路径归属只以 `scripts/agent/lanes.json` 为准。分支名前缀定线：
+  `rewrite/*`、`red-dragon/*`、`fix/*`（旧 App 维护）、`chore/agent-*`（门禁，只由用户开）。一个分支、一个 PR 只属于一条线；
+  工具自动起名的分支（如 `claude/*`）要改本线的文件，先 `git branch -m <前缀>/<名字>`。
+- **每轮改完**跑 `scripts/agent/check.sh`，不过就接着修；**commit 后**跑 `scripts/agent/verify.sh`，没全过不算交付。
+  退出码 3 是环境缺失（GM7 没挂、缺 `CardDefs.bin` 等）：停下说明，不绕过、不改检查。
+- **PR** 用 `.github/pull_request_template.md` 的 4 节：做了什么 / 验收（贴 verify 打出的证据）/ 偏离 spec / 约束 / 要你定。
+  CI「lanes」只读 `dev0923` 上的规则，PR 改不了它。
+- **合并**：重写 PR 只经 `scripts/agent/merge-gate.sh` 自合并；其余线、动了受保护文档的、声明了偏离的 PR 一律由用户合。
+  红龙支线不合进 `dev0923`，未经用户指令不 commit、不 push。
+- `dev0923`、`master`、`dev` 上不直接改文件；`scripts/agent/new-worktree.sh <线> <名字>` 开 worktree 并补齐
   `CardDefs.bin`、本机签名的 `Config.xcconfig` 和 `downloaded-frameworks/`。
+
+## 受保护文档
+
+`lanes.json` 的 `protected_docs`：本文件、`docs/rewrite/blueprint.md`、`docs/rewrite/constraints.md`、`docs/rewrite/stage*/README.md`、
+`docs/red-dragon/spec.md`、`docs/red-dragon/acceptance.md`、`lanes.json` 自己。
+
+- **改之前先问用户**；PR 描述写明改了哪条、为什么。CI 会标出来，merge-gate 不自合并。
+- **实现要违背其中某条时也先问**（不改文档也一样）：停下，或者照常推进但在 PR「偏离 spec / 约束」一节逐条写明，交用户合。
+  Oracle 偏差照「重写的放权」先登记「待批」。
+
+## 汇报
+
+先给结论。必含：完成标准逐条对应的证据、没验证到的地方、新增的「等你定 / 待你过目 / 待批偏差」。
+停下时说清楚：卡在哪、试过什么、需要用户做什么。
 
 ## 线程与时序
 
@@ -74,6 +93,6 @@ env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u AL
 
 ## 文档
 
-`docs/` 用中文。看板 `docs/rewrite/status.md` 每次收工更新，只记总进度、下一步与实现约束、等用户定和过目的事，
-不写流水账和对话原话；长期约束写 `docs/rewrite/constraints.md`。`docs/PLAN.md` 停用、只读；
+`docs/` 用中文。看板 `docs/rewrite/status.md`（红龙是 `docs/red-dragon/status.md`）每次收工更新，只记总进度、下一步与实现约束、
+等你定、待你过目、待批偏差，不写流水账和对话原话，≤ 80 行（CI 卡）；长期约束写 `docs/rewrite/constraints.md`。`docs/PLAN.md` 停用、只读；
 `docs/upstream-merges.md` 是合并手册；`docs/archive/` 是归档原文，不改。
