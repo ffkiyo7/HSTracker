@@ -29,7 +29,7 @@ EFFORT="${REVIEW_EFFORT:-high}"
 MAX_ROUNDS="${REVIEW_MAX_ROUNDS:-3}"
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$(json_get "m['lanes'].get('$LANE',{}).get('base') or m['base_ref']")
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
 SHA=$(git rev-parse HEAD)
 BRANCH=$(git symbolic-ref --quiet --short HEAD || echo detached)
 MB=$(git merge-base "$BASE" HEAD)

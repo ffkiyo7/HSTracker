@@ -42,7 +42,7 @@ STEPS_JSON="$LOGDIR/steps.jsonl"
 : > "$STEPS_JSON"
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$(json_get "m['lanes'].get('$LANE',{}).get('base') or m['base_ref']")
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
 MB=$(git merge-base "$BASE" HEAD)
 
 NICE=""

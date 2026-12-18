@@ -22,7 +22,7 @@ done
 [ -n "$LANE" ] || LANE=$($PY "$AGENT/lane.py" which --quiet)
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$(json_get "m['lanes'].get('$LANE',{}).get('base') or m['base_ref']")
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
 MB=$(git merge-base "$BASE" HEAD 2>/dev/null) || { echo "check.sh：找不到基座 $BASE（先 git fetch origin）" >&2; exit 3; }
 CHANGED=$( { git diff --name-only --no-renames "$MB"; git ls-files --others --exclude-standard; } | sort -u)
 
@@ -36,18 +36,24 @@ fi
 
 failed=()
 envmiss=()
+STEP_LOG_DIR="$(git rev-parse --git-dir)/agent/check-steps"
+mkdir -p "$STEP_LOG_DIR"
+# 每步输出进单独日志；通过只打一行，没过才打日志尾巴（Stop hook 只回传最后 80 行，别让 cargo 的刷屏把失败原因挤掉）
 step() {
     local name="$1"; shift
     local t0=$SECONDS rc=0
-    echo "==> $name"
-    "$@" || rc=$?
+    local log="$STEP_LOG_DIR/$(( ${#failed[@]} + ${#envmiss[@]} ))-${name//[^A-Za-z0-9._-]/_}.log"
+    "$@" > "$log" 2>&1 || rc=$?
     if [ $rc -eq 0 ]; then
-        echo "    通过（$((SECONDS - t0)) s）"
+        echo "通过：$name（$((SECONDS - t0)) s）"
     elif [ $rc -eq 3 ]; then
-        echo "    环境缺失（退出码 $rc，$((SECONDS - t0)) s）"
+        echo "环境缺失：$name（$((SECONDS - t0)) s）"
+        tail -n 8 "$log" | sed 's/^/    | /'
         envmiss+=("$name")
     else
-        echo "    没过（退出码 $rc，$((SECONDS - t0)) s）"
+        echo "没过：$name（退出码 $rc，$((SECONDS - t0)) s，全文 $log）"
+        grep -E 'error(\[|:)|FAILED|failed|panicked|不通过|拦下|Diff|^  - ' "$log" | head -n 25 | sed 's/^/    | /'
+        tail -n 12 "$log" | sed 's/^/    | /'
         failed+=("$name")
     fi
 }

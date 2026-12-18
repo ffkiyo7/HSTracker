@@ -67,6 +67,16 @@ def declared_lane(branch: str, cwd: str | Path | None = None) -> str | None:
     return r.stdout.strip() or None
 
 
+def lane_base(m: dict, lane: str, branch: str | None, cwd: str | Path | None = None) -> str:
+    """检查用的基座：分支上 git config branch.<b>.agentBase（叠在未合并分支上的任务用）优先，其次本线默认。"""
+    if branch:
+        r = subprocess.run(["git", "config", "--get", f"branch.{branch}.agentBase"], cwd=cwd,
+                           capture_output=True, text=True)
+        if r.stdout.strip():
+            return r.stdout.strip()
+    return m["lanes"].get(lane, {}).get("base") or m["base_ref"]
+
+
 def lane_from_branch_name(m: dict, branch: str | None) -> str | None:
     if not branch:
         return None
@@ -218,6 +228,13 @@ def cmd_which(m, a) -> int:
     return 0
 
 
+def cmd_base(m, a) -> int:
+    branch = a.branch or current_branch()
+    lane = a.lane or resolve_lane(m, branch)[0]
+    print(lane_base(m, lane, branch))
+    return 0
+
+
 def cmd_declare(m, a) -> int:
     branch = current_branch()
     if not branch:
@@ -239,7 +256,7 @@ def cmd_declare(m, a) -> int:
         return 1
     # 已经改过别的线的文件就不让声明
     try:
-        mb = merge_base(m["lanes"][a.lane]["base"])
+        mb = merge_base(lane_base(m, a.lane, branch))
         bad = [f for f in changed_files(mb, committed=False)
                if not lane_may_edit(m, a.lane, f)[0]]
     except RuntimeError:
@@ -537,7 +554,7 @@ def cmd_check(m, a) -> int:
         lane, src = a.lane, "参数"
     else:
         lane, src = resolve_lane(m, branch, use_config=not a.ci)
-    base = a.base or (m["lanes"][lane]["base"] if lane in m["lanes"] else m["base_ref"])
+    base = a.base or (m["base_ref"] if a.ci else lane_base(m, lane, branch))
     try:
         mb = merge_base(base, a.head)
     except RuntimeError as e:
@@ -631,6 +648,9 @@ def main(argv=None) -> int:
     p = sp.add_parser("which")
     p.add_argument("--branch")
     p.add_argument("--quiet", action="store_true")
+    p = sp.add_parser("base")
+    p.add_argument("--branch")
+    p.add_argument("--lane")
     p = sp.add_parser("declare")
     p.add_argument("lane")
     p = sp.add_parser("info")
@@ -654,7 +674,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     m = load_manifest(a.manifest)
     return {
-        "which": cmd_which, "declare": cmd_declare, "info": cmd_info, "guard": cmd_guard,
+        "which": cmd_which, "base": cmd_base, "declare": cmd_declare, "info": cmd_info, "guard": cmd_guard,
         "bash-guard": cmd_bash_guard, "check": cmd_check, "pbxproj-check": cmd_pbxproj_check,
     }[a.cmd](m, a)
 

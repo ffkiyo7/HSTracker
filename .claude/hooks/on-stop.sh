@@ -19,7 +19,7 @@ fp=$( { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD --bin
 [ "$(cat "$STATE/stop-ok" 2>/dev/null)" = "$fp" ] && exit 0
 
 lane=$(python3 -B scripts/agent/lane.py which --quiet 2>/dev/null) || exit 0
-base=$(python3 -B -c "import json;m=json.load(open('scripts/agent/lanes.json'));print(m['lanes'].get('$lane',{}).get('base') or m['base_ref'])" 2>/dev/null)
+base=$(python3 -B scripts/agent/lane.py base --lane "$lane" 2>/dev/null)
 mb=$(git merge-base "$base" HEAD 2>/dev/null) || exit 0
 if [ -z "$(git diff --name-only "$mb")" ] && [ -z "$(git ls-files --others --exclude-standard)" ]; then
     echo "$fp" > "$STATE/stop-ok"
