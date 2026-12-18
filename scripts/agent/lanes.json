@@ -1,0 +1,70 @@
+{
+  "_说明": "两条线的路径归属和受保护文档，唯一真相。lane.py、check.sh、verify.sh、merge-gate.sh、CI 都读这份。改它走 infra 线（chore/agent-*），由用户合。",
+  "version": 2,
+  "integration_branch": "dev0923",
+  "base_ref": "origin/dev0923",
+  "protected_branches": ["dev0923", "master", "dev"],
+  "lanes": {
+    "rewrite": {
+      "title": "主线：HSTracker 整体重写",
+      "branches": ["rewrite/*"],
+      "branch_from": "origin/dev0923",
+      "owns": ["core/", "proto/", "app/", "docs/rewrite/", "scripts/build-rust.sh", "scripts/test.sh"],
+      "may_touch_neutral": true,
+      "self_merge": true
+    },
+    "red-dragon": {
+      "title": "支线：红龙贼模型训练",
+      "branches": ["red-dragon/*", "worktree-stage-b"],
+      "branch_from": "red-dragon/stage-b",
+      "owns": [
+        "core/hs-red-dragon/",
+        "Packages/RedDragonCore/",
+        "Packages/RedDragonSim/",
+        "Mods/RedDragon/",
+        "docs/red-dragon/",
+        "docs/research/red-dragon*",
+        "HSTrackerTests/RedDragon*",
+        "HSTrackerTests/Fixtures/RedDragon/"
+      ],
+      "may_touch_neutral": false,
+      "self_merge": false
+    },
+    "maint": {
+      "title": "旧 App 维护（不属于任何一条线的 Swift 工程修补）",
+      "branches": ["fix/*", "maint/*"],
+      "branch_from": "origin/dev0923",
+      "owns": [],
+      "may_touch_neutral": true,
+      "self_merge": false
+    },
+    "infra": {
+      "title": "门禁与开发环境",
+      "branches": ["chore/agent-*"],
+      "branch_from": "origin/dev0923",
+      "owns": [".claude/", "scripts/agent/", ".github/", "AGENTS.md", "docs/agent/", ".agents/"],
+      "may_touch_neutral": false,
+      "self_merge": false
+    }
+  },
+  "shared_files": {
+    "docs/rewrite/status.md": ["rewrite", "maint", "infra"],
+    "docs/rewrite/constraints.md": ["rewrite", "infra"]
+  },
+  "protected_docs": [
+    "AGENTS.md",
+    "docs/rewrite/blueprint.md",
+    "docs/rewrite/constraints.md",
+    "docs/rewrite/stage*/README.md",
+    "docs/red-dragon/spec.md",
+    "docs/red-dragon/acceptance.md",
+    "scripts/agent/lanes.json"
+  ],
+  "status_boards": {
+    "docs/rewrite/status.md": 80,
+    "docs/red-dragon/status.md": 80
+  },
+  "required_ci_checks": ["lanes"],
+  "xcode_test_allowed_failures": ["OfficialBuildTests.testHostAppIsRecognizedAsOfficial"],
+  "red_dragon_check_scratch": "/Volumes/GM7/hstracker-corpus/red-dragon-sim/tmp/swift-build-agent-check"
+}
