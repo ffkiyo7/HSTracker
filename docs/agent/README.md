@@ -71,7 +71,7 @@
 ## 6. 需要你在本机或 GitHub 上做的事
 
 1. **给 `dev0923` 设分支保护**（仓库是公开的，免费）：Settings → Branches → `dev0923`：要求 PR、要求检查「lanes」通过、禁止强推。一个人用不用要求代码审查。没设之前 CI 只报不拦，`merge-gate.sh` 仍会在本地再跑一遍 CI 口径的检查。「lanes」要等这套门禁合进 `dev0923` 之后的第一个 PR 才会出现，出现后再把它设成必过。
-2. **auto 模式的信任环境**：`~/.claude/settings.json` 的 `autoMode.environment` 已补上保护条目（`dev0923` / `master` / `dev` 只经 PR、GM7 语料不可再生、upstream 只读、大下载先问）。「Trusted repo」「Source control」两条还写着 `/Users/wadorudi/Desktop`、没有远端：这两条是放宽信任的，要你自己改成本仓库（`ffkiyo7/HSTracker`，公开；`rewrite/*` `fix/*` `chore/agent-*` 可推；github.com 走本机代理），或在本仓库跑 `/auto-mode-setup`。
+2. **auto 模式的信任环境**（已配好，12-18）：`~/.claude/settings.json` 的 `autoMode.environment` 里有保护条目（`dev0923` / `master` / `dev` 只经 PR、GM7 语料不可再生、upstream 只读、大下载先问），也有你在本仓库跑 `/auto-mode-setup` 写入的信任仓库（本仓库，`origin` 为公开的 `ffkiyo7/HSTracker`，`upstream` 只读）；`soft_deny` 另加了 `git push origin dev0923:*`。那次是追加写入，旧的「Trusted repo」（指向桌面目录、没有远端）和泛指的「Source control」两条还留着，和新条目重复或矛盾，删掉旧的两条即可。改信任范围只由你本人动手。
 3. **sandbox 暂不开**：xcodebuild 要写 `~/Library/Developer`、构建要读写 GM7、github.com 走本机代理，开了大概率要放一串例外；先靠上面的 deny + hook。
 
 ## 7. 怎么无人值守地跑
