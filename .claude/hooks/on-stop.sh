@@ -28,7 +28,8 @@ if [ -n "$mb" ] && [ -z "$(git diff --name-only "$mb")" ] && [ -z "$(git ls-file
 fi
 
 log="$STATE/check.log"
-timeout 540 scripts/agent/check.sh > "$log" 2>&1
+TO=$(command -v timeout || command -v gtimeout || true)
+${TO:+$TO 540} scripts/agent/check.sh > "$log" 2>&1
 rc=$?
 if [ $rc -eq 0 ]; then
     echo "$fp" > "$STATE/stop-ok"

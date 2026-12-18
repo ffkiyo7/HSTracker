@@ -13,7 +13,22 @@ set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 64
 cd "$ROOT"
-AGENT="$ROOT/scripts/agent"
+# ---- 改用集成分支上的那份门禁脚本跑自己：PR 分支改了 scripts/agent/ 也不影响判定。
+# 这只防「跑偏」，不是安全边界（真正的边界是 CI + 分支保护，见 docs/agent/README.md 第 8 节）。
+if [ "${HSTRACKER_GATE_FROM_BASE:-0}" != 1 ]; then
+    _me=$(basename "${BASH_SOURCE[0]}")
+    _common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd) || exit 64
+    _bsha=$(git rev-parse --verify --quiet 'origin/dev0923^{commit}' || true)
+    _gdir="$_common/agent/gate-rules/$_bsha"
+    if [ -n "$_bsha" ] && [ ! -f "$_gdir/scripts/agent/$_me" ] && git cat-file -e "$_bsha:scripts/agent/$_me" 2>/dev/null; then
+        mkdir -p "$_gdir.part" && git archive "$_bsha" scripts/agent | tar -x -C "$_gdir.part" && mv "$_gdir.part" "$_gdir"
+    fi
+    if [ -n "$_bsha" ] && [ -f "$_gdir/scripts/agent/$_me" ]; then
+        HSTRACKER_GATE_FROM_BASE=1 exec /bin/bash "$_gdir/scripts/agent/$_me" "$@"
+    fi
+    echo "（origin/dev0923 上还没有 scripts/agent/$_me，用本分支的；只有引入门禁的那个分支会这样）" >&2
+fi
+AGENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="python3 -B"
 LANE=""
 SKIP_XCODE=0
@@ -87,16 +102,21 @@ XCODE_ARGS=(-project HSTracker.xcodeproj -scheme HSTracker -configuration Debug 
 XLOCK="$COMMON/agent/xcode.lock"
 HOLDING=0
 xcode_lock() {
-    local waited=0 pid
+    local waited=0 empty_for=0 pid
     until mkdir "$XLOCK" 2>/dev/null; do
         pid=$(ls "$XLOCK" 2>/dev/null | head -1)
         if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-            echo "收回陈旧的 Xcode 锁（PID $pid 已不在）"
-            rmdir "$XLOCK/$pid" "$XLOCK" 2>/dev/null || true
+            # 只有自己删掉了这个 PID 目录才删锁目录：两个等待者同时判陈旧时，后一个删不掉，不会误删新锁
+            if rmdir "$XLOCK/$pid" 2>/dev/null; then
+                echo "收回陈旧的 Xcode 锁（PID $pid 已不在）"
+                rmdir "$XLOCK" 2>/dev/null || true
+            fi
             continue
         fi
-        if [ -z "$pid" ] && [ $waited -ge 120 ]; then
-            echo "Xcode 锁没有 PID 记录，按陈旧锁收回"; rmdir "$XLOCK" 2>/dev/null || true; continue
+        # 建锁到放 PID 只隔一瞬；连续 2 分钟都是空锁，说明持有者在那一瞬里死了
+        if [ -z "$pid" ]; then empty_for=$((empty_for + 30)); else empty_for=0; fi
+        if [ $empty_for -ge 150 ]; then
+            echo "Xcode 锁连续 2 分钟没有 PID 记录，按陈旧锁收回"; rmdir "$XLOCK" 2>/dev/null || true; empty_for=0; continue
         fi
         if [ $waited -ge 3600 ]; then echo "等 Xcode 锁超过 1 小时（持有者 PID ${pid:-?}）：$XLOCK"; return 3; fi
         sleep 30; waited=$((waited + 30))
@@ -140,7 +160,7 @@ need_gm7() { gm7_ok || { echo "GM7 未挂载"; return 3; }; }
 echo "verify.sh：线 $LANE，分支 $BRANCH，commit ${SHA:0:12}，基座 ${MB:0:12}"
 [ $DAEMON = 1 ] && echo "（红龙守护进程在跑：计时类结果只作参考）"
 
-step "check.sh（快检）" "$AGENT/check.sh" --lane "$LANE"
+step "check.sh（快检）" "$AGENT/check.sh" --lane "$LANE" --default-base
 step "lane check（只看已提交）" $PY "$AGENT/lane.py" check --lane "$LANE" --committed
 step "lane check（CI 口径）" $PY "$AGENT/lane.py" check --ci --branch "$BRANCH" --base "$(json_get "m['base_ref']")"
 

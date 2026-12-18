@@ -58,7 +58,11 @@
 
 **PreToolUse hook**（`lane.py guard` / `bash-guard`，按文件所在 worktree 的分支判线；组合命令逐段看，跟随 `cd X &&` 和 `git -C X`，heredoc 正文不当命令）：越线改文件；集成分支上直接改；手改验证证据、审查结果和 Stop 记录（`.git/agent/`）；递归 / 强制 `rm`（临时目录除外）；重写分支合并 red-dragon；直推 `dev0923`；红龙分支 push；`--reset-fails`；`swift build/test` 不带 `--scratch-path`；往守护进程的 scratch 构建 release rdsim。
 
-**CI**（`.github/workflows/agent-lanes.yml`，PR 到 `dev0923` 时跑，不要密钥）：一个 PR 只属于一条线、红龙文件不进 `dev0923`、共用看板分节、pbxproj 登记（Xcode 同步组目录里的文件不用登记，自动跳过）、`.xcstrings`、门禁脚本单测。越线规则取 `dev0923` 上的 `lane.py` / `lanes.json`，`merge-gate.sh` 也一样，PR 改不了审自己的规则。
+**CI**（PR 到 `dev0923` 时跑，不要密钥）：
+- `agent-lanes.yml`，检查名「lanes」：一个 PR 只属于一条线、红龙文件不进 `dev0923`、共用看板分节、pbxproj 登记（Xcode 同步组目录里的文件不用登记，自动跳过）、`.xcstrings`。用 `pull_request_target`，workflow 和检查脚本都取 `dev0923` 上的那份，PR 里的代码只当数据读、不执行，所以 PR 改不了 CI 的判定。引入它的这个 PR 自己不会触发它（`dev0923` 上还没有）。
+- `agent-gate-tests.yml`，检查名「gate-tests」：门禁脚本单测，要执行 PR 里的代码，所以用 `pull_request`，只作参考。
+
+**本地脚本也跑集成分支那份**：`verify.sh`、`review.sh`、`merge-gate.sh` 启动时先从 `origin/dev0923` 取出 `scripts/agent/` 再执行那一份；`merge-gate.sh` 还要求 PR 上有「lanes」且成功，CI 没跑就不合。
 
 **`.xcstrings` 新词条放行**：新游戏词条的 key 写进 `docs/tasks/xcstrings-allow-new-keys.txt`（一行一个，`#` 起注释），本地 `check.sh` 和 CI 都读它，等于 `--allow-new-key`。
 
@@ -66,7 +70,7 @@
 
 ## 6. 需要你在本机或 GitHub 上做的事
 
-1. **给 `dev0923` 设分支保护**（仓库是公开的，免费）：Settings → Branches → `dev0923`：要求 PR、要求检查「lanes」通过、禁止强推。一个人用不用要求代码审查。没设之前 CI 只报不拦，`merge-gate.sh` 仍会在本地再跑一遍 CI 口径的检查。
+1. **给 `dev0923` 设分支保护**（仓库是公开的，免费）：Settings → Branches → `dev0923`：要求 PR、要求检查「lanes」通过、禁止强推。一个人用不用要求代码审查。没设之前 CI 只报不拦，`merge-gate.sh` 仍会在本地再跑一遍 CI 口径的检查。「lanes」要等这套门禁合进 `dev0923` 之后的第一个 PR 才会出现，出现后再把它设成必过。
 2. **修正 auto 模式的信任环境**：`~/.claude/settings.json` 的 `autoMode.environment` 现在写的是「/Users/wadorudi/Desktop，没有远端」，和这个仓库对不上。建议在本仓库跑一次 `/auto-mode-setup`，写进：可信仓库 `ffkiyo7/HSTracker`（公开）、`upstream` 只读；`rewrite/*` `fix/*` `chore/agent-*` 分支可推，`dev0923` 只经 PR；github.com 走本机代理；crates.io 只在用户要求时经 `build-rust.sh fetch`；GM7 语料不可再生。保留 `"$defaults"`。
 3. **sandbox 暂不开**：xcodebuild 要写 `~/Library/Developer`、构建要读写 GM7、github.com 走本机代理，开了大概率要放一串例外；先靠上面的 deny + hook。
 
@@ -81,7 +85,8 @@
 
 - hook 和 deny 只在本机、并且会话从带这些文件的 worktree 启动时生效。红龙分支还没有这套文件（它从不合 `dev0923`），在红龙分支上开的会话目前只有 CI 管不到的「靠自觉」。
 - deny 只看命令文本，`sh -c '…'`、`/usr/bin/git` 这类写法看不穿；hook 能看穿组合命令，但也不是安全边界。
-  Bash 仍然改得动门禁文件（比如 `sed -i`），所以真正的防线是 CI 和 `merge-gate.sh`：它们按 `dev0923` 上的规则判，重写 PR 碰了门禁文件就过不了。
+  Bash 仍然改得动门禁文件（比如 `sed -i`）。本地脚本跑 `dev0923` 那份只防「跑偏」：会话能改的东西（hooks、settings.json、调用的命令）都在它自己手里，本地没有真正的安全边界。
+  真正的边界只有一条：GitHub 分支保护要求「lanes」通过，而「lanes」用的是 `dev0923` 上的 workflow 和脚本；再加上门禁文件的改动（infra 线）只由你合。重写 PR 碰了门禁文件，「lanes」就过不了。
 - Stop hook 每回合最多拦 3 次，放行后代码可能仍是红的；`merge-gate.sh` 只认同一 commit 的全过证据，所以红的进不了 `dev0923`。
 - 证据和审查结果放在 `.git/agent/` 里，不入库；换机器要重跑。
 - 叠在另一个还没合的分支上开工时，越线检查默认从本线基座（`origin/dev0923`）算起，会把下层分支的改动也算进来。

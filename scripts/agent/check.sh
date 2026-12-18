@@ -2,27 +2,30 @@
 # 本线快检：Stop hook 每轮结束自动跑，人也可以手动跑。只跑和本分支改动有关的项，热缓存目标 ≤ 2 分钟。
 # 慢的（scripts/test.sh 全量档、Xcode build/test、swift test）放在 scripts/agent/verify.sh。
 #
-# 用法：scripts/agent/check.sh [--lane <线>]
+# 用法：scripts/agent/check.sh [--lane <线>] [--default-base]
+#   --default-base  不认 git config agentBase（verify.sh 用，和证据的基座一致）
 # 退出码：0 通过；1 有检查没过；3 环境缺失（GM7 没挂、缺 CardDefs.bin 等）——遇到 3 不要绕过，停下说明。
 
 set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "check.sh：不在 git 仓库里" >&2; exit 3; }
 cd "$ROOT"
-AGENT="$ROOT/scripts/agent"
+AGENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # verify.sh 会从集成分支那份调来
 PY="python3 -B"
 
 LANE=""
+BASE_OPT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) LANE="$2"; shift 2 ;;
+        --default-base) BASE_OPT="--default"; shift ;;
         *) echo "check.sh：不认识的参数 $1" >&2; exit 64 ;;
     esac
 done
 [ -n "$LANE" ] || LANE=$($PY "$AGENT/lane.py" which --quiet)
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE" $BASE_OPT)
 MB=$(git merge-base "$BASE" HEAD 2>/dev/null) || { echo "check.sh：找不到基座 $BASE（先 git fetch origin）" >&2; exit 3; }
 CHANGED=$( { git diff --name-only --no-renames "$MB"; git ls-files --others --exclude-standard; } | sort -u)
 

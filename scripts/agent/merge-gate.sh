@@ -24,13 +24,22 @@ PY="python3 -B"
 COMMON=$(cd "$(git rev-parse --git-common-dir)" && pwd)
 
 git fetch --quiet origin dev0923 || { echo "merge-gate：git fetch origin dev0923 失败" >&2; exit 1; }
-# 门禁规则取集成分支上的版本，不用 PR 分支自己的
-AGENT="$COMMON/agent/gate-rules"
-mkdir -p "$AGENT"
-for f in lane.py lanes.json; do
-    git show "origin/dev0923:scripts/agent/$f" > "$AGENT/$f" 2>/dev/null \
-        || { echo "merge-gate：origin/dev0923 上还没有 scripts/agent/$f，门禁没上线前不自合并" >&2; exit 1; }
-done
+# ---- 改用集成分支上的那份门禁脚本跑自己：PR 分支改了 scripts/agent/ 也不影响判定。
+# 这只防「跑偏」，不是安全边界（真正的边界是 CI + 分支保护，见 docs/agent/README.md 第 8 节）。
+if [ "${HSTRACKER_GATE_FROM_BASE:-0}" != 1 ]; then
+    _me=$(basename "${BASH_SOURCE[0]}")
+    _common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd) || exit 64
+    _bsha=$(git rev-parse --verify --quiet 'origin/dev0923^{commit}' || true)
+    _gdir="$_common/agent/gate-rules/$_bsha"
+    if [ -n "$_bsha" ] && [ ! -f "$_gdir/scripts/agent/$_me" ] && git cat-file -e "$_bsha:scripts/agent/$_me" 2>/dev/null; then
+        mkdir -p "$_gdir.part" && git archive "$_bsha" scripts/agent | tar -x -C "$_gdir.part" && mv "$_gdir.part" "$_gdir"
+    fi
+    if [ -n "$_bsha" ] && [ -f "$_gdir/scripts/agent/$_me" ]; then
+        HSTRACKER_GATE_FROM_BASE=1 exec /bin/bash "$_gdir/scripts/agent/$_me" "$@"
+    fi
+    echo "merge-gate：origin/dev0923 上还没有 scripts/agent/$_me，门禁没上线前不自合并" >&2; exit 1
+fi
+AGENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 INFO=$(gh pr view "$PR" --json number,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup,url) \
     || { echo "merge-gate：读不到 PR #$PR" >&2; exit 1; }
@@ -82,7 +91,15 @@ else:
     if rbase != mb:
         probs.append(f"审查的基座 {rbase[:10] or '缺失'} ≠ 当前 merge-base {mb[:10]}：审查没覆盖全部改动，重跑 review.sh")
 
-for c in info.get("statusCheckRollup") or []:
+checks = info.get("statusCheckRollup") or []
+required = m.get("required_ci_checks", ["lanes"])
+for want in required:
+    hit = [c for c in checks if (c.get("name") or c.get("context")) == want]
+    if not hit:
+        probs.append(f"PR 上没有 CI 检查「{want}」的结果：CI 没跑就不合")
+    elif not any((c.get("conclusion") or c.get("state") or "").upper() == "SUCCESS" for c in hit):
+        probs.append(f"CI 检查「{want}」没有成功")
+for c in checks:
     name = c.get("name") or c.get("context") or "?"
     concl = (c.get("conclusion") or c.get("state") or "").upper()
     status = (c.get("status") or "").upper()

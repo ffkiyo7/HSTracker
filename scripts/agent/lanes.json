@@ -82,6 +82,7 @@
       "default_owner_lanes": ["rewrite", "maint", "infra"]
     }
   },
+  "required_ci_checks": ["lanes"],
   "xcode_test_allowed_failures": [
     "OfficialBuildTests.testHostAppIsRecognizedAsOfficial"
   ],
