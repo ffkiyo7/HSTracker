@@ -178,6 +178,41 @@ class CheckCommandTests(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("docs/rewrite/blueprint.md", out)
 
+    def test_doc_exempt_on_integration_branch(self):
+        # 停在 dev0923：docs/ 文档（含用户自己改的受保护文档和 AGENTS.md）放行
+        self.r.write("docs/rewrite/status.md", "# 看板\n- 改了\n")
+        self.r.write("docs/rewrite/blueprint.md", "# 蓝图\n- 用户改的\n")
+        self.r.write("docs/rewrite/stage3/T3-01.md", "# 新任务书\n")
+        self.r.write("AGENTS.md", "# 规则\n")
+        rc, out = self.r.run("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("文档豁免", out)
+        self.assertIn("受保护文档", out)
+        # 看板超行只提醒
+        self.r.write("docs/rewrite/status.md", "# 看板\n" + "- x\n" * 80)
+        rc, out = self.r.run("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("提醒", out)
+        # 非文档、docs/archive/ 照拦
+        self.r.write("docs/archive/old.md", "x\n")
+        rc, out = self.r.run("check")
+        self.assertEqual(rc, 1, out)
+        self.r.close()
+        self.r = Repo()
+        self.r.write("core/a.rs", "fn a2() {}\n")
+        rc, out = self.r.run("check")
+        self.assertEqual(rc, 1, out)
+
+    def test_doc_exempt_only_on_integration_branch(self):
+        ok = lambda branch, f: L.may_edit(M, L.PROTECTED, f, branch)[0]
+        self.assertTrue(ok("dev0923", "docs/rewrite/status.md"))
+        self.assertTrue(ok("dev0923", "AGENTS.md"))
+        self.assertFalse(ok("dev0923", "scripts/agent/lanes.json"))
+        self.assertFalse(ok("dev0923", "docs/archive/x.md"))
+        self.assertFalse(ok("dev0923", "HSTracker/Game.swift"))
+        self.assertFalse(ok("master", "docs/rewrite/status.md"))
+        self.assertFalse(ok("dev", "docs/rewrite/status.md"))
+
     def test_protected_clean(self):
         self.r.branch("rewrite/t3-04")
         self.r.write("core/b.rs", "x\n")

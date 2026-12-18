@@ -73,10 +73,24 @@ def owner_of(m: dict, rel: str) -> str:
     return best
 
 
-def may_edit(m: dict, lane: str, rel: str) -> tuple[bool, str]:
+DOC_EXEMPT_EXCLUDE = ("docs/archive/",)
+
+
+def doc_exempt(m: dict, rel: str) -> bool:
+    """AGENTS.md「文档豁免」：集成分支工作区里直接改的文档放行。
+    `docs/`（`docs/archive/` 除外）和 .md 受保护文档（AGENTS.md 等）都算，用户自己改的受保护文档也不拦；
+    助手只许改其中非受保护的，这条靠规则，脚本只把受保护文档标出来。"""
+    if rel.startswith("docs/") and not rel.startswith(DOC_EXEMPT_EXCLUDE):
+        return True
+    return rel.endswith(".md") and is_protected_doc(m, rel)
+
+
+def may_edit(m: dict, lane: str, rel: str, branch: str | None = None) -> tuple[bool, str]:
     own = owner_of(m, rel)
     if lane == PROTECTED:
-        return False, "集成 / 镜像分支上不直接改文件，开 worktree 分支走 PR"
+        if branch == m["integration_branch"] and doc_exempt(m, rel):
+            return True, ""
+        return False, "集成 / 镜像分支上不直接改文件，开 worktree 分支走 PR（只改 docs/ 文档的走文档豁免）"
     if own == "shared":
         allowed = m["shared_files"][rel]
         if lane in allowed:
@@ -182,16 +196,20 @@ def cmd_check(m, a) -> int:
         if lane == UNASSIGNED:
             lane = touched[0] if len(touched) == 1 and touched[0] != "infra" else ("maint" if not touched else lane)
 
+    exempt_branch = lane == PROTECTED and branch == m["integration_branch"] and not a.ci
     for f in files:
-        ok, why = may_edit(m, lane, f)
+        ok, why = may_edit(m, lane, f, branch)
         if not ok:
             problems.append(why)
 
+    warnings: list[str] = []
     for board, limit in m.get("status_boards", {}).items():
         if board in files:
             n = len(file_at(a.head if committed else None, board).splitlines())
             if n > limit:
-                problems.append(f"{board} 有 {n} 行，超过 {limit} 行上限：只留总进度、下一步、等你定、待你过目、待批偏差，细节挪进任务书或 PR")
+                msg = f"{board} 有 {n} 行，超过 {limit} 行上限：只留总进度、下一步、等你定、待你过目、待批偏差，细节挪进任务书或 PR"
+                # 集成分支上直接改的文档不走 PR / CI，行数只提醒不拦（用户自己改的也不拦）
+                (warnings if exempt_branch else problems).append(msg)
 
     uniq = list(dict.fromkeys(problems))
     desc = f"分支 {branch or 'detached'} → {lane}；{mb[:8]}..{a.head if committed else '工作区'}，{len(files)} 个文件"
@@ -202,8 +220,13 @@ def cmd_check(m, a) -> int:
             print(f"  - {p}")
     else:
         print(f"lane check 通过（{desc}）")
+        if exempt_branch and files:
+            print(f"  文档豁免：{len(files)} 个文档在 {branch} 上直接改，不开 worktree、不提 PR")
+    for w in warnings:
+        print(f"  提醒：{w}")
     if prot:
-        print(f"动了受保护文档（这个 PR 只由用户合，PR 描述要写明为什么改）：{'、'.join(prot)}")
+        who = "助手改之前要先问用户；用户自己改的不受限" if exempt_branch else "这个 PR 只由用户合，PR 描述要写明为什么改"
+        print(f"动了受保护文档（{who}）：{'、'.join(prot)}")
     return 1 if uniq else 0
 
 
