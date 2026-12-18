@@ -1596,7 +1596,11 @@ fn run_single_game(
             ));
         }
     };
-    let oracle_game = match crate::record::parse_oracle_jsonl(&bytes, &mg.slug) {
+    let oracle_game = match crate::record::parse_oracle_jsonl_with_panels(
+        &bytes,
+        &mg.slug,
+        &scope.unexcluded_panels(),
+    ) {
         Ok(g) => g,
         Err(err) => {
             return Ok(crate::report::GameReport::structural_error(

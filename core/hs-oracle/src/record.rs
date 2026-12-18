@@ -419,10 +419,34 @@ pub struct OracleOpponentHandCard {
     pub cost_reduction: i64,
 }
 
+/// 已摘除的阶段 3 投影的值（`--unexclude` / `--stage 3-full` / `PHASE3_UNEXCLUDED`）。
+///
+/// 按 `PHASE2_EXCLUDED` 表内顺序存 `(投影路径, JSON 值)`；未摘除的投影不出现。
+/// 默认口径下为空，Oracle 解析走原来的 `IgnoredAny` 快路径、零额外分配。
+/// 引擎投影里缺某一项即视为「尚未实现」，对账时按 `null` 报 Diff。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Stage3Panels(pub Vec<(&'static str, serde_json::Value)>);
+
+// JSON 值里没有 NaN（serde_json 不产出非有限浮点），`PartialEq` 是自反的。
+impl Eq for Stage3Panels {}
+
+impl Stage3Panels {
+    /// 取某个投影的值。
+    pub fn get(&self, panel: &str) -> Option<&serde_json::Value> {
+        self.0.iter().find(|(p, _)| *p == panel).map(|(_, v)| v)
+    }
+
+    /// 是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// 单个采样点的阶段 2 状态投影。
 ///
-/// 阶段 3 面板（`secrets` / `counters` / `active_effects` / `highlights` / `related_cards`）
-/// 预留于此结构体扩展；当前阶段 2 在反序列化时直接通过 `IgnoredAny` 跳过。
+/// 阶段 3 面板（`secrets` / `counters` / `active_effects` / `highlights` / `related_cards` /
+/// `opponent_tracker.related_cards`）默认在反序列化时通过 `IgnoredAny` 跳过；摘除后的值放在
+/// [`OracleState::stage3`]（见 [`parse_oracle_jsonl_with_panels`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OracleState {
@@ -440,6 +464,9 @@ pub struct OracleState {
     pub player_tracker: OraclePlayerTracker,
     /// 对手记牌器（不含 `related_cards`）。
     pub opponent_tracker: OracleOpponentTracker,
+    /// 已摘除的阶段 3 投影（默认为空；不参与 JSON 序列化）。
+    #[serde(skip)]
+    pub stage3: Stage3Panels,
 }
 
 /// 状态快照的定位元数据。
@@ -634,8 +661,61 @@ fn req<T>(v: Option<T>, kind: &str, field: &str, line_idx: usize) -> Result<T, O
     })
 }
 
-/// 解析整份 Oracle JSONL 字节流（完整阶段 2 typed 反序列化）。
+/// 只取阶段 3 投影的第二遍反序列化载体（其余字段一律忽略）。
+#[derive(Deserialize)]
+struct RawStage3 {
+    #[serde(default)]
+    secrets: Option<serde_json::Value>,
+    #[serde(default)]
+    counters: Option<serde_json::Value>,
+    #[serde(default)]
+    active_effects: Option<serde_json::Value>,
+    #[serde(default)]
+    highlights: Option<serde_json::Value>,
+    #[serde(default)]
+    related_cards: Option<serde_json::Value>,
+    #[serde(default)]
+    opponent_tracker: Option<RawStage3OpponentTracker>,
+}
+
+#[derive(Deserialize)]
+struct RawStage3OpponentTracker {
+    #[serde(default)]
+    related_cards: Option<serde_json::Value>,
+}
+
+impl RawStage3 {
+    fn take(&mut self, panel: &str) -> Option<serde_json::Value> {
+        match panel {
+            "secrets" => self.secrets.take(),
+            "counters" => self.counters.take(),
+            "active_effects" => self.active_effects.take(),
+            "highlights" => self.highlights.take(),
+            "related_cards" => self.related_cards.take(),
+            "opponent_tracker.related_cards" => self
+                .opponent_tracker
+                .as_mut()
+                .and_then(|t| t.related_cards.take()),
+            _ => None,
+        }
+    }
+}
+
+/// 解析整份 Oracle JSONL 字节流（完整阶段 2 typed 反序列化，阶段 3 投影全部跳过）。
 pub fn parse_oracle_jsonl(bytes: &[u8], context: &str) -> Result<OracleGame, OracleError> {
+    parse_oracle_jsonl_with_panels(bytes, context, &[])
+}
+
+/// 同 [`parse_oracle_jsonl`]，另把 `panels` 里列出的阶段 3 投影（已摘除项）留在
+/// [`OracleState::stage3`] 里供对账；`panels` 为空时与 [`parse_oracle_jsonl`] 完全相同。
+///
+/// 已摘除项对状态记录逐条再解析一遍（只取这几个字段），只在摘除口径下付出这份开销。
+/// 某条状态记录缺这一项时记为 `null`。
+pub fn parse_oracle_jsonl_with_panels(
+    bytes: &[u8],
+    context: &str,
+    panels: &[&'static str],
+) -> Result<OracleGame, OracleError> {
     let mut header: Option<OracleHeader> = None;
     let mut records = Vec::new();
     for (idx, raw_line) in bytes.split(|&b| b == b'\n').enumerate() {
@@ -648,7 +728,22 @@ pub fn parse_oracle_jsonl(bytes: &[u8], context: &str) -> Result<OracleGame, Ora
             context: format!("{context}:{line_idx}"),
             source,
         })?;
-        let rec = convert_raw(raw, line_idx)?;
+        let mut rec = convert_raw(raw, line_idx)?;
+        if !panels.is_empty()
+            && let OracleRecord::State { state, .. } = &mut rec
+        {
+            let mut extra: RawStage3 =
+                serde_json::from_slice(line).map_err(|source| OracleError::Json {
+                    context: format!("{context}:{line_idx}"),
+                    source,
+                })?;
+            state.stage3 = Stage3Panels(
+                panels
+                    .iter()
+                    .map(|&p| (p, extra.take(p).unwrap_or(serde_json::Value::Null)))
+                    .collect(),
+            );
+        }
         match rec {
             OracleRecord::Header(h) => {
                 if header.is_some() {
@@ -717,6 +812,7 @@ fn convert_raw(raw: RawRecord, line_idx: usize) -> Result<OracleRecord, OracleEr
                 opponent_hand: req(raw.opponent_hand, k, "opponent_hand", line_idx)?,
                 player_tracker: req(raw.player_tracker, k, "player_tracker", line_idx)?,
                 opponent_tracker: req(raw.opponent_tracker, k, "opponent_tracker", line_idx)?,
+                stage3: Stage3Panels::default(),
             };
             Ok(OracleRecord::State {
                 meta: OracleSampleMeta {
@@ -922,20 +1018,25 @@ mod tests {
         );
     }
 
+    const SAMPLE_JSONL: &str = concat!(
+        r#"{"kind":"header","schema_version":"1.0","slug":"s","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#,
+        "\n",
+        r#"{"kind":"setup","line_no":10,"source_file":"Power.log","segment":0,"turn":0,"step":"INVALID","queued_action_count":99,"secrets":{"active":[1,2]},"counters":{"player":[{"id":"X"}]},"active_effects":{"player":[]},"highlights":[{"source_card_id":"A"}],"related_cards":{"by_entity":[]},"entities":[{"id":1,"card_id":"CS2_231","latest_card_id":"CS2_231","zone":"DECK","zone_pos":0,"controller":1,"original_zone":null,"original_controller":1,"created":false,"was_shuffled_into_deck":false,"was_set_aside_at_setup":false,"hidden":false,"discarded":false,"extra_info":{"kind":"incindius","turn_played":4,"counter":2}}],"opponent_hand":[],"player_tracker":{"mode":"zone_groups","groups":{"deck":[],"hand":[],"played":[]},"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}},"opponent_tracker":{"cards":[],"groups":null,"related_cards":[{"card_id":"IGNORED"}],"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}}}"#,
+        "\n",
+        r#"{"kind":"rewind","segment":0,"play_line_no":20,"rewind_line_no":30}"#,
+        "\n",
+        r#"{"kind":"game_end_summary","line_no":40,"segment":0,"result":"WIN","was_conceded":false,"turns":5}"#,
+        "\n"
+    );
+
     #[test]
     fn parses_all_record_kinds_and_skips_phase3_panels() {
-        let jsonl = concat!(
-            r#"{"kind":"header","schema_version":"1.0","slug":"s","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#,
-            "\n",
-            r#"{"kind":"setup","line_no":10,"source_file":"Power.log","segment":0,"turn":0,"step":"INVALID","queued_action_count":99,"secrets":{"active":[1,2]},"counters":{"player":[{"id":"X"}]},"active_effects":{"player":[]},"highlights":[{"source_card_id":"A"}],"related_cards":{"by_entity":[]},"entities":[{"id":1,"card_id":"CS2_231","latest_card_id":"CS2_231","zone":"DECK","zone_pos":0,"controller":1,"original_zone":null,"original_controller":1,"created":false,"was_shuffled_into_deck":false,"was_set_aside_at_setup":false,"hidden":false,"discarded":false,"extra_info":{"kind":"incindius","turn_played":4,"counter":2}}],"opponent_hand":[],"player_tracker":{"mode":"zone_groups","groups":{"deck":[],"hand":[],"played":[]},"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}},"opponent_tracker":{"cards":[],"groups":null,"related_cards":[{"card_id":"IGNORED"}],"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}}}"#,
-            "\n",
-            r#"{"kind":"rewind","segment":0,"play_line_no":20,"rewind_line_no":30}"#,
-            "\n",
-            r#"{"kind":"game_end_summary","line_no":40,"segment":0,"result":"WIN","was_conceded":false,"turns":5}"#,
-            "\n"
-        );
+        let jsonl = SAMPLE_JSONL;
         let parsed = parse_oracle_jsonl(jsonl.as_bytes(), "test").unwrap();
         assert_eq!(parsed.header.slug, "s");
+        if let OracleRecord::State { state, .. } = &parsed.records[0] {
+            assert!(state.stage3.is_empty(), "默认口径不保留阶段 3 投影");
+        }
         assert_eq!(parsed.records.len(), 3);
         match &parsed.records[0] {
             OracleRecord::State { meta, state } => {
@@ -996,5 +1097,41 @@ mod tests {
             ),
             "opponent_tracker 中除 related_cards 外的未知字段必须被拒绝"
         );
+    }
+
+    #[test]
+    fn keeps_unexcluded_stage3_panels_only() {
+        let base = parse_oracle_jsonl(SAMPLE_JSONL.as_bytes(), "t").unwrap();
+        // 空清单与默认解析逐字段相同。
+        assert_eq!(
+            parse_oracle_jsonl_with_panels(SAMPLE_JSONL.as_bytes(), "t", &[]).unwrap(),
+            base
+        );
+        let kept = parse_oracle_jsonl_with_panels(
+            SAMPLE_JSONL.as_bytes(),
+            "t",
+            &["secrets", "opponent_tracker.related_cards"],
+        )
+        .unwrap();
+        let OracleRecord::State { state, .. } = &kept.records[0] else {
+            panic!("首条应为状态记录");
+        };
+        assert_eq!(
+            state.stage3.get("secrets"),
+            Some(&serde_json::json!({"active": [1, 2]}))
+        );
+        assert_eq!(
+            state.stage3.get("opponent_tracker.related_cards"),
+            Some(&serde_json::json!([{"card_id": "IGNORED"}]))
+        );
+        assert_eq!(state.stage3.get("counters"), None, "没摘除的投影不保留");
+        // 阶段 2 部分不受影响。
+        let OracleRecord::State { state: b, .. } = &base.records[0] else {
+            unreachable!()
+        };
+        let mut stripped = (**state).clone();
+        stripped.stage3 = Stage3Panels::default();
+        assert_eq!(&stripped, &**b);
+        assert_eq!(kept.records[1..], base.records[1..]);
     }
 }

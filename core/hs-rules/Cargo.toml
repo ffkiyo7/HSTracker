@@ -1,0 +1,18 @@
+[package]
+name = "hs-rules"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# 阶段 3 规则层（stage3/README.md 方案 C）：只依赖 hs-model + hs-carddb，零 serde；
+# hs-engine 单向依赖本 crate，本 crate 不得依赖 hs-engine。
+[dependencies]
+hs-carddb.workspace = true
+hs-model.workspace = true
+
+[lib]
+# 没有文档示例；关掉 doctest 省快档时间。
+doctest = false
+
+[lints]
+workspace = true

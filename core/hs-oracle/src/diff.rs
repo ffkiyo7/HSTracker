@@ -191,6 +191,14 @@ pub fn compare_state(
     {
         all_eq = false;
     }
+    let stage3 = scope.unexcluded_panels();
+    if all_eq
+        && stage3
+            .iter()
+            .any(|&p| scope.compares_stage3_panel(p) && oracle.stage3.get(p) != rust.stage3.get(p))
+    {
+        all_eq = false;
+    }
     if all_eq {
         return;
     }
@@ -322,6 +330,16 @@ pub fn compare_state(
         let ov = Value::from(oracle.turn);
         let rv = Value::from(rust.turn);
         diff_values("turn", &ov, &rv, scope, loc, all, out);
+    }
+
+    // 3. 已摘除的阶段 3 投影（排在阶段 2 面板之后）：引擎没投影的项按 `null` 比。
+    for panel in stage3 {
+        if stop(out) || !scope.compares_stage3_panel(panel) {
+            continue;
+        }
+        let ov = oracle.stage3.get(panel).unwrap_or(&Value::Null);
+        let rv = rust.stage3.get(panel).unwrap_or(&Value::Null);
+        diff_values(panel, ov, rv, scope, loc, all, out);
     }
 }
 
@@ -590,5 +608,62 @@ mod tests {
         assert_eq!(rust_only.len(), 2);
         assert_eq!(rust_only[0].oracle_val, "[]");
         assert_eq!(rust_only[1].oracle_val, "\"\"");
+    }
+
+    #[test]
+    fn stage3_panels_enter_the_diff_only_when_unexcluded() {
+        use crate::record::Stage3Panels;
+        use std::collections::BTreeSet;
+
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "block_end",
+            source_file: "Power.log",
+            line_no: 7,
+        };
+        // Oracle 一侧带上摘除后的值；引擎一侧（T3-01）一项都不投影。
+        let o = OracleState {
+            stage3: Stage3Panels(vec![
+                (
+                    "secrets",
+                    serde_json::json!({"active": [], "secret_list": []}),
+                ),
+                (
+                    "counters",
+                    serde_json::json!({"player": [], "opponent": []}),
+                ),
+            ]),
+            ..OracleState::default()
+        };
+        let r = OracleState::default();
+
+        // 默认口径：阶段 3 投影不在对账范围内，零差异。
+        let mut diffs = Vec::new();
+        compare_state(&o, &r, &DiffScope::full_phase2(), loc, true, &mut diffs);
+        assert!(diffs.is_empty(), "默认口径不应比阶段 3 投影：{diffs:?}");
+
+        // --unexclude secrets：只有 secrets 进入对账，引擎缺项按 null 报。
+        let secrets = DiffScope {
+            unexcluded: BTreeSet::from(["secrets".to_owned()]),
+            ..DiffScope::full_phase2()
+        };
+        let mut diffs = Vec::new();
+        compare_state(&o, &r, &secrets, loc, true, &mut diffs);
+        assert_eq!(diffs.len(), 1, "{diffs:?}");
+        assert_eq!(diffs[0].field_path, "secrets");
+        assert_eq!(diffs[0].rust_val, "null");
+
+        // 3-full：全部已摘除投影都比；值相等时不报。
+        let full3 = DiffScope {
+            preset: StagePreset::Stage3Full,
+            ..DiffScope::default()
+        };
+        let mut diffs = Vec::new();
+        compare_state(&o, &r, &full3, loc, true, &mut diffs);
+        let paths: Vec<&str> = diffs.iter().map(|d| d.field_path.as_str()).collect();
+        assert_eq!(paths, vec!["secrets", "counters"]);
+        let mut diffs = Vec::new();
+        compare_state(&o, &o.clone(), &full3, loc, true, &mut diffs);
+        assert!(diffs.is_empty());
     }
 }

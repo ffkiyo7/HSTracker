@@ -202,7 +202,11 @@ pub fn run_continuous_session(
     let mut oracles: Vec<OracleGame> = Vec::with_capacity(manifest_games.len());
     for mg in &manifest_games {
         let bytes = read_verified(&oracle_dir.join(&mg.file), Some(&mg.sha256), false)?;
-        oracles.push(crate::record::parse_oracle_jsonl(&bytes, &mg.slug)?);
+        oracles.push(crate::record::parse_oracle_jsonl_with_panels(
+            &bytes,
+            &mg.slug,
+            &scope.unexcluded_panels(),
+        )?);
     }
     let deviations: Vec<Vec<&'static ApprovedDeviation>> = manifest_games
         .iter()

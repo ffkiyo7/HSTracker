@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use hs_oracle::OracleError;
 use hs_oracle::driver::{EngineKind, RunConfig, run_reconciliation};
 use hs_oracle::manifest::default_oracle_dir;
-use hs_oracle::project::{DiffScope, StagePreset, VALID_SECTIONS};
+use hs_oracle::project::{
+    DiffScope, STAGE3_SECTIONS, StagePreset, VALID_SECTIONS, parse_unexclude,
+};
 use hs_oracle::report::default_summary_path;
 
 fn usage() -> &'static str {
@@ -23,8 +25,12 @@ oracle-diff — Golden Oracle 全量对账工具
 
 选项：
   --engine <hs-engine|echo|null>  指定对账引擎（默认 hs-engine）
-  --stage <2-core|2-entities|2-full>
-                                  指定阶段 2 口径预设（默认 2-full）
+  --stage <2-core|2-entities|2-full|3-full>
+                                  指定口径预设（默认 2-full；3-full = 2-full 再摘除 6 项阶段 3
+                                  投影、只剩 queued_action_count，阶段 3 收尾前必有 Diff，不进门禁）
+  --unexclude <field>             临时摘除一项阶段 3 投影纳入对账（可重复）：secrets、counters、
+                                  active_effects、highlights、related_cards、
+                                  opponent_tracker.related_cards；queued_action_count 不能摘除
   --sections <a,b,c>              进一步收窄到指定面板（逗号分隔）
   --fields <x,y,z>                进一步收窄到指定字段路径（逗号分隔，如 turn,entities.zone）
   --slugs <a,b,c>                 只跑指定的对局 slug（逗号分隔）
@@ -51,6 +57,19 @@ fn parse_csv(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// 阶段 2 面板 + 阶段 3 顶级投影面板（后者只在摘除后才参与比对）。
+fn is_known_section(s: &str) -> bool {
+    VALID_SECTIONS.contains(&s) || STAGE3_SECTIONS.contains(&s)
+}
+
+fn unknown_section(s: &str) -> String {
+    format!(
+        "未知面板：{s}（可选：{}；阶段 3 已摘除时另可选：{}）",
+        VALID_SECTIONS.join(", "),
+        STAGE3_SECTIONS.join(", ")
+    )
+}
+
 enum ParseOutcome {
     Help,
     Run(RunConfig),
@@ -64,6 +83,7 @@ fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
     let mut slugs: Option<Vec<String>> = None;
     let mut all_diffs = false;
     let mut verify_sha256 = true;
+    let mut unexcluded: BTreeSet<String> = BTreeSet::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -87,8 +107,12 @@ fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
             "--stage" => {
                 let v = next_val("--stage", &mut i)?;
                 preset = StagePreset::parse(&v).ok_or_else(|| {
-                    format!("未知 --stage 值：{v}（可选：2-core、2-entities、2-full）")
+                    format!("未知 --stage 值：{v}（可选：2-core、2-entities、2-full、3-full）")
                 })?;
+            }
+            "--unexclude" => {
+                let v = next_val("--unexclude", &mut i)?;
+                unexcluded.insert(parse_unexclude(&v)?.to_owned());
             }
             "--sections" => {
                 let v = next_val("--sections", &mut i)?;
@@ -97,11 +121,8 @@ fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
                     return Err("--sections 不能为空".to_owned());
                 }
                 for s in &list {
-                    if !VALID_SECTIONS.contains(&s.as_str()) {
-                        return Err(format!(
-                            "未知面板：{s}（可选：{}）",
-                            VALID_SECTIONS.join(", ")
-                        ));
+                    if !is_known_section(s) {
+                        return Err(unknown_section(s));
                     }
                 }
                 sections = Some(list.into_iter().collect());
@@ -129,8 +150,10 @@ fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
                     })?;
                 } else if let Some(v) = other.strip_prefix("--stage=") {
                     preset = StagePreset::parse(v).ok_or_else(|| {
-                        format!("未知 --stage 值：{v}（可选：2-core、2-entities、2-full）")
+                        format!("未知 --stage 值：{v}（可选：2-core、2-entities、2-full、3-full）")
                     })?;
+                } else if let Some(v) = other.strip_prefix("--unexclude=") {
+                    unexcluded.insert(parse_unexclude(v)?.to_owned());
                 } else if let Some(v) = other.strip_prefix("--sections=") {
                     let list = parse_csv(v);
                     if list.is_empty() {
@@ -172,6 +195,7 @@ fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
             preset,
             sections,
             fields,
+            unexcluded,
         },
         slugs,
         source_type_filter: None,
@@ -240,6 +264,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hs_oracle::project::stage3_panels;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -287,7 +312,7 @@ mod tests {
     #[test]
     fn rejects_unknown_flag_or_engine() {
         assert!(parse_args(&args(&["--engine", "bogus"])).is_err());
-        assert!(parse_args(&args(&["--stage", "3-full"])).is_err());
+        assert!(parse_args(&args(&["--stage", "4-full"])).is_err());
         assert!(parse_args(&args(&["--sections", "nope"])).is_err());
         assert!(parse_args(&args(&["--bogus"])).is_err());
     }
@@ -313,5 +338,52 @@ mod tests {
             }),
             1
         );
+    }
+
+    #[test]
+    fn stage3_switches() {
+        // 默认口径不摘除任何投影。
+        let ParseOutcome::Run(cfg) = parse_args(&args(&[])).unwrap() else {
+            panic!("expected Run");
+        };
+        assert!(cfg.scope.unexcluded.is_empty());
+        assert!(cfg.scope.unexcluded_panels().is_empty());
+
+        // --unexclude 可重复、两种写法都认。
+        let ParseOutcome::Run(cfg) = parse_args(&args(&[
+            "--unexclude",
+            "secrets",
+            "--unexclude=opponent_tracker.related_cards",
+        ]))
+        .unwrap() else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            cfg.scope.unexcluded_panels(),
+            vec!["secrets", "opponent_tracker.related_cards"]
+        );
+        assert!(!cfg.scope.is_full_phase2());
+
+        // queued_action_count 与未知名拒绝。
+        let err = parse_args(&args(&["--unexclude", "queued_action_count"]))
+            .err()
+            .expect("queued_action_count 必须拒绝");
+        assert!(err.contains("永久排除"), "{err}");
+        assert!(parse_args(&args(&["--unexclude", "entities"])).is_err());
+        assert!(parse_args(&args(&["--unexclude"])).is_err());
+
+        // 3-full：6 项全部摘除。
+        let ParseOutcome::Run(cfg) = parse_args(&args(&["--stage", "3-full"])).unwrap() else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.scope.preset, StagePreset::Stage3Full);
+        assert_eq!(
+            cfg.scope.unexcluded_panels(),
+            stage3_panels().collect::<Vec<_>>()
+        );
+        assert_eq!(cfg.scope.excluded_panels(), vec!["queued_action_count"]);
+
+        // 阶段 3 顶级面板可作 --sections 收窄。
+        assert!(parse_args(&args(&["--stage", "3-full", "--sections", "secrets"])).is_ok());
     }
 }
