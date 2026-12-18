@@ -193,7 +193,8 @@ class SecretTests: HSTrackerTests {
             waitExpectation.fulfill()
         }
 
-        waitForExpectations(timeout: duration + 2)
+        // The main queue can be backed up under a full test run; this only bounds a hang.
+        waitForExpectations(timeout: duration + 30)
     }
 
     func testSingleSecret_HeroToHero_PlayerAttack() {

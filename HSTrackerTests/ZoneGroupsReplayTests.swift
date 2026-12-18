@@ -13,6 +13,18 @@ import XCTest
 
 @testable import HSTracker
 
+/// Spins the run loop until everything already on the main queue has run, so a
+/// previous test's leftover refreshes don't delay this one's `set(activeDeck:)`.
+func drainMainQueue(timeout: TimeInterval = 30) {
+    var reached = false
+    DispatchQueue.main.async { reached = true }
+    let deadline = Date().addingTimeInterval(timeout)
+    while !reached && Date() < deadline {
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    XCTAssertTrue(reached, "the main queue did not drain within \(Int(timeout)) s")
+}
+
 class ZoneGroupsReplayTests: HSTrackerTests {
 
     /// The deck of the replayed game, as far as it was revealed over the whole
@@ -59,6 +71,7 @@ class ZoneGroupsReplayTests: HSTrackerTests {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
         XCTAssertNotNil(AppDelegate.instance().coreManager, "the test host app never finished launching")
+        drainMainQueue()
 
         game = Game(hearthstoneRunState: HearthstoneRunState(isRunning: false, isActive: false))
         parser = PowerGameStateParser(with: game)
@@ -71,6 +84,7 @@ class ZoneGroupsReplayTests: HSTrackerTests {
     }
 
     override func tearDown() {
+        drainMainQueue()
         Settings.showPlayerGet = savedShowPlayerGet
         Settings.activeDeck = savedActiveDeck
         super.tearDown()
@@ -87,7 +101,7 @@ class ZoneGroupsReplayTests: HSTrackerTests {
         }
         game.set(activeDeck: deck, autoDetected: false)
         // `set(activeDeck:)` publishes `currentDeck` from the main queue.
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(30)
         while game.currentDeck == nil && Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
@@ -351,6 +365,7 @@ class ZoneGroupsT10ReplayTests: HSTrackerTests {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
         XCTAssertNotNil(AppDelegate.instance().coreManager, "the test host app never finished launching")
+        drainMainQueue()
 
         game = Game(hearthstoneRunState: HearthstoneRunState(isRunning: false, isActive: false))
         parser = PowerGameStateParser(with: game)
@@ -363,6 +378,7 @@ class ZoneGroupsT10ReplayTests: HSTrackerTests {
     }
 
     override func tearDown() {
+        drainMainQueue()
         Settings.showPlayerGet = savedShowPlayerGet
         Settings.activeDeck = savedActiveDeck
         super.tearDown()
@@ -378,7 +394,7 @@ class ZoneGroupsT10ReplayTests: HSTrackerTests {
             deck.cards.append(RealmCard(id: id, count: count))
         }
         game.set(activeDeck: deck, autoDetected: false)
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(30)
         while game.currentDeck == nil && Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
@@ -663,6 +679,7 @@ class ZoneGroupsT11ReplayTests: HSTrackerTests {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
         XCTAssertNotNil(AppDelegate.instance().coreManager, "the test host app never finished launching")
+        drainMainQueue()
 
         game = Game(hearthstoneRunState: HearthstoneRunState(isRunning: false, isActive: false))
         parser = PowerGameStateParser(with: game)
@@ -675,6 +692,7 @@ class ZoneGroupsT11ReplayTests: HSTrackerTests {
     }
 
     override func tearDown() {
+        drainMainQueue()
         Settings.showPlayerGet = savedShowPlayerGet
         Settings.activeDeck = savedActiveDeck
         super.tearDown()
@@ -690,7 +708,7 @@ class ZoneGroupsT11ReplayTests: HSTrackerTests {
             deck.cards.append(RealmCard(id: id, count: count))
         }
         game.set(activeDeck: deck, autoDetected: false)
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(30)
         while game.currentDeck == nil && Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
