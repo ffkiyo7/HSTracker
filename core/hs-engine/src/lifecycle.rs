@@ -51,6 +51,8 @@ pub(crate) fn reset(st: &mut GameState) {
         pending_choice: st.hooks.pending_choice.take(),
         ..CardHookState::default()
     };
+    // 阶段 3 规则状态属单局（T3-01 时为空）；逐项对齐旧版 `Game.reset()` 留给各批。
+    st.rules = hs_rules::RulesState::default();
 }
 
 /// `Game.inMenu()`。

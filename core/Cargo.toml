@@ -5,6 +5,7 @@ members = [
     "hs-carddb",
     "hs-model",
     "hs-log",
+    "hs-rules",
     "hs-engine",
     "hs-proto",
     "hs-io",
@@ -24,6 +25,8 @@ hs-carddb-data = { path = "hs-carddb-data" }
 hs-carddb = { path = "hs-carddb" }
 hs-model = { path = "hs-model" }
 hs-log = { path = "hs-log" }
+# 阶段 3 规则层（T3-01 骨架；只依赖 hs-model + hs-carddb，被 hs-engine 单向依赖）。
+hs-rules = { path = "hs-rules" }
 hs-engine = { path = "hs-engine" }
 hs-proto = { path = "hs-proto" }
 hs-oracle = { path = "hs-oracle" }

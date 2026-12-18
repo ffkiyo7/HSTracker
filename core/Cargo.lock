@@ -26,6 +26,7 @@ dependencies = [
  "hs-carddb",
  "hs-log",
  "hs-model",
+ "hs-rules",
 ]
 
 [[package]]
@@ -78,6 +79,14 @@ dependencies = [
  "hs-carddb",
  "hs-engine",
  "hs-log",
+ "hs-model",
+]
+
+[[package]]
+name = "hs-rules"
+version = "0.1.0"
+dependencies = [
+ "hs-carddb",
  "hs-model",
 ]
 

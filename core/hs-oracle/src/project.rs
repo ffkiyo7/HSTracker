@@ -31,6 +31,46 @@ pub const PHASE2_EXCLUDED: &[(&str, &str)] = &[
     ),
 ];
 
+/// 永久排除、任何口径都不摘除的投影（旧 Swift 实现细节，新引擎无对应物）。
+pub const PERMANENTLY_EXCLUDED: &str = "queued_action_count";
+
+/// 阶段 3 已摘除的投影（`docs/rewrite/stage3/T3-01.md` §1.5）：后续任务把字段加进来即视为摘除，
+/// 默认口径（`2-full`）随之把它纳入对账。T3-01 时为空。
+pub const PHASE3_UNEXCLUDED: &[&str] = &[];
+
+/// 阶段 3 可摘除的投影：`PHASE2_EXCLUDED` 去掉 [`PERMANENTLY_EXCLUDED`]，保持表内顺序。
+pub fn stage3_panels() -> impl Iterator<Item = &'static str> {
+    PHASE2_EXCLUDED
+        .iter()
+        .map(|&(p, _)| p)
+        .filter(|&p| p != PERMANENTLY_EXCLUDED)
+}
+
+/// 校验 `--unexclude` 的取值：只认 [`stage3_panels`] 里的 6 项，`queued_action_count` 拒绝。
+pub fn parse_unexclude(name: &str) -> Result<&'static str, String> {
+    let name = name.trim();
+    if name == PERMANENTLY_EXCLUDED {
+        return Err(format!(
+            "{PERMANENTLY_EXCLUDED} 是永久排除项（旧 Swift 实现细节，新引擎无对应物），不能摘除"
+        ));
+    }
+    stage3_panels().find(|&p| p == name).ok_or_else(|| {
+        format!(
+            "未知 --unexclude 值：{name}（可选：{}）",
+            stage3_panels().collect::<Vec<_>>().join("、")
+        )
+    })
+}
+
+/// 阶段 3 新增的顶级面板名（`opponent_tracker.related_cards` 归 `opponent_tracker` 面板）。
+pub const STAGE3_SECTIONS: &[&str] = &[
+    "secrets",
+    "counters",
+    "active_effects",
+    "highlights",
+    "related_cards",
+];
+
 /// 阶段 2 对账口径预设（`docs/rewrite/stage2/T2-04.md` §3.6）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StagePreset {
@@ -38,9 +78,12 @@ pub enum StagePreset {
     Stage2Core,
     /// T2-06：`header` / `segment` / `turn` / `step` / `entities`（全 14 字段）/ `opponent_hand` / `game_end_summary` / `rewind`。
     Stage2Entities,
-    /// T2-07 起（阶段 2 退出口径）：README §4.1 全部面板减 §4.2 投影清单。
+    /// T2-07 起（阶段 2 退出口径）：README §4.1 全部面板减 §4.2 投影清单（再减阶段 3 已摘除项）。
     #[default]
     Stage2Full,
+    /// 阶段 3 全摘口径（T3-01）：`2-full` 再把 6 项可摘除投影全部摘除，只剩 `queued_action_count`。
+    /// 阶段 3 收尾前必然有 Diff，不进 `scripts/test.sh`、不进门禁。
+    Stage3Full,
 }
 
 impl StagePreset {
@@ -50,6 +93,7 @@ impl StagePreset {
             Self::Stage2Core => "2-core",
             Self::Stage2Entities => "2-entities",
             Self::Stage2Full => "2-full",
+            Self::Stage3Full => "3-full",
         }
     }
 
@@ -59,6 +103,7 @@ impl StagePreset {
             "2-core" => Some(Self::Stage2Core),
             "2-entities" => Some(Self::Stage2Entities),
             "2-full" => Some(Self::Stage2Full),
+            "3-full" => Some(Self::Stage3Full),
             _ => None,
         }
     }
@@ -125,6 +170,8 @@ pub struct DiffScope {
     pub sections: Option<BTreeSet<String>>,
     /// 可选字段路径过滤（在 preset / sections 基础上进一步收窄，如 `turn`、`entities.zone`）。
     pub fields: Option<BTreeSet<String>>,
+    /// `--unexclude` 临时摘除的投影（只认 [`stage3_panels`] 里的项，见 [`parse_unexclude`]）。
+    pub unexcluded: BTreeSet<String>,
 }
 
 impl DiffScope {
@@ -134,12 +181,53 @@ impl DiffScope {
             preset: StagePreset::Stage2Full,
             sections: None,
             fields: None,
+            unexcluded: BTreeSet::new(),
         }
     }
 
     /// 是否完整阶段 2 退出口径；返回 `false` 时报告必须醒目标注「非完整口径」。
     pub fn is_full_phase2(&self) -> bool {
-        self.preset == StagePreset::Stage2Full && self.sections.is_none() && self.fields.is_none()
+        self.preset == StagePreset::Stage2Full
+            && self.sections.is_none()
+            && self.fields.is_none()
+            && self.unexcluded.is_empty()
+    }
+
+    /// 本口径下摘除（纳入对账）的阶段 3 投影：[`PHASE3_UNEXCLUDED`] ∪ `--unexclude`；`3-full` 为全部 6 项。
+    /// 按 `PHASE2_EXCLUDED` 表内顺序返回。
+    pub fn unexcluded_panels(&self) -> Vec<&'static str> {
+        stage3_panels()
+            .filter(|p| {
+                self.preset == StagePreset::Stage3Full
+                    || PHASE3_UNEXCLUDED.contains(p)
+                    || self.unexcluded.contains(*p)
+            })
+            .collect()
+    }
+
+    /// 本口径下仍排除的投影 = `PHASE2_EXCLUDED` − [`DiffScope::unexcluded_panels`]（`queued_action_count` 恒在）。
+    pub fn excluded_panels(&self) -> Vec<&'static str> {
+        let un = self.unexcluded_panels();
+        PHASE2_EXCLUDED
+            .iter()
+            .map(|&(p, _)| p)
+            .filter(|p| !un.contains(p))
+            .collect()
+    }
+
+    /// 某个已摘除的阶段 3 投影在当前 `--sections` / `--fields` 收窄下是否参与比对。
+    pub fn compares_stage3_panel(&self, panel: &str) -> bool {
+        let section = panel.split('.').next().unwrap_or(panel);
+        if section == "opponent_tracker" {
+            if !self.includes_section("opponent_tracker") {
+                return false;
+            }
+        } else if let Some(secs) = &self.sections
+            && !secs.contains(section)
+        {
+            return false;
+        }
+        self.matches_field_path(panel)
     }
 
     /// 当前口径下某个面板是否在比对范围内。
@@ -160,7 +248,7 @@ impl DiffScope {
                     | "game_end_summary"
                     | "rewind"
             ),
-            StagePreset::Stage2Full => VALID_SECTIONS.contains(&section),
+            StagePreset::Stage2Full | StagePreset::Stage3Full => VALID_SECTIONS.contains(&section),
         };
         if !in_preset {
             return false;
@@ -211,6 +299,10 @@ impl DiffScope {
         if let Some(fields) = &self.fields {
             let list: Vec<&str> = fields.iter().map(String::as_str).collect();
             s.push_str(&format!(", fields={}", list.join(",")));
+        }
+        if !self.unexcluded.is_empty() {
+            let list: Vec<&str> = self.unexcluded.iter().map(String::as_str).collect();
+            s.push_str(&format!(", unexclude={}", list.join(",")));
         }
         s
     }
@@ -891,8 +983,7 @@ mod tests {
 
         let core = DiffScope {
             preset: StagePreset::Stage2Core,
-            sections: None,
-            fields: None,
+            ..DiffScope::default()
         };
         assert!(!core.is_full_phase2());
         assert!(core.entity_core_only());
@@ -904,8 +995,7 @@ mod tests {
 
         let entities = DiffScope {
             preset: StagePreset::Stage2Entities,
-            sections: None,
-            fields: None,
+            ..DiffScope::default()
         };
         assert!(entities.includes_section("header"));
         assert!(entities.includes_section("opponent_hand"));
@@ -913,13 +1003,75 @@ mod tests {
 
         let narrowed = DiffScope {
             preset: StagePreset::Stage2Full,
-            sections: None,
             fields: Some(BTreeSet::from(["entities.zone".to_owned()])),
+            ..DiffScope::default()
         };
         assert!(!narrowed.is_full_phase2());
         assert!(narrowed.includes_section("entities"));
         assert!(!narrowed.includes_section("turn"));
         assert!(narrowed.matches_field_path("entities[5].zone"));
         assert!(!narrowed.matches_field_path("entities[5].zone_pos"));
+    }
+
+    #[test]
+    fn stage3_unexclude_switches() {
+        // T3-01：阶段 3 尚未摘除任何投影，默认口径排除表与 PHASE2_EXCLUDED 完全一致。
+        assert!(PHASE3_UNEXCLUDED.is_empty());
+        let default = DiffScope::full_phase2();
+        assert!(default.unexcluded_panels().is_empty());
+        assert_eq!(
+            default.excluded_panels(),
+            PHASE2_EXCLUDED.iter().map(|&(p, _)| p).collect::<Vec<_>>()
+        );
+        assert_eq!(default.describe(), "stage=2-full");
+
+        // 6 项可摘除，queued_action_count 拒绝，未知名拒绝。
+        assert_eq!(stage3_panels().count(), 6);
+        assert_eq!(parse_unexclude("secrets"), Ok("secrets"));
+        assert_eq!(
+            parse_unexclude("opponent_tracker.related_cards"),
+            Ok("opponent_tracker.related_cards")
+        );
+        assert!(parse_unexclude("queued_action_count").is_err());
+        assert!(parse_unexclude("entities").is_err());
+
+        let secrets = DiffScope {
+            unexcluded: BTreeSet::from(["secrets".to_owned()]),
+            ..DiffScope::full_phase2()
+        };
+        assert!(!secrets.is_full_phase2());
+        assert_eq!(secrets.unexcluded_panels(), vec!["secrets"]);
+        assert!(!secrets.excluded_panels().contains(&"secrets"));
+        assert!(secrets.excluded_panels().contains(&"queued_action_count"));
+        assert!(secrets.compares_stage3_panel("secrets"));
+        assert_eq!(secrets.describe(), "stage=2-full, unexclude=secrets");
+
+        let full3 = DiffScope {
+            preset: StagePreset::Stage3Full,
+            ..DiffScope::default()
+        };
+        assert!(!full3.is_full_phase2());
+        assert_eq!(full3.excluded_panels(), vec![PERMANENTLY_EXCLUDED]);
+        assert_eq!(full3.unexcluded_panels().len(), 6);
+        assert!(full3.includes_section("player_tracker"));
+        assert_eq!(StagePreset::parse("3-full"), Some(StagePreset::Stage3Full));
+        assert_eq!(full3.describe(), "stage=3-full");
+
+        // 收窄过滤同样作用于阶段 3 面板。
+        let narrowed = DiffScope {
+            preset: StagePreset::Stage3Full,
+            fields: Some(BTreeSet::from(["entities.zone".to_owned()])),
+            ..DiffScope::default()
+        };
+        assert!(!narrowed.compares_stage3_panel("secrets"));
+        assert!(!narrowed.compares_stage3_panel("opponent_tracker.related_cards"));
+        let only_counters = DiffScope {
+            preset: StagePreset::Stage3Full,
+            sections: Some(BTreeSet::from(["counters".to_owned()])),
+            ..DiffScope::default()
+        };
+        assert!(only_counters.compares_stage3_panel("counters"));
+        assert!(!only_counters.compares_stage3_panel("secrets"));
+        assert!(!only_counters.compares_stage3_panel("opponent_tracker.related_cards"));
     }
 }

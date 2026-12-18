@@ -290,6 +290,9 @@ impl OracleView for EngineAdapter {
             opponent_hand: project_opponent_hand(st),
             player_tracker: project_player_tracker(st),
             opponent_tracker: project_opponent_tracker(st),
+            // 阶段 3 投影由 `hs-rules`（`st.rules`）提供；T3-01 时规则状态为空、一项都不投影，
+            // 摘除口径下按「尚未实现」报 Diff。
+            stage3: crate::record::Stage3Panels::default(),
         })
     }
 

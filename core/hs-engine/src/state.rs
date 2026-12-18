@@ -319,6 +319,9 @@ pub struct GameState {
     pub settings: TrackerSettings,
     /// 会话态。
     pub session: SessionState,
+    /// 阶段 3 规则状态（`hs-rules`，方案 C：作为 `GameState` 字段随 PLAY 检查点一起克隆）。
+    /// T3-01 时为空，不参与任何引擎输出。
+    pub rules: hs_rules::RulesState,
     /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）；上一局已结束时的 `CREATE_GAME`
     /// 重新从 1 数。
     pub create_game_count: u32,
@@ -364,6 +367,7 @@ impl Default for GameState {
             known_opponent_deck: None,
             settings: TrackerSettings::default(),
             session: SessionState::Idle,
+            rules: hs_rules::RulesState::default(),
             create_game_count: 0,
             rewind_requested: false,
             game_complete_signal: false,
@@ -554,5 +558,6 @@ impl GameState {
             + self.turn_queue.capacity() * size_of::<PlayerTurn>()
             + (self.deferred_checks.capacity() + self.postponed_checks.capacity())
                 * size_of::<DeferredCheck>()
+            + self.rules.heap_bytes()
     }
 }

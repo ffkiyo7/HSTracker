@@ -72,3 +72,24 @@ impl CheckpointRing {
                 .sum::<usize>()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 方案 C：规则状态是 `GameState` 的字段，压环 / 弹回时随整份状态一起克隆。
+    #[test]
+    fn checkpoint_carries_rules_state() {
+        let state = GameState::default();
+        let mut ring = CheckpointRing::default();
+        ring.push(PlayCheckpoint {
+            segment: 0,
+            play_line_no: 1,
+            play_time: LogTime::default(),
+            state: state.clone(),
+        });
+        let cp = ring.pop_latest().expect("刚压入的检查点");
+        assert_eq!(cp.state.rules, state.rules);
+        assert_eq!(cp.state.rules.heap_bytes(), 0);
+    }
+}
