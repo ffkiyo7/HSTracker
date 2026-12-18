@@ -234,7 +234,7 @@
 
 ## 待你过目
 （Claude 按「重写的放权」第 ① 条自定的事项：选了什么、为什么、怎么改回。你看过后挪进「已拍板」或打回。）
-- 合并门禁里「Xcode `test` 通过」的口径（12-17）：`dev0923`（`f3032fb4`）全套 577 项基线稳定只挂 `OfficialBuildTests.testHostAppIsRecognizedAsOfficial`（本机自签名，预期内）；`ZoneGroupsReplayTests.testACardCreatedIntoTheHandShowsUp` 全套满负载时偶发超时（等卡组发布限 5 秒），单独重跑 9 项全过。所以口径定为：除 `OfficialBuildTests` 外无失败，偶发项单独重跑通过即可。改回：把这两项也算失败，即要求全套 0 失败。
+- 合并门禁里「Xcode `test` 通过」的口径（12-17 定，12-18 收紧）：全套 577 项除 `OfficialBuildTests.testHostAppIsRecognizedAsOfficial`（本机自签名，预期内）外 **0 失败**，不再有「偶发项单独重跑」的特例。12-18 的 PR #28 修掉了偶发项：根因是前一个测试类在主队列留下积压（实测首个 `setUp` 等了 8.4 秒，超过等卡组的 5 秒上限）。ZoneGroups 3 个回放类在 `setUp` / `tearDown` 排空主队列，等卡组上限放宽到 30 秒；`SecretTests.testSingleSecret_OneMinionDied` 同因超时，等待上限也放宽到 30 秒。全套连跑 2 次都只挂 `OfficialBuildTests`。改回：把 `OfficialBuildTests` 也算失败，即要求全套 0 失败（要先解决签名）。
 - T2-08 类型放置（12-18）：`OpponentHandCard` 从 `hs-engine/src/views/opponent_hand.rs` 搬到 `hs-model/src/panels.rs`（引擎原路径重导出）；新增纯数据 `hs_model::SessionView` 与 `hs_engine::views::session()`，引擎内部的 `SessionState` 不动（blueprint §3.1 把它定为解析器机件）。理由：`hs-proto` 只能依赖 `hs-model` + `hs-carddb`（T2-01 依赖图），同 12-12 方案 C 的「数据下沉、机件留引擎」。`GameState → SnapshotPanels` 的组装胶水（四行 `views::* → into()`）不放 `hs-proto`，阶段 4 进 `hs-app`。改回：给 `hs-proto` 加 `hs-engine` 依赖、在里面直接转换（要改依赖图）。
 - T2-08 面板字段取舍（12-18）：
   - 有数据源的 4 个面板照搬阶段 2 视图：`playerTracker` / `opponentTracker`（行字段全带，外加后端算好的卡名后缀 `suffix`，前端不做规则）、`opponentHand`（8 个字段）、`sessionState`（`Idle` / `InQueue{排队阶段原文, 是否选了卡组}` / `InGame{场景, GameType, FormatType}`）。卡只传 `CardIdx`，中英文名走冷查询 `CardInfo`；占位牌（`CREATED_BY_…`）与卡库里没有的 id（如 `PET_15_4`）也能传。
