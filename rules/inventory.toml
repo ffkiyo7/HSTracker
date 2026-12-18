@@ -69,7 +69,7 @@ card_ids = ["ETC_428"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -432,7 +432,7 @@ card_ids = ["GDB_468"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -469,7 +469,7 @@ card_ids = ["MAW_012", "MAW_012t"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -659,7 +659,7 @@ card_ids = ["EDR_892"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -849,7 +849,7 @@ card_ids = ["EDR_891"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1246,7 +1246,7 @@ card_ids = ["ICC_835"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1292,7 +1292,7 @@ card_ids = ["VAC_948"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["opponent_tracker.related_cards", "related_cards"]
-reason = "己方墓地随从按属性筛（$0.mechanics.contains('Taunt') == true）；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛（$0.mechanics.contains('Taunt') == true）；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1662,7 +1662,7 @@ card_ids = ["RLK_652"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1699,7 +1699,7 @@ card_ids = ["GIL_571"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1772,7 +1772,7 @@ card_ids = ["SCH_514"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1782,7 +1782,7 @@ card_ids = ["YOP_009"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -1792,7 +1792,7 @@ card_ids = ["ICC_825"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2000,7 +2000,7 @@ card_ids = ["MAW_011"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2127,7 +2127,7 @@ card_ids = ["DMF_084"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2236,7 +2236,7 @@ card_ids = ["DAL_377"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2354,7 +2354,7 @@ card_ids = ["AV_333"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2490,7 +2490,7 @@ card_ids = ["ETC_208"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["opponent_tracker.related_cards", "related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -2797,7 +2797,7 @@ card_ids = ["TIME_852t3"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -3941,7 +3941,7 @@ card_ids = ["BE_017t5"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4023,7 +4023,7 @@ card_ids = ["ULD_727"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4222,7 +4222,7 @@ card_ids = ["TRL_537"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4322,7 +4322,7 @@ card_ids = ["TLC_106"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4755,7 +4755,7 @@ card_ids = ["WW_421"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4954,7 +4954,7 @@ card_ids = ["BE_017"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4964,7 +4964,7 @@ card_ids = ["DMF_002"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -4974,7 +4974,7 @@ card_ids = ["OG_133"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -5563,7 +5563,7 @@ card_ids = ["ICC_098"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -5718,7 +5718,7 @@ card_ids = ["SCH_162"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -5944,7 +5944,7 @@ card_ids = ["LOE_026"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -6450,7 +6450,7 @@ card_ids = ["TTN_857"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛（$0.isClass(cardClass: player.currentClass ?? .invalid) && $0.attack >…）；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛（$0.isClass(cardClass: player.currentClass ?? .invalid) && $0.attack >…）；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -6460,7 +6460,7 @@ card_ids = ["TTN_855t", "TTN_855"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛（$0.isClass(cardClass: player.currentClass ?? .invalid)）；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛（$0.isClass(cardClass: player.currentClass ?? .invalid)）；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7316,7 +7316,7 @@ card_ids = ["DED_512"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7326,7 +7326,7 @@ card_ids = ["RLK_812"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7363,7 +7363,7 @@ card_ids = ["RLK_813"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7392,7 +7392,7 @@ card_ids = ["DAL_721", "CORE_DAL_721"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7456,7 +7456,7 @@ card_ids = ["LOOT_507t"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7502,7 +7502,7 @@ card_ids = ["ICC_213"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7557,7 +7557,7 @@ card_ids = ["LOOT_507t2"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7585,7 +7585,7 @@ card_ids = ["LOOT_507"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7595,7 +7595,7 @@ card_ids = ["CORE_LOOT_507"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7614,7 +7614,7 @@ card_ids = ["DAL_724"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7651,7 +7651,7 @@ card_ids = ["KAR_204"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7661,7 +7661,7 @@ card_ids = ["WON_057"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7689,7 +7689,7 @@ card_ids = ["ULD_268"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7717,7 +7717,7 @@ card_ids = ["TOY_383"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7755,7 +7755,7 @@ card_ids = ["BRM_017"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7765,7 +7765,7 @@ card_ids = ["TLC_818"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7929,7 +7929,7 @@ card_ids = ["LOOT_187"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7939,7 +7939,7 @@ card_ids = ["JAIL_940"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7958,7 +7958,7 @@ card_ids = ["AV_207"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -7977,7 +7977,7 @@ card_ids = []
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = []
-reason = "抽象基类，不注册；己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "抽象基类，不注册；己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -8095,7 +8095,7 @@ card_ids = ["SW_310"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -9158,7 +9158,7 @@ card_ids = ["EDR_238"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -9618,7 +9618,7 @@ card_ids = ["ICC_831"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -9827,7 +9827,7 @@ card_ids = ["MAW_002"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -9837,7 +9837,7 @@ card_ids = ["REV_835", "REV_835t", "CORE_REV_835"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -9847,7 +9847,7 @@ card_ids = ["RLK_531"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -10011,7 +10011,7 @@ card_ids = ["AV_317"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -10282,7 +10282,7 @@ card_ids = ["TOY_607"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["opponent_tracker.related_cards", "related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -10373,7 +10373,7 @@ card_ids = ["BAR_334"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["opponent_tracker.related_cards", "related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
@@ -10464,7 +10464,7 @@ card_ids = ["EDR_455"]
 layer = "L2"
 protocols = ["ICard", "ICardWithRelatedCards"]
 fields = ["opponent_tracker.related_cards", "related_cards"]
-reason = "己方墓地随从按属性筛；拿不准：墓地若算对局历史则升 L3"
+reason = "己方死亡随从列表按属性筛；数据源是 dead_minions（随从从场上进墓地时追加的列表，非墓地区域），hs-model 已有，归 L2"
 uncertain = true
 
 [[rule]]
