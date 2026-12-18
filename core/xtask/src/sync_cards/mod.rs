@@ -6,6 +6,8 @@
 //! - `CardDefs.xml` 先找 GM7 `hstracker-corpus/carddefs/<build>/`，找不到再回退查本仓库或主仓库
 //!   根目录（`git --git-common-dir` 的上级）的 `downloaded-frameworks/cards/<build>/`；
 //! - 词条取 GM7 上 `Strings/zhCN/GLOBAL.txt`；枚举取仓库 `HSTracker/Logging/Enums/*.swift`。
+//! - L1 静态卡池取仓库 `rules/static_pools.toml`（T3-02），烘焙前过第一级护栏 ①②与盘点一致性检查
+//!   （`rules/inventory.toml` 的 L1 卡集合），任何一条不过就不写文件。
 //!
 //! `--fetch` 是唯一联网路径：本地候选路径都找不到时，从 `HearthSim/hsdata` 拉对应 build 的
 //! `CardDefs.xml`（只连 github.com，本机代理在线时经代理），**落盘到 GM7**
@@ -21,6 +23,9 @@ mod xml;
 #[allow(dead_code, unreachable_pub)]
 #[path = "../../../hs-carddb/src/format.rs"]
 mod format;
+#[allow(dead_code, unreachable_pub)]
+#[path = "../../../hs-rules/src/rules_toml.rs"]
+mod rules_toml;
 #[allow(dead_code, unreachable_pub)]
 #[path = "../../../hs-carddb-data/build_support/sha256.rs"]
 mod sha256;
@@ -262,6 +267,47 @@ struct Outputs {
     bin_size: usize,
     bin_sha256: String,
     names: (usize, usize),
+    pools: rules_toml::PoolCheck,
+}
+
+/// 仓库里 L1 静态卡池与盘点的相对路径。
+const STATIC_POOLS_TOML: &str = "rules/static_pools.toml";
+const INVENTORY_TOML: &str = "rules/inventory.toml";
+
+/// 解析、校验并烘焙 L1 静态卡池：源卡 / 关联卡 id 按旧版 `cardsById`（同 id 后者覆盖）换成 `CardIdx`。
+fn bake_static_pools(
+    pools_text: &str,
+    inventory_text: &str,
+    cards: &[cards::Card],
+) -> Result<(Vec<bin::BakedPool>, rules_toml::PoolCheck), String> {
+    let mut last_by_id: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for (i, c) in cards.iter().enumerate() {
+        last_by_id.insert(&c.card_id, i as u32);
+    }
+    let l1 = rules_toml::inventory_layer_cards(inventory_text, "L1")
+        .map_err(|e| format!("{INVENTORY_TOML}：{e}"))?;
+    let list = |errs: Vec<String>| {
+        format!(
+            "{STATIC_POOLS_TOML} 校验失败（{} 条）：\n  {}",
+            errs.len(),
+            errs.join("\n  ")
+        )
+    };
+    let decls = rules_toml::parse_static_pools(pools_text).map_err(list)?;
+    let check = rules_toml::check_static_pools(&decls, &l1, &|id| last_by_id.contains_key(id))
+        .map_err(list)?;
+    let baked = decls
+        .iter()
+        .map(|d| bin::BakedPool {
+            source: last_by_id[d.source.as_str()],
+            flags: match d.lookup {
+                rules_toml::Lookup::Any => 0,
+                rules_toml::Lookup::By => format::POOL_LOOKUP_BY,
+            },
+            targets: d.targets.iter().map(|t| last_by_id[t.as_str()]).collect(),
+        })
+        .collect();
+    Ok((baked, check))
 }
 
 fn lock_toml(
@@ -359,7 +405,10 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
         }
     }
     let terms = parse_terms(&global_text)?;
-    let bin_bytes = bin::encode(build, &cards_out, &terms)?;
+    let pools_text = read_text(&repo.join(STATIC_POOLS_TOML))?;
+    let inventory_text = read_text(&repo.join(INVENTORY_TOML))?;
+    let (baked_pools, pool_check) = bake_static_pools(&pools_text, &inventory_text, &cards_out)?;
+    let bin_bytes = bin::encode(build, &cards_out, &terms, &baked_pools)?;
     let bin_sha = sha256::hex_digest(&bin_bytes);
 
     let xml_desc = match xml_path.strip_prefix(&repo) {
@@ -386,6 +435,11 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
             "swift_enums_sha256",
             "HSTracker/Logging/Enums/*.swift（8 个文件按固定顺序拼接）".to_owned(),
             sha256::hex_digest(&swift_concat),
+        ),
+        (
+            "static_pools_sha256",
+            format!("{STATIC_POOLS_TOML}（L1 静态卡池，T3-02）"),
+            sha256::hex_digest(pools_text.as_bytes()),
         ),
         (
             "log_enums_sha256",
@@ -441,6 +495,7 @@ fn generate(opts: &Options) -> Result<Outputs, Failure> {
         bin_size,
         bin_sha256: bin_sha,
         names,
+        pools: pool_check,
     })
 }
 
@@ -450,12 +505,16 @@ fn run_inner(args: &[String]) -> Result<(), Failure> {
     let out = generate(&opts)?;
     let elapsed = started.elapsed();
     let summary = format!(
-        "build {}，卡牌 {} 张（可收藏 {}），唯一卡名 zhCN {} / enUS {}（全部 NFC），CardDefs.bin {} 字节 sha256 {}，耗时 {:.2} s",
+        "build {}，卡牌 {} 张（可收藏 {}），唯一卡名 zhCN {} / enUS {}（全部 NFC），\
+         L1 静态卡池源卡 {} 张 = 盘点 L1 卡 {} 张（关联卡槽位 {} 个），CardDefs.bin {} 字节 sha256 {}，耗时 {:.2} s",
         out.build,
         out.card_count,
         out.collectible,
         out.names.0,
         out.names.1,
+        out.pools.sources,
+        out.pools.inventory_l1,
+        out.pools.targets,
         out.bin_size,
         out.bin_sha256,
         elapsed.as_secs_f64()

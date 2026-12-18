@@ -15,6 +15,7 @@ pub mod driver;
 pub mod manifest;
 pub mod project;
 pub mod record;
+pub mod related;
 pub mod report;
 pub mod structure;
 

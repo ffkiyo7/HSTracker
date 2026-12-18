@@ -11,4 +11,4 @@ pub(crate) const BUILD: u32 = 258741;
 pub(crate) const CARD_COUNT: u32 = 23438;
 /// 生成时 `CardDefs.bin` 的 sha256。
 pub(crate) const CARD_DEFS_SHA256: &str =
-    "f693796ecc7a5f18d60288a091199be45f7c54871c5f7eade6dbc71b3446cdce";
+    "904a2a8b3287064265dbfc8dde8631981b8170a79681bd8e4b715e8840f09fab";

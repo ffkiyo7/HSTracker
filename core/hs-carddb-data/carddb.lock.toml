@@ -3,8 +3,8 @@
 # `xtask sync-cards --check` 校验本文件、.bin 与 hs-carddb/src/generated/ 是否新鲜。
 build = 258741
 card_count = 23438
-bin_size = 5794980
-bin_sha256 = "f693796ecc7a5f18d60288a091199be45f7c54871c5f7eade6dbc71b3446cdce"
+bin_size = 5797556
+bin_sha256 = "904a2a8b3287064265dbfc8dde8631981b8170a79681bd8e4b715e8840f09fab"
 
 [inputs]
 # downloaded-frameworks/cards/258741/CardDefs.xml
@@ -15,5 +15,7 @@ global_txt_sha256 = "0fa4ca7c3c41e6da658f34fc4d7b8d01c8ce4642230019a6f6c79387e00
 info_plist_sha256 = "cdc12315948c9bdd95b39eca792ce52bead93dbd6a558c6c8fa51f98dda0d971"
 # HSTracker/Logging/Enums/*.swift（8 个文件按固定顺序拼接）
 swift_enums_sha256 = "79360a52cce4452585a710d9d511a548a184c565c8b22c3e33aa1efc827784f7"
+# rules/static_pools.toml（L1 静态卡池，T3-02）
+static_pools_sha256 = "3c1a10f6561ec6c4bb0f2fde401b5a8eeed844ddccec22969297ca891f8c5b6b"
 # HSTracker/Logging/Enums/{Zone,Step,PlayState,Mulligan,State,TagClass}.swift（按此顺序拼接，生成 hs-model 日志枚举）
 log_enums_sha256 = "2b8d5ed97e932dd0a5151af97deb41cb74d0fe6e7d92eec30ecbf3fe8c898d7a"

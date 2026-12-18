@@ -68,6 +68,7 @@ dependencies = [
  "hs-io",
  "hs-log",
  "hs-model",
+ "hs-rules",
  "serde",
  "serde_json",
 ]

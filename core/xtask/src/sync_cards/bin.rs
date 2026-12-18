@@ -45,11 +45,44 @@ fn len_u8(n: usize, what: &str, card: &str) -> Result<u8, String> {
     u8::try_from(n).map_err(|_| format!("{card} 的 {what} 有 {n} 项，超过 255"))
 }
 
+/// 烘焙好的一条 L1 静态卡池（下标均为 `CardIdx`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BakedPool {
+    pub(crate) source: u32,
+    pub(crate) flags: u32,
+    pub(crate) targets: Vec<u32>,
+}
+
+/// `SEC_STATIC_POOLS` 段：按 source 升序（调用方保证 source 不重复）。
+fn encode_pools(pools: &[BakedPool]) -> Result<Vec<u8>, String> {
+    let mut sorted: Vec<&BakedPool> = pools.iter().collect();
+    sorted.sort_by_key(|p| p.source);
+    if sorted.windows(2).any(|w| w[0].source == w[1].source) {
+        return Err("静态卡池源卡重复".into());
+    }
+    let count = u32::try_from(sorted.len()).map_err(|_| "静态卡池条数超过 u32")?;
+    let mut head = Vec::with_capacity(format::POOL_HEADER + sorted.len() * format::POOL_ENTRY);
+    head.extend_from_slice(&count.to_le_bytes());
+    head.extend_from_slice(&0u32.to_le_bytes());
+    let mut targets: Vec<u32> = Vec::new();
+    for p in sorted {
+        let start = u32::try_from(targets.len()).map_err(|_| "静态卡池关联卡超过 u32")?;
+        let len = u32::try_from(p.targets.len()).map_err(|_| "静态卡池关联卡超过 u32")?;
+        for x in [p.source, start, len, p.flags] {
+            head.extend_from_slice(&x.to_le_bytes());
+        }
+        targets.extend_from_slice(&p.targets);
+    }
+    head.extend(targets.iter().flat_map(|v| v.to_le_bytes()));
+    Ok(head)
+}
+
 /// 编码整份 `.bin`。`terms` 须已按 key 排好序。
 pub(crate) fn encode(
     build: u32,
     cards: &[Card],
     terms: &[(String, String)],
+    pools: &[BakedPool],
 ) -> Result<Vec<u8>, String> {
     let count = u32::try_from(cards.len()).map_err(|_| "卡牌数超过 u32")?;
     let mut strings = Strings::default();
@@ -172,6 +205,7 @@ pub(crate) fn encode(
     }
 
     let list_bytes: Vec<u8> = lists.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let pool_bytes = encode_pools(pools)?;
 
     let mut sections: [&[u8]; format::SECTION_COUNT] = [&[]; format::SECTION_COUNT];
     sections[format::SEC_CARDS] = &records;
@@ -181,6 +215,7 @@ pub(crate) fn encode(
     sections[format::SEC_DBF_INDEX] = &dbf_bytes;
     sections[format::SEC_COLLECTIBLE] = &bitmap_bytes;
     sections[format::SEC_TERMS] = &term_bytes;
+    sections[format::SEC_STATIC_POOLS] = &pool_bytes;
 
     let mut out = vec![0u8; format::HEADER_SIZE];
     out[0..8].copy_from_slice(&format::MAGIC);

@@ -20,10 +20,16 @@
 //!   SEC_DBF_INDEX    card_count × (dbf_id u32, idx u32)，按 (dbf_id, idx) 升序
 //!   SEC_COLLECTIBLE  ceil(card_count / 64) × u64 位图，bit i = CardIdx(i) 可收藏
 //!   SEC_TERMS        count u32 + count × (key 串引用, value 串引用)，按 key 字节序升序
+//!   SEC_STATIC_POOLS L1 静态卡池（T3-02，`rules/static_pools.toml`）：
+//!                    count u32 + 0u32 + count × (source u32, start u32, len u32, flags u32)，按 source 升序；
+//!                    随后是 u32 关联卡池（CardIdx，保持旧版顺序、可重复），start / len 按 u32 计；
+//!                    flags 见 POOL_*
 //! ```
+//!
+//! 版本：1 = T2-02 原始 7 段；2 = T3-02 加 `SEC_STATIC_POOLS`。读端只认 [`VERSION`]，旧版本明确报错。
 
 pub(crate) const MAGIC: [u8; 8] = *b"HSCARDDB";
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
 
 pub(crate) const SEC_CARDS: usize = 0;
 pub(crate) const SEC_STRINGS: usize = 1;
@@ -32,13 +38,20 @@ pub(crate) const SEC_ID_INDEX: usize = 3;
 pub(crate) const SEC_DBF_INDEX: usize = 4;
 pub(crate) const SEC_COLLECTIBLE: usize = 5;
 pub(crate) const SEC_TERMS: usize = 6;
-pub(crate) const SECTION_COUNT: usize = 7;
+pub(crate) const SEC_STATIC_POOLS: usize = 7;
+pub(crate) const SECTION_COUNT: usize = 8;
 
 pub(crate) const HEADER_SIZE: usize = 24 + SECTION_COUNT * 8;
 
 pub(crate) const ID_INDEX_ENTRY: usize = 16;
 pub(crate) const DBF_INDEX_ENTRY: usize = 8;
 pub(crate) const TERM_ENTRY: usize = 16;
+/// `SEC_STATIC_POOLS` 段头（count u32 + 保留 u32）。
+pub(crate) const POOL_HEADER: usize = 8;
+pub(crate) const POOL_ENTRY: usize = 16;
+
+/// 静态卡池 flags：旧版用 `Cards.by(cardId:)` 取卡（英雄技能、英雄皮肤取不到）；不置位 = `Cards.any(byId:)`。
+pub(crate) const POOL_LOOKUP_BY: u32 = 1 << 0;
 
 /// 卡牌记录字段偏移（字节）。
 pub(crate) mod rec {
