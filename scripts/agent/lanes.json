@@ -1,0 +1,101 @@
+{
+  "_说明": "两条线（加两条辅助线）的路径与分支归属，唯一真相。hooks、check.sh、merge-gate.sh、CI 都读这份。改它只由用户本人动手（deny 规则挡住 Claude）。",
+  "version": 1,
+  "integration_branch": "dev0923",
+  "base_ref": "origin/dev0923",
+  "protected_branches": ["dev0923", "master", "dev"],
+  "lanes": {
+    "rewrite": {
+      "title": "主线：HSTracker 整体重写",
+      "branches": ["rewrite/*"],
+      "base": "origin/dev0923",
+      "branch_from": "origin/dev0923",
+      "owns": [
+        "core/",
+        "proto/",
+        "app/",
+        "docs/rewrite/",
+        "scripts/build-rust.sh",
+        "scripts/test.sh"
+      ],
+      "may_touch_neutral": true,
+      "merges_into": "dev0923",
+      "self_merge": true
+    },
+    "red-dragon": {
+      "title": "支线：红龙贼模型训练",
+      "branches": ["red-dragon/*", "worktree-stage-b"],
+      "base": "origin/dev0923",
+      "branch_from": "red-dragon/stage-b",
+      "owns": [
+        "Packages/RedDragonCore/",
+        "Packages/RedDragonSim/",
+        "Mods/RedDragon/",
+        "docs/red-dragon/",
+        "docs/research/red-dragon*",
+        "HSTrackerTests/RedDragon*",
+        "HSTrackerTests/Fixtures/RedDragon/"
+      ],
+      "may_touch_neutral": false,
+      "merges_into": null,
+      "self_merge": false,
+      "no_push": true
+    },
+    "maint": {
+      "title": "旧 App 维护（不属于任何一条线的 Swift 工程修补）",
+      "branches": ["fix/*", "maint/*"],
+      "base": "origin/dev0923",
+      "branch_from": "origin/dev0923",
+      "owns": [],
+      "may_touch_neutral": true,
+      "merges_into": "dev0923",
+      "self_merge": false
+    },
+    "infra": {
+      "title": "门禁与开发环境",
+      "branches": ["chore/agent-*"],
+      "base": "origin/dev0923",
+      "branch_from": "origin/dev0923",
+      "owns": [
+        ".claude/settings.json",
+        ".claude/hooks/",
+        ".claude/skills/",
+        "scripts/agent/",
+        ".github/",
+        "REVIEW.md",
+        "AGENTS.md",
+        "docs/agent/"
+      ],
+      "may_touch_neutral": false,
+      "merges_into": "dev0923",
+      "self_merge": false
+    }
+  },
+  "shared_files": {
+    "docs/rewrite/status.md": {
+      "owner_regions": {
+        "red-dragon": {
+          "sections": ["## 独立子任务：红龙"],
+          "line_prefixes": ["> **更新日期**"]
+        }
+      },
+      "default_owner_lanes": ["rewrite", "maint", "infra"]
+    }
+  },
+  "xcode_test_allowed_failures": [
+    "OfficialBuildTests.testHostAppIsRecognizedAsOfficial"
+  ],
+  "gm7_protected": [
+    "/Volumes/GM7/hstracker-corpus/oracle/",
+    "/Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06/",
+    "/Volumes/GM7/hstracker-corpus/raw/",
+    "/Volumes/GM7/hstracker-corpus/hover-calibration/",
+    "/Volumes/GM7/hstracker-corpus/red-dragon-sim/champion/",
+    "/Volumes/GM7/hstracker-corpus/red-dragon-sim/runs/",
+    "/Volumes/GM7/hstracker-corpus/red-dragon-sim/runs-stage-b/",
+    "/Volumes/GM7/hstracker-corpus/red-dragon-sim/used-seeds.txt"
+  ],
+  "red_dragon_daemon_patterns": ["stage_a_daemon.py", "stage_b_daemon.py"],
+  "red_dragon_daemon_scratch": "/Volumes/GM7/hstracker-corpus/red-dragon-sim/tmp/swift-build-stage-b",
+  "red_dragon_check_scratch": "/Volumes/GM7/hstracker-corpus/red-dragon-sim/tmp/swift-build-agent-check"
+}

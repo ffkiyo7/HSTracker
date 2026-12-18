@@ -1,0 +1,140 @@
+#!/bin/bash
+# 本线快检：Stop hook 每轮结束自动跑，人也可以手动跑。只跑和本分支改动有关的项，热缓存目标 ≤ 2 分钟。
+# 慢的（scripts/test.sh 全量档、Xcode build/test、swift test）放在 scripts/agent/verify.sh。
+#
+# 用法：scripts/agent/check.sh [--lane <线>]
+# 退出码：0 通过；1 有检查没过；3 环境缺失（GM7 没挂、缺 CardDefs.bin 等）——遇到 3 不要绕过，停下说明。
+
+set -uo pipefail
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "check.sh：不在 git 仓库里" >&2; exit 3; }
+cd "$ROOT"
+AGENT="$ROOT/scripts/agent"
+PY=python3
+
+LANE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --lane) LANE="$2"; shift 2 ;;
+        *) echo "check.sh：不认识的参数 $1" >&2; exit 64 ;;
+    esac
+done
+[ -n "$LANE" ] || LANE=$($PY "$AGENT/lane.py" which --quiet)
+
+json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
+BASE=$(json_get "m['lanes'].get('$LANE',{}).get('base') or m['base_ref']")
+MB=$(git merge-base "$BASE" HEAD 2>/dev/null) || { echo "check.sh：找不到基座 $BASE（先 git fetch origin）" >&2; exit 3; }
+CHANGED=$( { git diff --name-only --no-renames "$MB"; git ls-files --others --exclude-standard; } | sort -u)
+
+changed() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
+
+NICE=""
+if pgrep -f 'stage_[ab]_daemon.py' >/dev/null 2>&1; then
+    NICE="nice -n 10"
+    echo "（红龙守护进程在跑：重的检查降优先级执行）"
+fi
+
+failed=()
+envmiss=()
+step() {
+    local name="$1"; shift
+    local t0=$SECONDS rc=0
+    echo "==> $name"
+    "$@" || rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "    通过（$((SECONDS - t0)) s）"
+    elif [ $rc -eq 3 ]; then
+        echo "    环境缺失（退出码 $rc，$((SECONDS - t0)) s）"
+        envmiss+=("$name")
+    else
+        echo "    没过（退出码 $rc，$((SECONDS - t0)) s）"
+        failed+=("$name")
+    fi
+}
+
+gm7_ok() {
+    [ -d /Volumes/GM7 ] && [ "$(stat -f %d /Volumes/GM7)" != "$(stat -f %d /Volumes)" ]
+}
+need_gm7() { gm7_ok || { echo "    GM7 未挂载"; return 3; }; }
+need_carddb() {
+    need_gm7 || return 3
+    [ -f core/hs-carddb-data/data/CardDefs.bin ] || { echo "    缺 CardDefs.bin：scripts/agent/new-worktree.sh --prep ."; return 3; }
+}
+
+# ---- 所有线都跑
+step "lane check（越线检查）" $PY "$AGENT/lane.py" check --lane "$LANE"
+step "pbxproj 登记（新 .swift 4 处）" $PY "$AGENT/lane.py" pbxproj-check --base "$MB"
+if changed '\.xcstrings$'; then
+    allow=()
+    allow_file="$(git rev-parse --git-dir)/agent/xcstrings-allow-new-keys"
+    if [ -f "$allow_file" ]; then
+        while IFS= read -r k; do [ -n "$k" ] && allow+=(--allow-new-key "$k"); done < "$allow_file"
+    fi
+    step "xcstrings 规则" $PY docs/tasks/tools/check_xcstrings.py --baseline "$MB" "${allow[@]+"${allow[@]}"}"
+fi
+
+# ---- 按线
+case "$LANE" in
+    rewrite)
+        if changed '^(core/|proto/|scripts/build-rust\.sh|scripts/test\.sh)'; then
+            rust_fast() { need_carddb || return 3; $NICE scripts/build-rust.sh test; }
+            rust_fmt() { need_gm7 || return 3; scripts/build-rust.sh cargo fmt --all -- --check; }
+            step "Rust 快档（scripts/build-rust.sh test）" rust_fast
+            step "rustfmt --check" rust_fmt
+        fi
+        if changed '^(proto/|core/xtask/src/gen_proto/)'; then
+            proto_check() { need_gm7 || return 3; $NICE scripts/build-rust.sh xtask gen-proto --check; }
+            step "协议生成物新鲜度" proto_check
+        fi
+        ;;
+    red-dragon)
+        RD_SCRATCH=$(json_get "m['red_dragon_check_scratch']")
+        RD_TMP=/Volumes/GM7/hstracker-corpus/red-dragon-sim/tmp
+        VENV_PY=/Volumes/GM7/ruru-ml/.venv/bin/python
+        if changed '^Packages/RedDragonSim/tools/'; then
+            rd_py() {
+                need_gm7 || return 3
+                [ -x "$VENV_PY" ] || { echo "    缺 $VENV_PY"; return 3; }
+                env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RD_TMP" $NICE "$VENV_PY" -B -m unittest discover \
+                    -s Packages/RedDragonSim/tools/tests
+            }
+            step "红龙 Python 单测" rd_py
+        fi
+        for pkg in RedDragonCore RedDragonSim; do
+            if changed "^Packages/$pkg/(Sources|Tests|Package\.swift)"; then
+                rd_build() {
+                    need_gm7 || return 3
+                    TMPDIR="$RD_TMP" $NICE swift build -j 4 --build-tests --package-path "Packages/$1" \
+                        --scratch-path "$RD_SCRATCH-$1"
+                }
+                step "$pkg 编译（含测试 target）" rd_build "$pkg"
+            fi
+        done
+        ;;
+    infra)
+        infra_tests() { $PY -m unittest discover -s scripts/agent/tests -q; }
+        infra_syntax() {
+            local rc=0 f
+            for f in scripts/agent/*.sh .claude/hooks/*.sh; do
+                [ -f "$f" ] && { bash -n "$f" || rc=1; }
+            done
+            for f in scripts/agent/lanes.json .claude/settings.json; do
+                [ -f "$f" ] && { $PY -m json.tool "$f" >/dev/null || { echo "    $f 不是合法 JSON"; rc=1; }; }
+            done
+            return $rc
+        }
+        step "门禁脚本单测" infra_tests
+        step "门禁脚本语法 / JSON" infra_syntax
+        ;;
+esac
+
+echo
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "check.sh 没过（线 $LANE）：${failed[*]}${envmiss[*]:+；另有环境缺失：${envmiss[*]}}"
+    exit 1
+fi
+if [ ${#envmiss[@]} -gt 0 ]; then
+    echo "check.sh 环境缺失（线 $LANE）：${envmiss[*]}。不要绕过，停下说明缺什么。"
+    exit 3
+fi
+echo "check.sh 通过（线 $LANE）"

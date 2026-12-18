@@ -26,6 +26,17 @@
   重写只改阶段 2、3 各节、「已拍板」开头和文末「待你过目」「待批偏差」，不碰「独立子任务：红龙」小节、紧挨在
   「等你拍板的问题」前面的几行和页首「更新日期」行（红龙分支在改这几处，碰了合并必冲突）。
 
+## 两条线与门禁（2026-12-18）
+
+- 主线（整体重写）和支线（红龙贼模型训练）的路径归属只以 `scripts/agent/lanes.json` 为准；一个分支、一个 PR 只属于一条线。
+  分支名前缀定线（`rewrite/*`、`red-dragon/*`、`fix/*` 旧 App 维护、`chore/agent-*` 门禁），`claude/*` 这类自动起名的分支先
+  `python3 scripts/agent/lane.py declare <线>`。理由：跨线改动会在共用看板上冲突，红龙的训练状态也会被别的线的构建打断。
+- 越线和危险命令由 hook 当场拦；每轮结束 Stop hook 跑 `scripts/agent/check.sh`；交付前跑 `scripts/agent/verify.sh` 留证据；
+  重写 PR 自合并只走 `scripts/agent/merge-gate.sh`。全貌、验收阶梯和必须停下的事见 `docs/agent/README.md`。
+- 门禁文件（`.claude/settings.json`、`.claude/hooks/`、`scripts/agent/`、`REVIEW.md`、`.github/workflows/`）只由用户改，因为被检查的会话不该能改检查本身。
+- `dev0923`、`master`、`dev` 上不直接改文件，改动从 worktree 分支经 PR 进来；`scripts/agent/new-worktree.sh` 开 worktree 并补齐
+  `CardDefs.bin`、本机签名的 `Config.xcconfig` 和 `downloaded-frameworks/`。
+
 ## 线程与时序
 
 - `HearthWatcher/` 回调在各自队列。写 SwiftUI view model 必须先 `DispatchQueue.main.async`，同一份状态在同一个 main block 内提交，禁止 `main.sync`。
@@ -47,7 +58,7 @@ env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u AL
 
 ## 验证
 
-- 交付前按上面的环境跑 `build` 和 `test`。
+- 交付前按上面的环境跑 `build` 和 `test`；`scripts/agent/verify.sh` 按线跑全套（含这两步）并把结果绑定到 commit。
 - 动了界面或 overlay，要启动 Debug 版截图确认；需要炉石对局才能复现的，写明没实测。
 
 ## 审查重点

@@ -231,6 +231,12 @@
 
 ## 等你拍板的问题
 - 新品牌的名字、bundle id、数据目录名：阶段 3 结束前定，不影响 T2-07 及之后的阶段 2、3 任务。
+- **无人值守门禁（12-18，`chore/agent-env`）留下的 5 个决定**，全貌见 [docs/agent/README.md](../agent/README.md)：
+  1. 红龙分支怎么拿到门禁：红龙分支从不合 `dev0923`，所以 hooks、deny、`check.sh` 在红龙分支上的会话里都不生效。推荐把 `origin/dev0923` 单向合进 `red-dragon/stage-b`（只进不出；12-18 用 `git merge-tree` 试过无冲突）。红龙的规矩是「未经用户指令不 commit」，所以等你说。
+  2. 主检出放哪条线：现在主检出停在 `red-dragon/stage-b`，还带着红龙未提交的 3 个文档。推荐主检出回到 `dev0923` 只读，红龙搬进自己的 worktree（守护进程按内容哈希认脚本，换目录不算换程序，搬之前再核一遍）。
+  3. 共用看板归零：推荐红龙以后只写 `docs/red-dragon/status.md`，本页「独立子任务：红龙」只留一行链接，两条线就没有共用文件了。这是改 AGENTS.md 已定的分工，所以没动。
+  4. Stage D 的 `core/hs-red-dragon`：`lanes.json` 现在把 `core/` 整个归重写，红龙进 Stage D 前要你定这个目录归谁、从哪条线合入。
+  5. `.agents/skills/delivery-loop/` 退役：它写的是「合并等用户」，与 12-17 自合并规则冲突；`review.sh` 按主检出当前分支算 merge-base，主检出在红龙分支上时会算错。推荐删掉，改用 `scripts/agent/review.sh`。
 
 ## 待你过目
 （Claude 按「重写的放权」第 ① 条自定的事项：选了什么、为什么、怎么改回。你看过后挪进「已拍板」或打回。）
@@ -281,6 +287,11 @@
   - `related_cards` 横跨 3 个任务，要给对账器加一个按卡过滤的临时口径。
   - 快档已经 2.75 s，建议把 16 份 fixture 的全字段对账挪进全量档。这是改已拍板的预算口径，所以没动。
   - 没写任何 `hs-rules` 代码。改回：整份草案作废重拆即可，没有代码依赖它。
+- 无人值守门禁（12-18，分支 `chore/agent-env`，按你「可持续自运行、无人值守、边界验收清晰、主线和支线边界清晰」的要求建）：
+  - 路径归属写成 `scripts/agent/lanes.json`，hooks、`check.sh`、`verify.sh`、`merge-gate.sh`、CI 都读这一份。分了 4 条线：重写、红龙、旧 App 维护（`fix/*`）、门禁（`chore/agent-*`）。不属于任何线的旧 App 文件，重写和维护可以改，红龙不能（照 acceptance.md 的旧宿主约束）。`HSTrackerTests/RedDragon*`、`HSTrackerTests/Fixtures/RedDragon/`、`docs/research/red-dragon*` 原本谁都不管，这次归给红龙。
+  - 新加的硬规矩（原先没有、或只是写在文档里）：集成分支上不直接改文件；Claude 不能直接 `gh pr merge`，重写 PR 只经 `merge-gate.sh`（要求同一 commit 的 verify 全过证据、独立审查 APPROVE 且 0 Important、CI 全绿）；裸 `cargo` / `rustup` 一律拦（12-18 那次事故）；递归 / 强制 `rm` 只许在临时目录；`swift build/test` 必须带 `--scratch-path`；门禁文件 Claude 改不了。
+  - Stop hook 每轮最多拦 3 次（文章的做法），环境缺失只拦 1 次，避免会话在 GM7 没挂时空转。
+  - 改回：删掉 `.claude/settings.json` 的 `hooks` 和 `permissions.deny` 两段即全部失效；脚本和文档可以留着手动用。
 
 ## 待批偏差
 （按第 ② 条先登记、照常推进的新增 Oracle 偏差；task 收尾时一次性批。）
