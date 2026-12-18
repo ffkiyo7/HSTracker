@@ -58,7 +58,18 @@ def repo_root(cwd: str | Path | None = None) -> Path | None:
 def current_branch(cwd: str | Path | None = None) -> str | None:
     r = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], cwd=cwd,
                        capture_output=True, text=True)
-    return r.stdout.strip() or None
+    if r.stdout.strip():
+        return r.stdout.strip()
+    # rebase / am 中途 HEAD 是 detached：取回正在处理的分支名，免得被当成「未归线」
+    for name in ("rebase-merge/head-name", "rebase-apply/head-name"):
+        g = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", name], cwd=cwd,
+                           capture_output=True, text=True).stdout.strip()
+        if g and os.path.isfile(g):
+            with open(g, encoding="utf-8") as f:
+                ref = f.read().strip()
+            if ref.startswith("refs/heads/"):
+                return ref[len("refs/heads/"):]
+    return None
 
 
 def declared_lane(branch: str, cwd: str | Path | None = None) -> str | None:
@@ -67,9 +78,11 @@ def declared_lane(branch: str, cwd: str | Path | None = None) -> str | None:
     return r.stdout.strip() or None
 
 
-def lane_base(m: dict, lane: str, branch: str | None, cwd: str | Path | None = None) -> str:
-    """检查用的基座：分支上 git config branch.<b>.agentBase（叠在未合并分支上的任务用）优先，其次本线默认。"""
-    if branch:
+def lane_base(m: dict, lane: str, branch: str | None, cwd: str | Path | None = None,
+              use_override: bool = True) -> str:
+    """检查用的基座：分支上 git config branch.<b>.agentBase（叠在未合并分支上的任务用）优先，其次本线默认。
+    审查、证据和合并门一律不认 agentBase（use_override=False），按本线默认基座算。"""
+    if branch and use_override:
         r = subprocess.run(["git", "config", "--get", f"branch.{branch}.agentBase"], cwd=cwd,
                            capture_output=True, text=True)
         if r.stdout.strip():
@@ -231,7 +244,7 @@ def cmd_which(m, a) -> int:
 def cmd_base(m, a) -> int:
     branch = a.branch or current_branch()
     lane = a.lane or resolve_lane(m, branch)[0]
-    print(lane_base(m, lane, branch))
+    print(lane_base(m, lane, branch, use_override=not a.default))
     return 0
 
 
@@ -350,9 +363,15 @@ def _resolve_file(p: str) -> tuple[Path | None, str | None]:
     return root, rel.replace(os.sep, "/")
 
 
+_GATE_STATE = re.compile(r"/\.git/(?:worktrees/[^/]+/)?agent/(?:evidence|reviews|stop-ok|stop-tries|xcode\.lock)")
+
+
 def guard_paths(m, paths: list[str]) -> list[str]:
     problems = []
     for p in paths:
+        if _GATE_STATE.search(os.path.realpath(os.path.abspath(p))):
+            problems.append(f"拦下：{p} 是门禁状态（验证证据、审查结果、Stop 记录），只由脚本写")
+            continue
         root, rel = _resolve_file(p)
         if root is None:
             continue  # 仓库外（scratchpad、记忆目录等）不管
@@ -395,7 +414,26 @@ _OPERATORS = {"&&", "||", ";", "|", "&", ";;", "|&", "(", ")", "{", "}"}
 _WRAPPERS = {"env", "nice", "nohup", "time", "command", "exec", "caffeinate", "sudo"}
 
 
+_HEREDOC = re.compile(r"(?<![<\\])<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def _strip_heredocs(cmd: str) -> str:
+    """去掉 heredoc 正文（commit message、python 脚本之类不是要执行的 shell 命令）。"""
+    out, pending = [], []
+    for line in cmd.split("\n"):
+        if pending:
+            strip_tabs, delim = pending[0]
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                pending.pop(0)
+            continue
+        out.append(line)
+        for mt in _HEREDOC.finditer(line):
+            pending.append((mt.group(1) == "-", mt.group(3)))
+    return "\n".join(out)
+
+
 def _unquoted_newlines_to_semicolons(cmd: str) -> str:
+    cmd = _strip_heredocs(cmd)
     out, q = [], None
     for ch in cmd:
         if q:
@@ -447,6 +485,9 @@ def _segments(cmd: str) -> list[list[str]]:
                 i += 1
                 continue
             base = os.path.basename(t)
+            if base == "command" and i + 1 < len(toks) and toks[i + 1] in ("-v", "-V"):
+                i = len(toks)  # command -v X 只是查路径
+                break
             if base in _WRAPPERS:
                 i += 1
                 while i < len(toks) and (toks[i].startswith("-") or
@@ -465,12 +506,35 @@ def _segments(cmd: str) -> list[list[str]]:
 _TEMP_PREFIXES = ("/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/")
 
 
-def bash_problems(m, cmd: str, lane: str) -> list[str]:
+_EVIDENCE_READERS = {"cat", "ls", "head", "tail", "grep", "rg", "jq", "less", "wc", "shasum", "stat", "diff",
+                     "file", "python3", "python"}
+
+
+def bash_problems(m, cmd: str, lane: str, cwd: str | None = None, lane_of=None) -> list[str]:
+    """lane_of(cwd) -> 线；给了就跟随 `cd X` 和 `git -C X`，按命令实际所在的 worktree 判线。"""
     probs = []
     for toks in _segments(cmd):
         exe = os.path.basename(toks[0])
         args = toks[1:]
         joined = " ".join(toks)
+        if lane_of is not None and exe == "cd" and args and cwd:
+            target = os.path.expanduser(args[-1]) if args[-1] != "-" else cwd
+            cwd = os.path.normpath(os.path.join(cwd, target))
+            lane = lane_of(cwd)
+            continue
+        seg_lane = lane
+        if lane_of is not None and exe == "git" and "-C" in args[:-1]:
+            j = args.index("-C")
+            seg_lane = lane_of(os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(args[j + 1]))))
+            args = args[:j] + args[j + 2:]
+        gate_state = any(k in joined for k in ("agent/evidence", "agent/reviews", "agent/stop-ok", "agent/stop-tries"))
+        redirect = any(t in (">", ">>", ">|", "&>", "&>>") or t.startswith((">", "1>", "2>")) for t in toks[1:])
+        if gate_state and (exe not in _EVIDENCE_READERS or redirect) \
+                and not exe.endswith(("verify.sh", "review.sh", "merge-gate.sh")):
+            probs.append("验证证据和审查结果只由 verify.sh / review.sh 写，Claude 不手改、不删。")
+        if gate_state and exe in ("python", "python3") \
+                and any(w in joined for w in ("open(", "write", "dump", "unlink", "remove", "rename")):
+            probs.append("验证证据和审查结果只由 verify.sh / review.sh 写，Claude 不手改、不删。")
         if exe in ("cargo", "rustc", "rustup", "rustfmt", "cargo-clippy"):
             probs.append("裸 cargo / rustc / rustup 一律不跑：Rust 只经 scripts/build-rust.sh（工具链在 GM7；"
                          "12-18 裸 `cargo --version` 往 ~/.rustup 装了 1.3 GB）。")
@@ -494,11 +558,11 @@ def bash_problems(m, cmd: str, lane: str) -> list[str]:
         if exe == "git" and args:
             sub = args[0]
             rest = args[1:]
-            if sub in ("merge", "rebase", "cherry-pick", "pull") and lane != "red-dragon":
+            if sub in ("merge", "rebase", "cherry-pick", "pull") and seg_lane != "red-dragon":
                 if any("red-dragon" in t for t in rest):
                     probs.append("重写 / 维护分支不合并、不 rebase、不 cherry-pick 任何 red-dragon/* 分支。")
             if sub == "push":
-                if lane == "red-dragon":
+                if seg_lane == "red-dragon":
                     probs.append("红龙支线未经用户指令不 push（acceptance.md 版本控制纪律）；要推请用户本人执行。")
                 if any(t in ("upstream",) for t in rest):
                     probs.append("不往 upstream（HearthSim）推任何东西。")
@@ -535,11 +599,14 @@ def cmd_bash_guard(m, a) -> int:
     data = json.load(sys.stdin)
     cmd = (data.get("tool_input") or {}).get("command", "")
     cwd = data.get("cwd") or os.getcwd()
-    root = repo_root(cwd)
-    lane = UNASSIGNED
-    if root is not None:
-        lane, _ = resolve_lane(m, current_branch(root), cwd=root)
-    probs = bash_problems(m, cmd, lane)
+
+    def lane_of(d: str) -> str:
+        root = repo_root(d) if os.path.isdir(d) else None
+        if root is None:
+            return UNASSIGNED
+        return resolve_lane(m, current_branch(root), cwd=root)[0]
+
+    probs = bash_problems(m, cmd, lane_of(cwd), cwd=cwd, lane_of=lane_of)
     if probs:
         print("拦下这条命令：\n- " + "\n- ".join(probs), file=sys.stderr)
         return 2
@@ -625,17 +692,45 @@ def cmd_pbxproj_check(m, a) -> int:
         pbx = file_at(a.head, "HSTracker.xcodeproj/project.pbxproj")
     else:
         pbx = (root / "HSTracker.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
-    bad = []
+    sync_names = set(re.findall(r"isa = PBXFileSystemSynchronizedRootGroup;.*?path = \"?([^;\"]+)\"?;", pbx))
+    bad, synced = [], []
     for f in new_swift:
-        name = os.path.basename(f)
-        n = pbx.count(f"/* {name} */") + pbx.count(f"/* {name} in Sources */")
-        if n < 4:
-            bad.append(f"{f}：project.pbxproj 里只登记了 {n} 处（要 4 处：BuildFile、FileReference、Group、Sources）")
+        if _in_synchronized_group(f, sync_names, pbx, mb, root):
+            synced.append(f)
+            continue
+        missing = [label for label, pat in _pbx_patterns(os.path.basename(f)) if not re.search(pat, pbx, re.M)]
+        if missing:
+            bad.append(f"{f}：project.pbxproj 缺 {'、'.join(missing)}（要 4 处：BuildFile、FileReference、Group、Sources）")
+    note = f"；{len(synced)} 个在 Xcode 同步组目录里，不用登记" if synced else ""
     if bad:
         print("pbxproj check 不通过：\n  " + "\n  ".join(bad))
         return 1
-    print(f"pbxproj check 通过（{len(new_swift)} 个新 .swift 均登记 4 处）")
+    print(f"pbxproj check 通过（{len(new_swift) - len(synced)} 个新 .swift 均登记 4 处{note}）")
     return 0
+
+
+def _pbx_patterns(name: str) -> list[tuple[str, str]]:
+    n = re.escape(name)
+    return [
+        ("BuildFile", rf"/\* {n} in Sources \*/ = {{isa = PBXBuildFile;"),
+        ("FileReference", rf"/\* {n} \*/ = {{isa = PBXFileReference;"),
+        ("Group", rf"^\s+[0-9A-F]{{24}} /\* {n} \*/,$"),
+        ("Sources", rf"^\s+[0-9A-F]{{24}} /\* {n} in Sources \*/,$"),
+    ]
+
+
+def _in_synchronized_group(f: str, sync_names: set[str], pbx: str, mb: str, root: Path) -> bool:
+    """f 的某级父目录名是同步组的 path，且那个目录里已有的 .swift 都没在 pbxproj 里单独登记 → 同步组。"""
+    parts = f.split("/")[:-1]
+    for k in range(len(parts), 0, -1):
+        if parts[k - 1] not in sync_names:
+            continue
+        d = "/".join(parts[:k]) + "/"
+        existing = [x for x in git(["ls-tree", "-r", "--name-only", mb, "--", d], cwd=root, check=False).split("\n")
+                    if x.endswith(".swift")]
+        if existing and not any(f"/* {os.path.basename(x)} */ = {{isa = PBXFileReference;" in pbx for x in existing):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- 入口
@@ -651,6 +746,7 @@ def main(argv=None) -> int:
     p = sp.add_parser("base")
     p.add_argument("--branch")
     p.add_argument("--lane")
+    p.add_argument("--default", action="store_true", help="不认 git config agentBase")
     p = sp.add_parser("declare")
     p.add_argument("lane")
     p = sp.add_parser("info")

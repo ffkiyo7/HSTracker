@@ -244,6 +244,29 @@ class BashGuardTests(unittest.TestCase):
             "env PYTHONDONTWRITEBYTECODE=1 /Volumes/GM7/ruru-ml/.venv/bin/python -B "
             "Packages/RedDragonSim/tools/stage_b_daemon.py --root /x --reset-fails", lane="red-dragon"))
 
+    def test_heredoc_and_lookups(self):
+        self.assertFalse(self.blocked("git commit -F- <<'EOF'\nfix: cargo\nrm -rf core\nEOF\n"))
+        self.assertTrue(self.blocked("cat <<EOF > x\nhi\nEOF\ncargo build"))
+        self.assertFalse(self.blocked("command -v cargo"))
+        self.assertTrue(self.blocked("command cargo build"))
+
+    def test_gate_state(self):
+        self.assertTrue(self.blocked("echo x > .git/agent/stop-ok"))
+        self.assertTrue(self.blocked("cat a > .git/agent/evidence/x.json"))
+        self.assertFalse(self.blocked("cat .git/agent/evidence/x.json"))
+        self.assertFalse(self.blocked("scripts/agent/verify.sh"))
+        self.assertTrue(L.guard_paths(M, ["/Users/x/repo/.git/agent/evidence/abc.json"]))
+        self.assertTrue(L.guard_paths(M, ["/Users/x/repo/.git/worktrees/w/agent/stop-ok"]))
+
+    def test_follows_cd_and_git_C(self):
+        lane_of = lambda d: "red-dragon" if d.startswith("/rd") else "rewrite"
+        self.assertTrue(L.bash_problems(M, "cd /rd && git push origin x", "rewrite", cwd="/rw", lane_of=lane_of))
+        self.assertTrue(L.bash_problems(M, "git -C /rd push origin x", "rewrite", cwd="/rw", lane_of=lane_of))
+        self.assertFalse(L.bash_problems(M, "cd /rw && git push -u origin rewrite/x", "red-dragon", cwd="/rd",
+                                         lane_of=lane_of))
+        self.assertTrue(L.bash_problems(M, "cd ../rw && git merge red-dragon/b", "red-dragon", cwd="/rd",
+                                        lane_of=lane_of))
+
     def test_swift_and_xcode(self):
         self.assertTrue(self.blocked("swift test --package-path Packages/RedDragonSim", lane="red-dragon"))
         self.assertFalse(self.blocked("TMPDIR=/x swift test -j 4 --package-path P --scratch-path /Volumes/GM7/s"))
@@ -277,6 +300,64 @@ Executed 577 tests, with 1 failure (0 unexpected) in 916.3 (916.5) seconds
             self.assertFalse(XJ.judge("** BUILD FAILED **\n", set())[0])
             self.assertFalse(XJ.judge("nothing ran\n", set())[0])
 
+    def test_unrecognized_failures_fail(self):
+        log = "Executed 577 tests, with 2 failures (0 unexpected) in 900 (900) seconds\n"
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(XJ.judge(log, set(M["xcode_test_allowed_failures"]))[0])
+            self.assertTrue(XJ.judge("Executed 3 tests, with 0 failures (0 unexpected) in 1 (1) seconds\n", set())[0])
+
+
+class PbxprojTests(unittest.TestCase):
+    PBX = """
+/* Begin PBXBuildFile section */
+\t\tAAAAAAAAAAAAAAAAAAAAAAA1 /* Good.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBBBB1 /* Good.swift */; };
+\t\tAAAAAAAAAAAAAAAAAAAAAAA2 /* NoPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBBBB2 /* NoPhase.swift */; };
+\t\tBBBBBBBBBBBBBBBBBBBBBBB1 /* Good.swift */ = {isa = PBXFileReference; path = Good.swift; sourceTree = "<group>"; };
+\t\tBBBBBBBBBBBBBBBBBBBBBBB2 /* NoPhase.swift */ = {isa = PBXFileReference; path = NoPhase.swift; sourceTree = "<group>"; };
+\t\tBBBBBBBBBBBBBBBBBBBBBBB3 /* Old.swift */ = {isa = PBXFileReference; path = Old.swift; sourceTree = "<group>"; };
+\t\tCCCCCCCCCCCCCCCCCCCCCCC1 /* Pools */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Pools; sourceTree = "<group>"; };
+\t\t\t\tBBBBBBBBBBBBBBBBBBBBBBB1 /* Good.swift */,
+\t\t\t\tBBBBBBBBBBBBBBBBBBBBBBB2 /* NoPhase.swift */,
+\t\t\t\tAAAAAAAAAAAAAAAAAAAAAAA1 /* Good.swift in Sources */,
+"""
+
+    def test_each_line_kind_is_checked(self):
+        import re
+        miss = lambda n: [k for k, p in L._pbx_patterns(n) if not re.search(p, self.PBX, re.M)]
+        self.assertEqual(miss("Good.swift"), [])
+        self.assertEqual(miss("NoPhase.swift"), ["Sources"])
+
+    def test_synchronized_group_is_skipped(self):
+        r = Repo()
+        try:
+            r.write("HSTracker/Cards/Pools/A.swift", "// a\n")
+            r.write("HSTracker/Legacy/Old.swift", "// registered\n")
+            r.commit("pools")
+            mb = L.merge_base("HEAD", cwd=r.dir)
+            sync = {"Pools"}
+            self.assertTrue(L._in_synchronized_group("HSTracker/Cards/Pools/B.swift", sync, self.PBX, mb, r.dir))
+            self.assertFalse(L._in_synchronized_group("HSTracker/Legacy/New.swift", sync, self.PBX, mb, r.dir))
+        finally:
+            r.close()
+
+
+class RebaseBranchTests(unittest.TestCase):
+    def test_branch_name_survives_rebase(self):
+        r = Repo()
+        try:
+            r.branch("rewrite/t3-09")
+            r.write("core/a.rs", "fn a() { 1 }\n")
+            r.commit("one")
+            sh(r.dir, "git", "checkout", "-q", "dev0923")
+            r.write("core/a.rs", "fn a() { 2 }\n")
+            r.commit("conflict")
+            sh(r.dir, "git", "checkout", "-q", "rewrite/t3-09")
+            subprocess.run(["git", "rebase", "dev0923"], cwd=r.dir, capture_output=True)
+            self.assertEqual(L.current_branch(r.dir), "rewrite/t3-09")
+            subprocess.run(["git", "rebase", "--abort"], cwd=r.dir, capture_output=True)
+        finally:
+            r.close()
+
 
 class ManifestTests(unittest.TestCase):
     def test_settings_json_is_valid_and_has_hooks(self):
@@ -284,11 +365,21 @@ class ManifestTests(unittest.TestCase):
         if not p.exists():
             self.skipTest("settings.json 还没写")
         s = json.loads(p.read_text(encoding="utf-8"))
-        for ev in ("SessionStart", "PreToolUse", "Stop"):
+        for ev in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"):
             self.assertIn(ev, s["hooks"])
+        stop = s["hooks"]["Stop"][0]["hooks"][0]
+        self.assertGreaterEqual(stop.get("timeout", 0), 600, "Stop hook 内部给 check.sh 540 s，hook 超时要更长")
+        matchers = {h.get("matcher") for h in s["hooks"]["PreToolUse"]}
+        self.assertIn("Bash", matchers)
+        self.assertIn("Edit|Write|NotebookEdit", matchers)
+        for entry in [h for evs in s["hooks"].values() for g in evs for h in g["hooks"]]:
+            script = entry["command"].split("/.claude/hooks/")[-1]
+            self.assertTrue((AGENT.parents[1] / ".claude" / "hooks" / script).exists(), script)
         deny = s["permissions"]["deny"]
-        self.assertIn("Bash(gh pr merge*)", deny)
-        self.assertIn("Edit(/scripts/agent/**)", deny)
+        for rule in ("Bash(gh pr merge*)", "Edit(/scripts/agent/**)", "Edit(/.claude/settings.json)",
+                     "Edit(/.claude/hooks/**)", "Bash(cargo *)"):
+            self.assertIn(rule, deny)
+        self.assertNotIn("allow", s.get("permissions", {}), "门禁只加 deny，不在项目级放开任何命令")
 
 
 if __name__ == "__main__":

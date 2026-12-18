@@ -15,13 +15,14 @@ cd "$ROOT" || exit 0
 
 STATE="$(git rev-parse --git-dir)/agent"
 mkdir -p "$STATE"
-fp=$( { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD --binary | shasum; } 2>/dev/null | shasum | cut -c1-40)
+fp=$( { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD --binary | shasum
+        git ls-files -o --exclude-standard -z | xargs -0 shasum 2>/dev/null; } 2>/dev/null | shasum | cut -c1-40)
 [ "$(cat "$STATE/stop-ok" 2>/dev/null)" = "$fp" ] && exit 0
 
 lane=$(python3 -B scripts/agent/lane.py which --quiet 2>/dev/null) || exit 0
 base=$(python3 -B scripts/agent/lane.py base --lane "$lane" 2>/dev/null)
-mb=$(git merge-base "$base" HEAD 2>/dev/null) || exit 0
-if [ -z "$(git diff --name-only "$mb")" ] && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+mb=$(git merge-base "$base" HEAD 2>/dev/null) || mb=""   # 找不到基座：照常跑 check.sh，由它报「环境缺失」
+if [ -n "$mb" ] && [ -z "$(git diff --name-only "$mb")" ] && [ -z "$(git ls-files --others --exclude-standard)" ]; then
     echo "$fp" > "$STATE/stop-ok"
     exit 0
 fi

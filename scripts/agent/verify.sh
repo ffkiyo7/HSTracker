@@ -42,7 +42,8 @@ STEPS_JSON="$LOGDIR/steps.jsonl"
 : > "$STEPS_JSON"
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
+# 证据是给合并门看的：基座不认 agentBase，按本线默认基座（重写 = origin/dev0923）
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE" --default)
 MB=$(git merge-base "$BASE" HEAD)
 
 NICE=""
@@ -80,16 +81,36 @@ XCODE_ENV=(env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_
            PATH=/usr/bin:/bin:/usr/sbin:/sbin)
 XCODE_ARGS=(-project HSTracker.xcodeproj -scheme HSTracker -configuration Debug -destination 'platform=macOS')
 
-# Xcode 同一时间只跑一份（多个 worktree 同时跑 test 会互相拖慢、超时）
+# Xcode 同一时间只跑一份（多个 worktree 同时跑 test 会互相拖慢、超时）。
+# 锁目录里放一个以持有者 PID 命名的空目录；持有者已经不在（会话被杀、TaskStop）就当陈旧锁收回。
+# 只用 mkdir / rmdir，不删文件。
+XLOCK="$COMMON/agent/xcode.lock"
+HOLDING=0
 xcode_lock() {
-    local lock="$COMMON/agent/xcode.lock"
-    local waited=0
-    until mkdir "$lock" 2>/dev/null; do
-        if [ $waited -ge 3600 ]; then echo "等 Xcode 锁超过 1 小时：$lock（确认没有别的 verify 在跑再 rmdir 它）"; return 3; fi
+    local waited=0 pid
+    until mkdir "$XLOCK" 2>/dev/null; do
+        pid=$(ls "$XLOCK" 2>/dev/null | head -1)
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            echo "收回陈旧的 Xcode 锁（PID $pid 已不在）"
+            rmdir "$XLOCK/$pid" "$XLOCK" 2>/dev/null || true
+            continue
+        fi
+        if [ -z "$pid" ] && [ $waited -ge 120 ]; then
+            echo "Xcode 锁没有 PID 记录，按陈旧锁收回"; rmdir "$XLOCK" 2>/dev/null || true; continue
+        fi
+        if [ $waited -ge 3600 ]; then echo "等 Xcode 锁超过 1 小时（持有者 PID ${pid:-?}）：$XLOCK"; return 3; fi
         sleep 30; waited=$((waited + 30))
     done
+    mkdir "$XLOCK/$$"
+    HOLDING=1
 }
-xcode_unlock() { rmdir "$COMMON/agent/xcode.lock" 2>/dev/null || true; }
+xcode_unlock() {
+    [ $HOLDING = 1 ] || return 0
+    rmdir "$XLOCK/$$" "$XLOCK" 2>/dev/null || true
+    HOLDING=0
+}
+trap xcode_unlock EXIT
+trap 'xcode_unlock; exit 130' INT TERM HUP
 
 xcode_build() {
     local action=build
@@ -121,7 +142,7 @@ echo "verify.sh：线 $LANE，分支 $BRANCH，commit ${SHA:0:12}，基座 ${MB:
 
 step "check.sh（快检）" "$AGENT/check.sh" --lane "$LANE"
 step "lane check（只看已提交）" $PY "$AGENT/lane.py" check --lane "$LANE" --committed
-step "lane check（CI 口径）" $PY "$AGENT/lane.py" check --ci --branch "$BRANCH" --base "$BASE"
+step "lane check（CI 口径）" $PY "$AGENT/lane.py" check --ci --branch "$BRANCH" --base "$(json_get "m['base_ref']")"
 
 case "$LANE" in
     rewrite)

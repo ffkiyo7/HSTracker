@@ -29,7 +29,9 @@ EFFORT="${REVIEW_EFFORT:-high}"
 MAX_ROUNDS="${REVIEW_MAX_ROUNDS:-3}"
 
 json_get() { $PY -c "import json,sys;m=json.load(open('$AGENT/lanes.json'));print(eval(sys.argv[1]) or '')" "$1"; }
-BASE=$($PY "$AGENT/lane.py" base --lane "$LANE")
+# 审查一律对本线默认基座（重写 = origin/dev0923）的 merge-base 做 diff，不认 agentBase：
+# 合并门核对的就是这个基座，叠加分支也得把下层一起审
+BASE=$($PY "$AGENT/lane.py" base --lane "$LANE" --default)
 SHA=$(git rev-parse HEAD)
 BRANCH=$(git symbolic-ref --quiet --short HEAD || echo detached)
 MB=$(git merge-base "$BASE" HEAD)
@@ -44,8 +46,6 @@ if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
     echo "review.sh：$BRANCH 已审 $rounds 轮，不再自动审。把最后一轮的发现交给用户决定。" >&2
     exit 4
 fi
-echo $((rounds + 1)) > "$ROUNDS_FILE"
-
 IN="$RDIR/$SHA.input"
 mkdir -p "$IN"
 git show "$BASE:REVIEW.md" > "$IN/REVIEW.md" 2>/dev/null || cp REVIEW.md "$IN/REVIEW.md"
@@ -59,14 +59,19 @@ if [ -f "$EV" ]; then cp "$EV" "$IN/evidence.json"; else echo '{"missing": true}
 
 OUT="$RDIR/$SHA.md"
 echo "review.sh：第 $((rounds + 1)) 轮，线 $LANE，${MB:0:10}..${SHA:0:10}，模型 $MODEL/$EFFORT"
-HSTRACKER_AGENT_HOOKS=off claude -p --model "$MODEL" --effort "$EFFORT" --tools "Read,Grep,Glob" \
-    --permission-prompts none --add-dir "$IN" "你是独立审查者，只读，看不到作者的会话。当前目录是待审代码的 worktree，commit ${SHA}，分支 ${BRANCH}，属于「${LANE}」线。
+# 提示词从 stdin 传：--add-dir 收多个目录，提示词放在它后面会被当成第二个目录
+PROMPT="你是独立审查者，只读，看不到作者的会话。当前目录是待审代码的 worktree，commit ${SHA}，分支 ${BRANCH}，属于「${LANE}」线。
 材料在 ${IN}：REVIEW.md（审查规则，以它为准）、AGENTS.md（仓库约束）、diff.patch（${MB}..${SHA}，已排除生成物）、commits.txt、evidence.json（scripts/agent/verify.sh 留的验证证据；missing 表示没跑）。
 需要上下文时读 worktree 里的源码。按 REVIEW.md 审，输出格式照 REVIEW.md 末尾。最后两行必须单独成行：
 VERDICT: APPROVE 或 REQUEST_CHANGES 或 ESCALATE_TO_HUMAN
-IMPORTANT: <Important 条数>" > "$OUT"
+IMPORTANT: <Important 条数>"
+printf '%s' "$PROMPT" | HSTRACKER_AGENT_HOOKS=off claude -p --model "$MODEL" --effort "$EFFORT" \
+    --tools "Read,Grep,Glob" --permission-prompts none --add-dir "$IN" > "$OUT.tmp"
 rc=$?
-[ $rc -eq 0 ] || { echo "review.sh：claude -p 退出码 $rc" >&2; exit 4; }
+[ $rc -eq 0 ] || { echo "review.sh：claude -p 退出码 $rc（不算轮数，输出在 $OUT.tmp）" >&2; exit 4; }
+grep -Eq '^VERDICT: *[A-Z_]+' "$OUT.tmp" || { echo "review.sh：输出里没有 VERDICT 行（不算轮数，见 $OUT.tmp）" >&2; exit 4; }
+printf '\nBASE: %s\n' "$MB" >> "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT"
+echo $((rounds + 1)) > "$ROUNDS_FILE"
 
 verdict=$(grep -Eo '^VERDICT: *[A-Z_]+' "$OUT" | tail -1 | sed 's/VERDICT: *//')
 important=$(grep -Eo '^IMPORTANT: *[0-9]+' "$OUT" | tail -1 | sed 's/IMPORTANT: *//')

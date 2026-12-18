@@ -1,5 +1,6 @@
 # 两条线的越线检查。只用 git + Python，不需要 GM7、Xcode 和任何密钥；不加 if 条件（跳过的 job 会被当成通过）。
 # 要真正挡住合并，需要在 GitHub 上给 dev0923 设分支保护，把「lanes」设为必过检查（docs/agent/README.md 第 6 节）。
+# 越线规则取集成分支上的 lane.py / lanes.json，PR 改不了审自己的规则；分支名经环境变量传入，不直接拼进脚本。
 name: agent-lanes
 on:
   pull_request:
@@ -10,18 +11,38 @@ jobs:
   lanes:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      BASE_REF: ${{ github.base_ref }}
+      HEAD_REF: ${{ github.head_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: 取集成分支上的门禁规则
+        run: |
+          mkdir -p "$RUNNER_TEMP/gate"
+          if git show "origin/$BASE_REF:scripts/agent/lane.py" > "$RUNNER_TEMP/gate/lane.py" 2>/dev/null \
+             && git show "origin/$BASE_REF:scripts/agent/lanes.json" > "$RUNNER_TEMP/gate/lanes.json" 2>/dev/null; then
+            echo "用 $BASE_REF 上的规则"
+          else
+            cp scripts/agent/lane.py scripts/agent/lanes.json "$RUNNER_TEMP/gate/"
+            echo "$BASE_REF 上还没有门禁脚本，用本 PR 的（只有引入门禁的那个 PR 会这样）"
+          fi
       - name: 一个 PR 只属于一条线、红龙不进 dev0923、共用看板分节
-        run: python3 -B scripts/agent/lane.py check --ci --base "origin/${{ github.base_ref }}" --branch "${{ github.head_ref }}"
+        run: python3 -B "$RUNNER_TEMP/gate/lane.py" check --ci --base "origin/$BASE_REF" --branch "$HEAD_REF"
       - name: 新 .swift 在 project.pbxproj 登记 4 处
-        run: python3 -B scripts/agent/lane.py pbxproj-check --committed --base "origin/${{ github.base_ref }}"
+        run: python3 -B "$RUNNER_TEMP/gate/lane.py" pbxproj-check --committed --base "origin/$BASE_REF"
       - name: .xcstrings 规则
         run: |
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q '\.xcstrings$'; then
-            python3 -B docs/tasks/tools/check_xcstrings.py --baseline "origin/${{ github.base_ref }}"
+          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -q '\.xcstrings$'; then
+            allow=()
+            if [ -f docs/tasks/xcstrings-allow-new-keys.txt ]; then
+              while IFS= read -r k; do
+                k="${k%%#*}"; k="$(echo "$k" | xargs)"
+                [ -n "$k" ] && allow+=(--allow-new-key "$k")
+              done < docs/tasks/xcstrings-allow-new-keys.txt
+            fi
+            python3 -B docs/tasks/tools/check_xcstrings.py --baseline "origin/$BASE_REF" "${allow[@]}"
           else
             echo "没改 .xcstrings"
           fi

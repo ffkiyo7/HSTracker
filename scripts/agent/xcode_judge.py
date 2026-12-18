@@ -38,6 +38,12 @@ def judge(text: str, allowed: set[str]) -> tuple[bool, list[str]]:
     if st:
         reasons.append("Swift Testing 失败：" + "、".join(st[:10]))
     total = max((e[0] for e in executed), default=0)
+    if executed:
+        # 最大的那条汇总是整次运行。汇总里的失败数按断言计（一项测试可以挂好几条），没法和失败测试数逐一对上；
+        # 但汇总说有失败、却一条「Test Case … failed」都没认出来，说明日志格式变了，按不通过算
+        failures_total = max(executed, key=lambda e: e[0])[1]
+        if failures_total > 0 and not failing:
+            reasons.append(f"汇总里有 {failures_total} 处失败，但没认出是哪些测试：日志格式可能变了，按不通过算")
     print(f"Xcode test：执行 {total} 项；失败 {len(failing)} 项"
           + (f"（{'、'.join(failing)}）" if failing else "")
           + f"；允许清单 {sorted(allowed)}")

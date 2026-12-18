@@ -73,10 +73,13 @@ need_carddb() {
 step "lane check（越线检查）" $PY "$AGENT/lane.py" check --lane "$LANE"
 step "pbxproj 登记（新 .swift 4 处）" $PY "$AGENT/lane.py" pbxproj-check --base "$MB"
 if changed '\.xcstrings$'; then
+    # 新游戏词条的放行清单：入库的 docs/tasks/xcstrings-allow-new-keys.txt（CI 也读它），一行一个 key，# 起注释
     allow=()
-    allow_file="$(git rev-parse --git-dir)/agent/xcstrings-allow-new-keys"
-    if [ -f "$allow_file" ]; then
-        while IFS= read -r k; do [ -n "$k" ] && allow+=(--allow-new-key "$k"); done < "$allow_file"
+    if [ -f docs/tasks/xcstrings-allow-new-keys.txt ]; then
+        while IFS= read -r k; do
+            k="${k%%#*}"; k="$(echo "$k" | xargs)"
+            [ -n "$k" ] && allow+=(--allow-new-key "$k")
+        done < docs/tasks/xcstrings-allow-new-keys.txt
     fi
     step "xcstrings 规则" $PY docs/tasks/tools/check_xcstrings.py --baseline "$MB" "${allow[@]+"${allow[@]}"}"
 fi

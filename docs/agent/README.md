@@ -56,9 +56,11 @@
 
 **deny 规则**（`.claude/settings.json`，从 worktree 根目录启动会话才生效）：强推、`reset --hard`、`checkout --`、`restore`、`clean`、`stash drop/clear`、`branch -D`、`worktree remove --force`、直接 `gh pr merge` / `gh api …merge…`、`gh release`、`gh repo delete`、推 upstream；裸 `cargo` / `rustc` / `rustup`；`xcodebuild -download*`、`simctl runtime add`；读 `.env`；编辑门禁文件；编辑 GM7 上的语料和红龙产物。
 
-**PreToolUse hook**（`lane.py guard` / `bash-guard`，按文件所在 worktree 的分支判线，能看穿 `cd x && …` 这类组合命令）：越线改文件；集成分支上直接改；递归 / 强制 `rm`（临时目录除外）；重写分支合并 red-dragon；直推 `dev0923`；红龙分支 push；`--reset-fails`；`swift build/test` 不带 `--scratch-path`；往守护进程的 scratch 构建 release rdsim。
+**PreToolUse hook**（`lane.py guard` / `bash-guard`，按文件所在 worktree 的分支判线；组合命令逐段看，跟随 `cd X &&` 和 `git -C X`，heredoc 正文不当命令）：越线改文件；集成分支上直接改；手改验证证据、审查结果和 Stop 记录（`.git/agent/`）；递归 / 强制 `rm`（临时目录除外）；重写分支合并 red-dragon；直推 `dev0923`；红龙分支 push；`--reset-fails`；`swift build/test` 不带 `--scratch-path`；往守护进程的 scratch 构建 release rdsim。
 
-**CI**（`.github/workflows/agent-lanes.yml`，PR 到 `dev0923` 时跑，不要密钥）：一个 PR 只属于一条线、红龙文件不进 `dev0923`、共用看板分节、pbxproj 登记、`.xcstrings`、门禁脚本单测。
+**CI**（`.github/workflows/agent-lanes.yml`，PR 到 `dev0923` 时跑，不要密钥）：一个 PR 只属于一条线、红龙文件不进 `dev0923`、共用看板分节、pbxproj 登记（Xcode 同步组目录里的文件不用登记，自动跳过）、`.xcstrings`、门禁脚本单测。越线规则取 `dev0923` 上的 `lane.py` / `lanes.json`，`merge-gate.sh` 也一样，PR 改不了审自己的规则。
+
+**`.xcstrings` 新词条放行**：新游戏词条的 key 写进 `docs/tasks/xcstrings-allow-new-keys.txt`（一行一个，`#` 起注释），本地 `check.sh` 和 CI 都读它，等于 `--allow-new-key`。
 
 门禁文件：`.claude/settings.json`、`.claude/hooks/`、`scripts/agent/`、`REVIEW.md`、`.github/workflows/`。Claude 改不了它们（deny），改规矩由你本人动手，或在 `chore/agent-*` worktree 里临时去掉那几条 deny 让 Claude 改、你合。
 
@@ -79,6 +81,7 @@
 
 - hook 和 deny 只在本机、并且会话从带这些文件的 worktree 启动时生效。红龙分支还没有这套文件（它从不合 `dev0923`），在红龙分支上开的会话目前只有 CI 管不到的「靠自觉」。
 - deny 只看命令文本，`sh -c '…'`、`/usr/bin/git` 这类写法看不穿；hook 能看穿组合命令，但也不是安全边界。
+  Bash 仍然改得动门禁文件（比如 `sed -i`），所以真正的防线是 CI 和 `merge-gate.sh`：它们按 `dev0923` 上的规则判，重写 PR 碰了门禁文件就过不了。
 - Stop hook 每回合最多拦 3 次，放行后代码可能仍是红的；`merge-gate.sh` 只认同一 commit 的全过证据，所以红的进不了 `dev0923`。
 - 证据和审查结果放在 `.git/agent/` 里，不入库；换机器要重跑。
 - 叠在另一个还没合的分支上开工时，越线检查默认从本线基座（`origin/dev0923`）算起，会把下层分支的改动也算进来。

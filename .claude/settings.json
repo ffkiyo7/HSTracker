@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh", "timeout": 30 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/on-prompt.sh", "timeout": 10 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-edit.sh", "timeout": 20 }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pre-bash.sh", "timeout": 20 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/on-stop.sh", "timeout": 600 }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push upstream*)",
+      "Bash(git reset --hard*)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git branch -D *)",
+      "Bash(git worktree remove --force*)",
+      "Bash(git worktree remove * --force*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh api *merge*)",
+      "Bash(gh release *)",
+      "Bash(gh repo delete*)",
+      "Bash(cargo)",
+      "Bash(cargo *)",
+      "Bash(rustup *)",
+      "Bash(rustc *)",
+      "Bash(xcodebuild -downloadPlatform*)",
+      "Bash(xcodebuild -downloadAllPlatforms*)",
+      "Bash(xcodebuild * -downloadPlatform*)",
+      "Bash(xcodebuild * -downloadAllPlatforms*)",
+      "Bash(xcrun simctl runtime add*)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/scripts/agent/**)",
+      "Edit(/REVIEW.md)",
+      "Edit(/.github/workflows/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/oracle/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/oracle-holdout-t2-06/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/raw/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/hover-calibration/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/red-dragon-sim/champion/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/red-dragon-sim/runs/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/red-dragon-sim/runs-stage-b/**)",
+      "Edit(//Volumes/GM7/hstracker-corpus/red-dragon-sim/used-seeds.txt)"
+    ]
+  }
+}
