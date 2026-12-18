@@ -93,6 +93,7 @@ pub struct CardDb {
     dbf_index: &'static [u8],
     collectible: &'static [u8],
     terms: &'static [u8],
+    pools: &'static [u8],
 }
 
 impl fmt::Debug for CardDb {
@@ -137,10 +138,10 @@ impl CardDb {
         if b.len() < format::HEADER_SIZE || b[..8] != format::MAGIC {
             return Err(err("magic 不对"));
         }
-        if u32_at(b, 8) != format::VERSION {
+        let version = u32_at(b, 8);
+        if version != format::VERSION {
             return Err(FormatError(format!(
-                "版本 {} 不是 {}",
-                u32_at(b, 8),
+                "版本 {version} 不是 {}（版本 2 起含 L1 静态卡池段；旧版本不能当作空卡池读），请重跑 scripts/build-rust.sh xtask sync-cards",
                 format::VERSION
             )));
         }
@@ -167,6 +168,7 @@ impl CardDb {
             dbf_index: secs[format::SEC_DBF_INDEX],
             collectible: secs[format::SEC_COLLECTIBLE],
             terms: secs[format::SEC_TERMS],
+            pools: secs[format::SEC_STATIC_POOLS],
         };
         if db.cards.len() != n * rec::SIZE
             || !db.id_index.len().is_multiple_of(format::ID_INDEX_ENTRY)
@@ -181,6 +183,14 @@ impl CardDb {
         let term_count = u32_at(db.terms, 0) as usize;
         if db.terms.len() != 4 + term_count * format::TERM_ENTRY {
             return Err(err("词条段长度不符"));
+        }
+        if db.pools.len() < format::POOL_HEADER {
+            return Err(err("静态卡池段长度不符"));
+        }
+        let pool_count = u32_at(db.pools, 0) as usize;
+        let head = format::POOL_HEADER + pool_count * format::POOL_ENTRY;
+        if db.pools.len() < head || !(db.pools.len() - head).is_multiple_of(4) {
+            return Err(err("静态卡池段长度不符"));
         }
         Ok(db)
     }
@@ -236,7 +246,83 @@ impl CardDb {
                 return Err(err("词条字符串引用越界"));
             }
         }
+        let targets = (db.pools.len() - db.pool_targets_at()) / 4;
+        let mut prev: Option<u32> = None;
+        for e in db.pool_entries() {
+            let (source, start, len) = (u32_at(e, 0), u32_at(e, 4), u32_at(e, 8));
+            if source >= count || prev.is_some_and(|p| p >= source) {
+                return Err(err("静态卡池源卡越界或没有严格升序"));
+            }
+            prev = Some(source);
+            if start as usize + len as usize > targets
+                || u32_at(e, 12) & !format::POOL_LOOKUP_BY != 0
+            {
+                return Err(err("静态卡池关联卡引用越界或 flags 非法"));
+            }
+        }
+        for t in db.pools[db.pool_targets_at()..].as_chunks::<4>().0 {
+            if u32::from_le_bytes(*t) >= count {
+                return Err(err("静态卡池关联卡越界"));
+            }
+        }
         Ok(())
+    }
+
+    fn pool_count(&self) -> usize {
+        u32_at(self.pools, 0) as usize
+    }
+
+    fn pool_targets_at(&self) -> usize {
+        format::POOL_HEADER + self.pool_count() * format::POOL_ENTRY
+    }
+
+    fn pool_entries(&self) -> impl Iterator<Item = &'static [u8]> + use<> {
+        let pools = self.pools;
+        let n = self.pool_count();
+        (0..n).map(move |i| {
+            let at = format::POOL_HEADER + i * format::POOL_ENTRY;
+            &pools[at..at + format::POOL_ENTRY]
+        })
+    }
+
+    fn pool_from_entry(&self, e: &[u8]) -> StaticPool {
+        let start = self.pool_targets_at() + u32_at(e, 4) as usize * 4;
+        let len = u32_at(e, 8) as usize;
+        StaticPool {
+            source: CardIdx(u32_at(e, 0)),
+            lookup: if u32_at(e, 12) & format::POOL_LOOKUP_BY != 0 {
+                PoolLookup::By
+            } else {
+                PoolLookup::Any
+            },
+            targets: &self.pools[start..start + len * 4],
+        }
+    }
+
+    /// L1 静态卡池（`rules/static_pools.toml` 烘焙进来的表）：按源卡查。
+    ///
+    /// 源卡按 `cardsById`（同 id 后者覆盖）的 [`CardIdx`] 存；拿 [`CardDb::by_card_id`] 的结果来查。
+    pub fn static_pool(&self, source: CardIdx) -> Option<StaticPool> {
+        let n = self.pool_count();
+        let key = |i: usize| u32_at(self.pools, format::POOL_HEADER + i * format::POOL_ENTRY);
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            match key(mid).cmp(&source.0) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => {
+                    let at = format::POOL_HEADER + mid * format::POOL_ENTRY;
+                    return Some(self.pool_from_entry(&self.pools[at..at + format::POOL_ENTRY]));
+                }
+            }
+        }
+        None
+    }
+
+    /// 按源卡 [`CardIdx`] 升序遍历全部 L1 静态卡池。
+    pub fn static_pools(&self) -> impl Iterator<Item = StaticPool> + '_ {
+        self.pool_entries().map(|e| self.pool_from_entry(e))
     }
 
     /// 卡库对应的客户端 build。
@@ -407,6 +493,51 @@ impl CardDb {
             let e = &self.terms[4 + i * format::TERM_ENTRY..];
             (self.str_ref(e, 0), self.str_ref(e, 8))
         })
+    }
+}
+
+/// 旧版取卡方式（决定关联卡在当前卡库里能不能取到）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolLookup {
+    /// `Cards.any(byId:)`：卡库里有就取到。
+    Any,
+    /// `Cards.by(cardId:)`：英雄技能、英雄皮肤（`HERO_SKINS` 系列的英雄）取不到。
+    By,
+}
+
+/// 一条 L1 静态卡池（`rules/static_pools.toml` 的一条 `[[pool]]`）。
+#[derive(Debug, Clone, Copy)]
+pub struct StaticPool {
+    source: CardIdx,
+    lookup: PoolLookup,
+    targets: &'static [u8],
+}
+
+impl StaticPool {
+    /// 源卡。
+    pub fn source(&self) -> CardIdx {
+        self.source
+    }
+
+    /// 旧版取卡方式。
+    pub fn lookup(&self) -> PoolLookup {
+        self.lookup
+    }
+
+    /// 关联卡槽位数（含取不到的）。
+    pub fn len(&self) -> usize {
+        self.targets.len() / 4
+    }
+
+    /// 是否没有槽位（烘焙时已拒绝空列表，正常恒为 `false`）。
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+
+    /// 关联卡，保持旧版顺序、可重复。
+    pub fn targets(&self) -> impl Iterator<Item = CardIdx> + use<> {
+        let t = self.targets;
+        (0..t.len() / 4).map(move |i| CardIdx(u32_at(t, i * 4)))
     }
 }
 
@@ -702,6 +833,47 @@ mod tests {
         assert!(CardSet::Brm.is_wild_set() && !CardSet::Be.is_wild_set());
         assert!(CardSet::Vanilla.is_classic_set());
         assert_eq!(CardSet::from_db_id(1), CardSet::Other(1));
+    }
+
+    #[test]
+    fn static_pools_lookup() {
+        let db = db();
+        let husk = db.by_card_id("EDR_810").expect("丑恶的残躯");
+        let pool = db.static_pool(husk).expect("EDR_810 是 L1 卡");
+        assert_eq!(pool.source(), husk);
+        assert_eq!(pool.lookup(), PoolLookup::Any);
+        let ids: Vec<_> = pool
+            .targets()
+            .map(|t| db.card(t).card_id().as_str())
+            .collect();
+        assert_eq!(ids, ["EDR_810t"]);
+        assert!(db.static_pool(cards::CS2_231).is_none());
+        let all: Vec<_> = db.static_pools().collect();
+        assert!(!all.is_empty());
+        assert!(all.windows(2).all(|w| w[0].source() < w[1].source()));
+        for p in &all {
+            assert!(!p.is_empty());
+            assert_eq!(
+                db.static_pool(p.source()).map(|q| q.source()),
+                Some(p.source())
+            );
+            assert_eq!(p.targets().count(), p.len());
+        }
+    }
+
+    /// B5：旧版本（1 = T3-02 之前、没有静态卡池段）的 `.bin` 读入时明确报错，不当空卡池读。
+    #[test]
+    fn rejects_old_version_explicitly() {
+        let mut v = hs_carddb_data::CARD_DEFS.to_vec();
+        v[8..12].copy_from_slice(&1u32.to_le_bytes());
+        let leaked: &'static [u8] = Box::leak(v.into_boxed_slice());
+        let err = CardDb::from_bytes(leaked)
+            .expect_err("版本 1 必须报错")
+            .to_string();
+        assert!(
+            err.contains("版本 1 不是 2") && err.contains("sync-cards"),
+            "{err}"
+        );
     }
 
     #[test]

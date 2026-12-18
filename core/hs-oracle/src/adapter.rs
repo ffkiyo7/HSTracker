@@ -6,19 +6,19 @@
 
 use std::borrow::Cow;
 
-use hs_engine::views::{opponent_hand, opponent_tracker, player_tracker};
+use hs_engine::views::{opponent_hand, opponent_tracker, player_tracker, related_cards};
 use hs_engine::{
     DeckCard, DeckSideboard, DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode,
 };
 use hs_log::TimelineLine;
 use hs_model::{
-    CardRow, CardZoneGroups, CardZoneStatus, EntityCardRef, ExtraInfo, GameTag, LogTime, PlayerId,
-    TrackerCounts, TrackerSettings,
+    CardRow, CardZoneGroups, CardZoneStatus, EntityCardRef, ExtraInfo, GameTag, LogTime,
+    OpponentTrackerView, PlayerId, PlayerTrackerView, TrackerCounts, TrackerSettings,
 };
 
 use crate::project::{
-    AsEngineRef, BaselineMode, EngineRef, OracleView, PushOutcome, ReplayEngine, RewindEvent,
-    oracle_card_id,
+    AsEngineRef, BaselineMode, DiffScope, EngineRef, OracleView, PushOutcome, ReplayEngine,
+    RewindEvent, oracle_card_id,
 };
 use crate::record::{
     OracleCardRow, OracleCardZoneGroups, OracleDeckCard, OracleEntity, OracleExtraInfo,
@@ -26,6 +26,7 @@ use crate::record::{
     OraclePlainDeck, OraclePlayerTracker, OraclePositionalCardRow, OracleSideboard, OracleState,
     OracleTrackerCounts,
 };
+use crate::related::RelatedLayer;
 use crate::structure::{BoundDeck, MatchInfo};
 
 /// `hs-engine` 的对账适配器。
@@ -33,6 +34,10 @@ use crate::structure::{BoundDeck, MatchInfo};
 pub struct EngineAdapter {
     engine: Engine,
     player_deck: Option<OraclePlainDeck>,
+    /// 要投影的阶段 3 投影（已摘除项；默认口径为空，一项都不算）。
+    stage3: Vec<&'static str>,
+    /// `--related-layer` 的按层过滤（两边同口径过滤）。
+    related_layer: Option<RelatedLayer>,
 }
 
 impl Default for EngineAdapter {
@@ -42,14 +47,52 @@ impl Default for EngineAdapter {
         Self {
             engine,
             player_deck: None,
+            stage3: Vec::new(),
+            related_layer: None,
         }
     }
 }
 
 impl EngineAdapter {
-    /// 干净引擎，设置同 Oracle 导出时。
+    /// 干净引擎，设置同 Oracle 导出时；不投影任何阶段 3 投影（默认口径用）。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 按对账口径建：只投影本口径摘除了的阶段 3 投影，`--related-layer` 时同口径过滤。
+    pub fn for_scope(scope: &DiffScope) -> Self {
+        Self {
+            stage3: scope.unexcluded_panels(),
+            related_layer: scope.related_layer.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// 阶段 3 投影：只算本口径摘除了的项；还没实现的项不出现（对账时按 `null` 报「尚未实现」）。
+    ///
+    /// T3-02 起有 `related_cards`（L1 静态卡池）与 `opponent_tracker.related_cards`（L1 没有
+    /// 「对手可能持有」的卡，恒为空数组）。
+    fn project_stage3(
+        &self,
+        st: &GameState,
+        player: &PlayerTrackerView,
+        opponent: &OpponentTrackerView,
+    ) -> crate::record::Stage3Panels {
+        let mut out = Vec::new();
+        for &panel in &self.stage3 {
+            let mut value = match panel {
+                "related_cards" => {
+                    crate::related::project_related_cards(&related_cards(st, player, opponent))
+                }
+                "opponent_tracker.related_cards" => serde_json::Value::Array(Vec::new()),
+                _ => continue,
+            };
+            if let Some(layer) = &self.related_layer {
+                layer.filter(panel, &mut value);
+            }
+            out.push((panel, value));
+        }
+        crate::record::Stage3Panels(out)
     }
 
     /// 内部引擎（性能摸底与测试用）。
@@ -188,8 +231,7 @@ fn project_counts(c: TrackerCounts) -> OracleTrackerCounts {
     }
 }
 
-fn project_player_tracker(st: &GameState) -> OraclePlayerTracker {
-    let v = player_tracker(st);
+fn project_player_tracker(v: &PlayerTrackerView) -> OraclePlayerTracker {
     OraclePlayerTracker {
         mode: if v.groups.is_some() {
             "zone_groups"
@@ -215,8 +257,7 @@ fn project_player_tracker(st: &GameState) -> OraclePlayerTracker {
 }
 
 /// `package_cards` / `package_label` 构筑下恒空，`related_cards` 归阶段 3，都留默认值。
-fn project_opponent_tracker(st: &GameState) -> OracleOpponentTracker {
-    let v = opponent_tracker(st);
+fn project_opponent_tracker(v: &OpponentTrackerView) -> OracleOpponentTracker {
     let mut t = OracleOpponentTracker::default();
     t.cards = project_rows(&v.cards);
     t.groups = v.groups.as_ref().map(project_groups);
@@ -282,17 +323,17 @@ impl OracleView for EngineAdapter {
 
     fn project_state(&self, segment: u32) -> Cow<'_, OracleState> {
         let st = self.state();
+        let player = player_tracker(st);
+        let opponent = opponent_tracker(st);
         Cow::Owned(OracleState {
             segment,
             turn: st.turn_number(),
             step: hs_engine::step_name(self.engine.step_raw()),
             entities: project_entities(st),
             opponent_hand: project_opponent_hand(st),
-            player_tracker: project_player_tracker(st),
-            opponent_tracker: project_opponent_tracker(st),
-            // 阶段 3 投影由 `hs-rules`（`st.rules`）提供；T3-01 时规则状态为空、一项都不投影，
-            // 摘除口径下按「尚未实现」报 Diff。
-            stage3: crate::record::Stage3Panels::default(),
+            player_tracker: project_player_tracker(&player),
+            opponent_tracker: project_opponent_tracker(&opponent),
+            stage3: self.project_stage3(st, &player, &opponent),
         })
     }
 

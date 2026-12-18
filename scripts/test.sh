@@ -8,6 +8,8 @@
 #   4. 协议            scripts/build-rust.sh xtask gen-proto --check 与 xtask proto-roundtrip
 #                      （T2-08 落地 proto/schema.def 之前跳过并打印提示）
 #   5. 全量档          scripts/build-rust.sh oracle-diff --stage 2-full
+#   6. 关联卡 L1       scripts/build-rust.sh oracle-diff --stage 2-full --related-layer L1
+#                      （T3-02：只比源卡在盘点 L1 层的关联卡条目；留下 0 条即失败；T3-06 删除）
 #
 # GM7 或 Oracle 语料缺失时硬失败（退出 2），不做降级。
 #
@@ -68,5 +70,6 @@ else
     echo "==> [$step] 协议：跳过（proto/schema.def 尚不存在，T2-08 落地后自动启用）"
 fi
 run_step "全量档 Oracle 对账" "$BUILD_RUST" oracle-diff --stage 2-full
+run_step "关联卡 L1 静态卡池对账" "$BUILD_RUST" oracle-diff --stage 2-full --related-layer L1
 
 echo "test.sh: 全部 $step 步通过。"

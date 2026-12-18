@@ -1,0 +1,871 @@
+# T3-02 L1 静态卡池：盘点 rules/inventory.toml 里 layer = "L1" 的每张卡一条 [[pool]]。
+# 照旧 Swift 实现逐条搬：targets 保持 getRelatedCards 返回的顺序、不去重（重复即多个同名卡槽位）。
+#
+# 键：
+#   source   源卡 CardId（旧版 getCardId()）
+#   class    旧版 Swift 类名；file 为其所在文件（须与盘点一致）
+#   lookup   旧版取卡方式："any" = Cards.any(byId:)；"by" = Cards.by(cardId:)（英雄技能、英雄皮肤取不到，
+#            取不到的槽位不出现在 related_card_ids 里）
+#   targets  关联卡 CardId 列表
+#
+# 由 `scripts/build-rust.sh xtask sync-cards` 烘焙进 CardDefs.bin（L1 静态卡池段）；烘焙时检查：
+# 源卡 / 关联卡都在卡库里、源卡不重复、源卡集合 = 盘点 L1 卡集合（多一张少一张都失败）。
+# 与 Swift 源码逐条对照的测试：core/hs-rules/tests/static_pools.rs（全量档）。
+# 受限 TOML 子集（解析器 core/hs-rules/src/rules_toml.rs）：注释、[[pool]]、字符串、可跨行的字符串数组。
+
+# 丑恶的残躯 / Hideous Husk；关联卡继承自 LeechGenerator
+[[pool]]
+source = "EDR_810"
+class = "HideousHusk"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DeathKnight/HideousHusk.swift"
+lookup = "any"
+targets = ["EDR_810t"]
+
+# 感染吐息 / Infested Breath；关联卡继承自 LeechGenerator
+[[pool]]
+source = "EDR_814"
+class = "InfestedBreath"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DeathKnight/InfestedBreath.swift"
+lookup = "any"
+targets = ["EDR_810t"]
+
+# 尼珊德拉 / Nythendra
+[[pool]]
+source = "EDR_818"
+class = "Nythendra"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DeathKnight/Nythendra.swift"
+lookup = "any"
+targets = ["EDR_818t"]
+
+# 血虫感染 / Sanguine Infestation；关联卡继承自 LeechGenerator
+[[pool]]
+source = "EDR_817"
+class = "SanguineInfestation"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DeathKnight/SanguineInfestation.swift"
+lookup = "any"
+targets = ["EDR_810t"]
+
+# 恐魂腐蚀者 / Dreadsoul Corrupter；关联卡继承自 DormantDreadseedsGenerator
+[[pool]]
+source = "EDR_841"
+class = "DreadsoulCorrupter"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/DreadsoulCorrupter.swift"
+lookup = "any"
+targets = ["EDR_840t1", "EDR_840t", "EDR_840t2"]
+
+# 紧急会议 / Emergency Meeting；关联卡继承自 CrewmateGenerator
+[[pool]]
+source = "GDB_119"
+class = "EmergencyMeeting"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/EmergencyMeeting.swift"
+lookup = "by"
+targets = [
+    "GDB_471t8",
+    "GDB_471t",
+    "GDB_471t4",
+    "GDB_471t3",
+    "GDB_471t7",
+    "GDB_471t5",
+    "GDB_471t6",
+    "GDB_471t2",
+]
+
+# 格里什毒刺虫 / Gorishi Stinger
+[[pool]]
+source = "TLC_630t"
+class = "GorishiStinger"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/GorishiStinger.swift"
+lookup = "any"
+targets = ["TLC_903t"]
+
+# 格里什异种虫 / Gorishi Wasp
+[[pool]]
+source = "TLC_630"
+class = "GorishiWasp"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/GorishiWasp.swift"
+lookup = "any"
+targets = ["TLC_630t"]
+
+# 恐怖收割 / Grim Harvest；关联卡继承自 DormantDreadseedsGenerator
+[[pool]]
+source = "EDR_840"
+class = "GrimHarvest"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/GrimHarvest.swift"
+lookup = "any"
+targets = ["EDR_840t1", "EDR_840t", "EDR_840t2"]
+
+# 猎头 / Headhunt；关联卡继承自 CrewmateGenerator
+[[pool]]
+source = "GDB_473"
+class = "Headhunt"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/Headhunt.swift"
+lookup = "by"
+targets = [
+    "GDB_471t8",
+    "GDB_471t",
+    "GDB_471t4",
+    "GDB_471t3",
+    "GDB_471t7",
+    "GDB_471t5",
+    "GDB_471t6",
+    "GDB_471t2",
+]
+
+# 虫害侵扰 / Infestation
+[[pool]]
+source = "TLC_902"
+class = "Infestation"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/Infestation.swift"
+lookup = "any"
+targets = ["TLC_630t", "TLC_630t"]
+
+# 昆虫利爪 / Insect Claw
+[[pool]]
+source = "TLC_833"
+class = "InsectClaw"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/InsectClaw.swift"
+lookup = "any"
+targets = ["TLC_903t"]
+
+# 孵化咒符 / Sigil of Hatching
+[[pool]]
+source = "BE_873"
+class = "SigilOfHatching"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/SigilOfHatching.swift"
+lookup = "any"
+targets = ["BE_873t", "BE_873t", "BE_873t"]
+
+# 触须刺鞭 / Tentacle Lash；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_771"
+class = "TentacleLash"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/TentacleLash.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 沃罗尼招募官 / Voronei Recruiter；关联卡继承自 CrewmateGenerator
+[[pool]]
+source = "GDB_471"
+class = "VoroneiRecruiter"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/VoroneiRecruiter.swift"
+lookup = "by"
+targets = [
+    "GDB_471t8",
+    "GDB_471t",
+    "GDB_471t4",
+    "GDB_471t3",
+    "GDB_471t7",
+    "GDB_471t5",
+    "GDB_471t6",
+    "GDB_471t2",
+]
+
+# 飞龙之眠 / Wyvern's Slumber；关联卡继承自 DormantDreadseedsGenerator
+[[pool]]
+source = "EDR_820"
+class = "WyvernsSlumber"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/DemonHunter/WyvernsSlumber.swift"
+lookup = "any"
+targets = ["EDR_840t1", "EDR_840t", "EDR_840t2"]
+
+# 好奇的恐惧山猫 / Curious Grimlynx
+[[pool]]
+source = "BE_850t"
+class = "CuriousGrimlynx"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/CuriousGrimlynx.swift"
+lookup = "any"
+targets = ["BE_850"]
+
+# 死亡绽放 / Deathblossom
+[[pool]]
+source = "BE_802"
+class = "Deathblossom"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/Deathblossom.swift"
+lookup = "any"
+targets = ["BE_802t", "BE_802t"]
+
+# 永生血瓣花 / Eternal Bloodpetal
+[[pool]]
+source = "TLC_234"
+class = "EternalBloodpetal"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/EternalBloodpetal.swift"
+lookup = "by"
+targets = ["TLC_234t"]
+
+# 基利，艾露恩之眷 / Kiri, Chosen of Elune
+[[pool]]
+source = "DMF_733"
+class = "KiriChosenOfElune"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/KiriChosenOfElune.swift"
+lookup = "by"
+targets = ["DMF_058", "DMF_057"]
+
+# 待哺群雏 / Ravenous Flock
+[[pool]]
+source = "TLC_232"
+class = "RavenousFlock"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/RavenousFlock.swift"
+lookup = "any"
+targets = ["TLC_237t", "TLC_237t", "TLC_237t"]
+
+# 啸天龙蛋 / Skyscreamer Eggs
+[[pool]]
+source = "TLC_237"
+class = "SkyscreamerEggs"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Druid/SkyscreamerEggs.swift"
+lookup = "any"
+targets = ["TLC_237t", "TLC_237t", "TLC_237t", "TLC_237t"]
+
+# 发条群猪 / Clockwork Boars
+[[pool]]
+source = "BE_730"
+class = "ClockworkBoars"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/ClockworkBoars.swift"
+lookup = "any"
+targets = ["BE_730t", "BE_730t"]
+
+# 喷火器 / Flamespitter
+[[pool]]
+source = "BE_552"
+class = "Flamespitter"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/Flamespitter.swift"
+lookup = "any"
+targets = ["BE_553t"]
+
+# 穆拉克 / King Maluk
+[[pool]]
+source = "TIME_042"
+class = "KingMaluk"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/KingMaluk.swift"
+lookup = "by"
+targets = ["TIME_042t"]
+
+# 过去的银月城 / Past Silvermoon
+[[pool]]
+source = "TIME_810"
+class = "PastSilvermoon"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/PastSilvermoon.swift"
+lookup = "by"
+targets = ["TIME_810t1", "TIME_810t2"]
+
+# 现在的银月城 / Present Silvermoon
+[[pool]]
+source = "TIME_810t1"
+class = "PresentSilvermoon"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/PastSilvermoon.swift"
+lookup = "by"
+targets = ["TIME_810t2"]
+
+# 卡纳莎的故事 / Story of Carnassa
+[[pool]]
+source = "TLC_826"
+class = "StoryOfCarnassa"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/StoryOfCarnassa.swift"
+lookup = "by"
+targets = ["UNG_920t2"]
+
+# 修补 / Tinker
+[[pool]]
+source = "BE_553"
+class = "Tinker"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Hunter/Tinker.swift"
+lookup = "any"
+targets = ["BE_553t"]
+
+# 大法师安东尼达斯 / Archmage Antonidas
+[[pool]]
+source = "CORE_EX1_559"
+class = "ArchmageAntonidasCore"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/ArchmageAntonidasCore.swift"
+lookup = "by"
+targets = ["CORE_CS2_029"]
+
+# 私藏魔杖 / Contraband Wands
+[[pool]]
+source = "JAIL_312"
+class = "ContrabandWands"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/ContrabandWands.swift"
+lookup = "by"
+targets = ["EX1_277"]
+
+# 冰轮法师 / Icebelt Magi
+[[pool]]
+source = "BE_270"
+class = "IcebeltMagi"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/IcebeltMagi.swift"
+lookup = "any"
+targets = ["CS2_033"]
+
+# 伊希斯特 / Isiset
+[[pool]]
+source = "BE_259"
+class = "Isiset"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/Isiset.swift"
+lookup = "any"
+targets = ["BE_254", "BE_254"]
+
+# 镜像维度 / Mirror Dimension
+[[pool]]
+source = "TIME_006"
+class = "MirrorDimension"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/MirrorDimension.swift"
+lookup = "by"
+targets = ["TIME_006t1"]
+
+# 灵体采集者 / Spirit Gatherer
+[[pool]]
+source = "EDR_871"
+class = "SpiritGatherer"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/SpiritGatherer.swift"
+lookup = "any"
+targets = ["EDR_851t"]
+
+# 紫罗兰魔翼鸦 / Violet Spellwing
+[[pool]]
+source = "DRG_107"
+class = "VioletSpellwing"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Mage/VioletSpellwing.swift"
+lookup = "by"
+targets = ["EX1_277"]
+
+# 灭世者死亡之翼 / Deathwing, Worldbreaker
+[[pool]]
+source = "CATA_190h"
+class = "DeathwingWorldbreaker"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Multi/DeathwingWorldbreaker.swift"
+lookup = "by"
+targets = ["CATA_190t10", "CATA_190t11", "CATA_190t12", "CATA_190t13"]
+
+# 星港 / Starport
+[[pool]]
+source = "SC_403"
+class = "Starport"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Multi/Starport.swift"
+lookup = "any"
+targets = ["SC_403a", "SC_403b", "SC_403c", "SC_403d", "SC_403f"]
+
+# 大德鲁伊纳拉雷克斯 / Archdruid Naralex
+[[pool]]
+source = "WC_035"
+class = "ArchdruidNaralex"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/ArchdruidNaralex.swift"
+lookup = "by"
+targets = ["DREAM_04", "DREAM_05", "DREAM_02", "DREAM_01", "DREAM_03"]
+
+# 阿尔福斯 / Arfus
+[[pool]]
+source = "ICC_854"
+class = "Arfus"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/Arfus.swift"
+lookup = "by"
+targets = [
+    "ICC_314t5",
+    "ICC_314t6",
+    "ICC_314t4",
+    "ICC_314t8",
+    "ICC_314t7",
+    "ICC_314t3",
+    "ICC_314t2",
+    "ICC_314t1",
+]
+
+# 阿尔福斯 / Arfus；关联卡继承自 Arfus
+[[pool]]
+source = "CORE_ICC_854"
+class = "ArfusCorePlaceholder"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/Arfus.swift"
+lookup = "by"
+targets = [
+    "ICC_314t5",
+    "ICC_314t6",
+    "ICC_314t4",
+    "ICC_314t8",
+    "ICC_314t7",
+    "ICC_314t3",
+    "ICC_314t2",
+    "ICC_314t1",
+]
+
+# 克苏恩，帝国之眼 / C'Thun, Eye of the Empire；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_013"
+class = "CthunEyeOfTheEmpire"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/CthunEyeOfTheEmpire.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 滑行者巨怪 / Gargantuan Slitherer；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_204"
+class = "GargantuanSlitherer"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/GargantuanSlitherer.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 满怀希望的树妖 / Hopeful Dryad
+[[pool]]
+source = "EDR_001"
+class = "HopefulDryad"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/HopefulDryad.swift"
+lookup = "by"
+targets = ["DREAM_04", "DREAM_05", "DREAM_02", "DREAM_01", "DREAM_03"]
+
+# 护路者玛洛恩 / Malorne the Waywatcher
+[[pool]]
+source = "EDR_888"
+class = "MalorneTheWaywatcher"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/MalorneTheWaywatcher.swift"
+lookup = "any"
+targets = [
+    "EDR_819",
+    "EDR_421",
+    "EDR_209",
+    "EDR_480",
+    "EDR_430",
+    "EDR_259",
+    "EDR_895",
+    "EDR_527",
+    "EDR_031",
+    "EDR_489",
+    "EDR_471",
+]
+
+# 古神主谋尤格-萨隆 / Mastermind Yogg-Saron
+[[pool]]
+source = "BE_009"
+class = "MastermindYoggSaron"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/MastermindYoggSaron.swift"
+lookup = "any"
+targets = ["BE_009t1", "BE_009t2", "BE_009t3", "BE_009t4"]
+
+# 翼手龙蛋 / Pterrordax Egg
+[[pool]]
+source = "TLC_831"
+class = "PterrordaxEgg"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/PterrordaxEgg.swift"
+lookup = "any"
+targets = ["TLC_831t"]
+
+# 克苏恩的仆从 / Servants of C'Thun
+[[pool]]
+source = "BE_013t4"
+class = "ServantsOfCthun"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/ServantsOfCthun.swift"
+lookup = "any"
+targets = ["BE_013t5", "BE_013t5"]
+
+# 莎拉达希尔 / Shaladrassil
+[[pool]]
+source = "EDR_846"
+class = "Shaladrassil"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/Shaladrassil.swift"
+lookup = "any"
+targets = [
+    "DREAM_04",
+    "DREAM_05",
+    "DREAM_02",
+    "DREAM_01",
+    "DREAM_03",
+    "EDR_846t2",
+    "EDR_846t1",
+    "EDR_846t4",
+    "EDR_846t3",
+    "EDR_846t5",
+]
+
+# 克苏恩的子嗣 / Spawn of C'Thun；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_014"
+class = "SpawnOfCthun"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/SpawnOfCthun.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 黏弹爆破手 / Stickybomb Saboteur
+[[pool]]
+source = "CATA_186"
+class = "StickybombSaboteur"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/StickybombSaboteur.swift"
+lookup = "by"
+targets = ["CATA_186t"]
+
+# 时空旅行者 / Temporal Traveler
+[[pool]]
+source = "TIME_434"
+class = "TemporalTraveler"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/TemporalTraveler.swift"
+lookup = "by"
+targets = ["TIME_434t"]
+
+# 巫妖王 / The Lich King
+[[pool]]
+source = "ICC_314"
+class = "TheLichKing"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/TheLichKing.swift"
+lookup = "by"
+targets = [
+    "ICC_314t5",
+    "ICC_314t6",
+    "ICC_314t4",
+    "ICC_314t8",
+    "ICC_314t7",
+    "ICC_314t3",
+    "ICC_314t2",
+    "ICC_314t1",
+]
+
+# 亚煞极，泰坦杀神 / Y'Shaarj, Titan Bane
+[[pool]]
+source = "BE_784"
+class = "YshaarjTitanBane"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/YshaarjTitanBane.swift"
+lookup = "any"
+targets = ["BE_784t1", "BE_784t2", "BE_784t3", "BE_784t4"]
+
+# 投身战争 / March to War
+[[pool]]
+source = "BE_142"
+class = "MarchToWar"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/MarchToWar.swift"
+lookup = "any"
+targets = ["BE_142t"]
+
+# 过去的诺莫瑞根 / Past Gnomeregan
+[[pool]]
+source = "TIME_044"
+class = "PastGnomeregan"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/PastGnomeregan.swift"
+lookup = "by"
+targets = ["TIME_044t1", "TIME_044t2"]
+
+# 现在的诺莫瑞根 / Present Gnomeregan
+[[pool]]
+source = "TIME_044t1"
+class = "PresentGnomeregan"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/PastGnomeregan.swift"
+lookup = "by"
+targets = ["TIME_044t2"]
+
+# 太阳舞者 / Sundancer
+[[pool]]
+source = "BE_152"
+class = "Sundancer"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/Sundancer.swift"
+lookup = "any"
+targets = ["BE_152t"]
+
+# 阳炎清算 / Sun's Reckoning
+[[pool]]
+source = "BE_153"
+class = "SunsReckoning"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/SunsReckoning.swift"
+lookup = "any"
+targets = ["BE_153t"]
+
+# 坦克机械师 / Tankgineer
+[[pool]]
+source = "TIME_017"
+class = "Tankgineer"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/Tankgineer.swift"
+lookup = "by"
+targets = ["GVG_079"]
+
+# 伊瑞尔，希望信标 / Yrel, Beacon of Hope
+[[pool]]
+source = "GDB_141"
+class = "YrelBeaconOfHope"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Paladin/YrelBeaconOfHope.swift"
+lookup = "by"
+targets = ["BT_025", "BT_011", "BT_024"]
+
+# 黑暗执事 / Dark Deacon；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_012"
+class = "DarkDeacon"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/DarkDeacon.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 古言术：现 / Elder Word: Manifest
+[[pool]]
+source = "BE_222"
+class = "ElderWordManifest"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/ElderWordManifest.swift"
+lookup = "any"
+targets = ["BE_222t"]
+
+# 跟随幽灵 / Follow the Ghosts
+[[pool]]
+source = "CAP_802"
+class = "FollowTheGhosts"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/FollowTheGhosts.swift"
+lookup = "any"
+targets = ["CAP_802t"]
+
+# 过去的时光流汇 / Past Conflux
+[[pool]]
+source = "TIME_436"
+class = "PastConflux"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/PastConflux.swift"
+lookup = "by"
+targets = ["TIME_436t1", "TIME_436t2"]
+
+# 现在的时光流汇 / Present Conflux
+[[pool]]
+source = "TIME_436t1"
+class = "PresentConflux"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/PastConflux.swift"
+lookup = "by"
+targets = ["TIME_436t2"]
+
+# 灵质处决 / Slime 'em!
+[[pool]]
+source = "CAP_805"
+class = "SlimeEm"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Priest/SlimeEm.swift"
+lookup = "any"
+targets = ["CAP_805t"]
+
+# 潜踪掠食 / Ambush Predators
+[[pool]]
+source = "TLC_519"
+class = "AmbushPredators"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/AmbushPredators.swift"
+lookup = "any"
+targets = ["TLC_519t"]
+
+# 装扮商贩 / Costume Merchant
+[[pool]]
+source = "DINO_427"
+class = "CostumeMerchant"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/CostumeMerchant.swift"
+lookup = "by"
+targets = ["DINO_432", "DINO_403", "DINO_429", "DINO_428", "DINO_402"]
+
+# 滚灰兔 / Dust Bunny
+[[pool]]
+source = "MIS_706"
+class = "DustBunny"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/DustBunny.swift"
+lookup = "by"
+targets = ["GAME_005", "WW_001t", "EX1_014t", "CS2_082"]
+
+# 能量窃取 / Stolen Power
+[[pool]]
+source = "CATA_202"
+class = "StolenPower"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/StolenPower.swift"
+lookup = "by"
+targets = ["CATA_134", "CATA_820", "CATA_489", "CATA_479", "CATA_306"]
+
+# 时空上将钩尾 / Time Adm'ral Hooktail
+[[pool]]
+source = "TIME_713"
+class = "TimeAdmralHooktail"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/TimeAdmralHooktail.swift"
+lookup = "by"
+targets = ["TIME_713t"]
+
+# 欺诈之网 / Web of Deception
+[[pool]]
+source = "EDR_523"
+class = "WebOfDeception"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Rogue/WebOfDeception.swift"
+lookup = "by"
+targets = ["EDR_523t"]
+
+# 烬鳍鱼人 / Cinderfin
+[[pool]]
+source = "TLC_225"
+class = "Cinderfin"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/Cinderfin.swift"
+lookup = "by"
+targets = ["TLC_249"]
+
+# 附眼战槌 / Eyemaul
+[[pool]]
+source = "BE_349"
+class = "Eyemaul"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/Eyemaul.swift"
+lookup = "any"
+targets = ["BE_349t", "BE_349t"]
+
+# 能量仪式 / Ritual of Power
+[[pool]]
+source = "CATA_561"
+class = "RitualOfPower"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/RitualOfPower.swift"
+lookup = "by"
+targets = ["CATA_561t"]
+
+# 炽火缠身 / Sizzling Swarm
+[[pool]]
+source = "TLC_221"
+class = "SizzlingSwarm"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/SizzlingSwarm.swift"
+lookup = "by"
+targets = ["TLC_249"]
+
+# 熔爪巨龙 / Slagclaw
+[[pool]]
+source = "TLC_482"
+class = "Slagclaw"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/Slagclaw.swift"
+lookup = "by"
+targets = ["TLC_249", "TLC_249"]
+
+# 破霰元素 / Sleetbreaker
+[[pool]]
+source = "AV_260"
+class = "Sleetbreaker"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/Sleetbreaker.swift"
+lookup = "by"
+targets = ["AV_266"]
+
+# 雷霆动地 / Thunderquake
+[[pool]]
+source = "TIME_215"
+class = "Thunderquake"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/Thunderquake.swift"
+lookup = "by"
+targets = ["TIME_218"]
+
+# 凌空守望 / Watch Over；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_778"
+class = "WatchOver"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Shaman/WatchOver.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 至暗深处 / Darkest Depths
+[[pool]]
+source = "BE_087"
+class = "DarkestDepths"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/DarkestDepths.swift"
+lookup = "any"
+targets = ["BE_087t", "BE_087t"]
+
+# 死烂巨口 / Deathrot Maw
+[[pool]]
+source = "TLC_479"
+class = "DeathrotMaw"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/DeathrotMaw.swift"
+lookup = "any"
+targets = ["TLC_446t2", "TLC_446t3", "TLC_446t4"]
+
+# 教父卡扎库斯 / Godfather Kazakus
+[[pool]]
+source = "CAP_405"
+class = "GodfatherKazakus"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/GodfatherKazakus.swift"
+lookup = "any"
+targets = [
+    "CAP_405t9",
+    "CAP_405t2",
+    "CAP_405t3",
+    "CAP_405t4",
+    "CAP_405t5",
+    "CAP_405t6",
+    "CAP_405t7",
+    "CAP_405t8",
+    "CAP_405t1",
+]
+
+# 基希克斯 / Kith'ix
+[[pool]]
+source = "BE_090"
+class = "Kithix"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/Kithix.swift"
+lookup = "any"
+targets = ["BE_090t1", "BE_090t2", "BE_090t3"]
+
+# 克苏恩仪式 / Ritual of C'Thun；关联卡继承自 CthunAbilityCard
+[[pool]]
+source = "BE_726"
+class = "RitualOfCthun"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/RitualOfCthun.swift"
+lookup = "any"
+targets = ["BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4"]
+
+# 召唤仪式 / Ritual of Summoning
+[[pool]]
+source = "BE_085"
+class = "RitualOfSummoning"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/RitualOfSummoning.swift"
+lookup = "any"
+targets = ["BE_085t", "BE_085t"]
+
+# 暴君补剂 / Tonic of Tyranny
+[[pool]]
+source = "CAP_405t9"
+class = "TonicOfTyranny"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warlock/TonicOfTyranny.swift"
+lookup = "any"
+targets = ["LOOT_368"]
+
+# 火炮长 / Cannonmaster
+[[pool]]
+source = "CAP_107"
+class = "Cannonmaster"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/Cannonmaster.swift"
+lookup = "any"
+targets = ["CAP_107t"]
+
+# 克罗雷船长 / Captain Crowley
+[[pool]]
+source = "CAP_106"
+class = "CaptainCrowley"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/CaptainCrowley.swift"
+lookup = "any"
+targets = ["CAP_107t", "CAP_107t"]
+
+# 起源熔炉 / Forge of Origination
+[[pool]]
+source = "BE_561"
+class = "ForgeOfOrigination"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/ForgeOfOrigination.swift"
+lookup = "any"
+targets = ["BE_561t"]
+
+# 手持火炮 / Hand Cannon
+[[pool]]
+source = "CAP_103"
+class = "HandCannon"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/HandCannon.swift"
+lookup = "any"
+targets = ["CAP_107t"]
+
+# 眺望陆地 / Land Ho!
+[[pool]]
+source = "CAP_102"
+class = "LandHo"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/LandHo.swift"
+lookup = "any"
+targets = ["CAP_107t", "CAP_107t"]
+
+# 拉特维厄斯，城市之眼 / Latorvius, Gaze of the City
+[[pool]]
+source = "TLC_602t"
+class = "LatorviusGazeOfTheCity"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/LatorviusGazeOfTheCity.swift"
+lookup = "any"
+targets = [
+    "UNG_116t",
+    "UNG_920t1",
+    "UNG_028t",
+    "UNG_954t1",
+    "UNG_940t8",
+    "UNG_067t1",
+    "UNG_942t",
+    "UNG_829t1",
+    "UNG_934t1",
+]
+
+# 放出鳄鱼 / Unleash the Crocolisks
+[[pool]]
+source = "TIME_873"
+class = "UnleashTheCrocolisks"
+file = "HSTracker/Hearthstone/RelatedCardsSystem/Cards/Warrior/UnleashTheCrocolisks.swift"
+lookup = "by"
+targets = ["TIME_873t"]

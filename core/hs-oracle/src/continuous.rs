@@ -202,11 +202,15 @@ pub fn run_continuous_session(
     let mut oracles: Vec<OracleGame> = Vec::with_capacity(manifest_games.len());
     for mg in &manifest_games {
         let bytes = read_verified(&oracle_dir.join(&mg.file), Some(&mg.sha256), false)?;
-        oracles.push(crate::record::parse_oracle_jsonl_with_panels(
+        let mut game = crate::record::parse_oracle_jsonl_with_panels(
             &bytes,
             &mg.slug,
             &scope.unexcluded_panels(),
-        )?);
+        )?;
+        if let Some(layer) = &scope.related_layer {
+            crate::related::filter_oracle_game(&mut game, layer);
+        }
+        oracles.push(game);
     }
     let deviations: Vec<Vec<&'static ApprovedDeviation>> = manifest_games
         .iter()
@@ -214,7 +218,7 @@ pub fn run_continuous_session(
         .collect();
 
     // 3. 一个引擎、一个喂法，从头到尾
-    let mut adapter = EngineAdapter::new();
+    let mut adapter = EngineAdapter::for_scope(scope);
     let mut feeder = SessionFeeder::new(FeedConfig {
         local_player_name: preferred,
     });

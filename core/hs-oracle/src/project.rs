@@ -172,6 +172,8 @@ pub struct DiffScope {
     pub fields: Option<BTreeSet<String>>,
     /// `--unexclude` 临时摘除的投影（只认 [`stage3_panels`] 里的项，见 [`parse_unexclude`]）。
     pub unexcluded: BTreeSet<String>,
+    /// `--related-layer`：两项关联卡投影摘除，且只比源卡属于该层的条目（T3-02 临时口径，T3-06 删除）。
+    pub related_layer: Option<crate::related::RelatedLayer>,
 }
 
 impl DiffScope {
@@ -182,6 +184,7 @@ impl DiffScope {
             sections: None,
             fields: None,
             unexcluded: BTreeSet::new(),
+            related_layer: None,
         }
     }
 
@@ -191,16 +194,18 @@ impl DiffScope {
             && self.sections.is_none()
             && self.fields.is_none()
             && self.unexcluded.is_empty()
+            && self.related_layer.is_none()
     }
 
-    /// 本口径下摘除（纳入对账）的阶段 3 投影：[`PHASE3_UNEXCLUDED`] ∪ `--unexclude`；`3-full` 为全部 6 项。
-    /// 按 `PHASE2_EXCLUDED` 表内顺序返回。
+    /// 本口径下摘除（纳入对账）的阶段 3 投影：[`PHASE3_UNEXCLUDED`] ∪ `--unexclude`
+    /// ∪（`--related-layer` 时）两项关联卡投影；`3-full` 为全部 6 项。按 `PHASE2_EXCLUDED` 表内顺序返回。
     pub fn unexcluded_panels(&self) -> Vec<&'static str> {
         stage3_panels()
             .filter(|p| {
                 self.preset == StagePreset::Stage3Full
                     || PHASE3_UNEXCLUDED.contains(p)
                     || self.unexcluded.contains(*p)
+                    || (self.related_layer.is_some() && crate::related::RELATED_PANELS.contains(p))
             })
             .collect()
     }
@@ -303,6 +308,9 @@ impl DiffScope {
         if !self.unexcluded.is_empty() {
             let list: Vec<&str> = self.unexcluded.iter().map(String::as_str).collect();
             s.push_str(&format!(", unexclude={}", list.join(",")));
+        }
+        if let Some(l) = &self.related_layer {
+            s.push_str(&format!(", related-layer={}", l.layer));
         }
         s
     }

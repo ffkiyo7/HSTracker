@@ -12,6 +12,7 @@ use crate::deviation::ApprovedDeviation;
 use crate::diff::FieldDiff;
 use crate::manifest::gm7_root;
 use crate::project::{DiffScope, normalize_array_indices};
+use crate::related::RelatedKept;
 
 /// 单局对账报告。
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +46,9 @@ pub struct GameReport {
     pub replayed_without_deck: bool,
     /// 本局耗时（毫秒）。
     pub elapsed_ms: u64,
+    /// `--related-layer` 时 Oracle 侧留下的关联卡条目数（其余口径不出现在 JSON 里）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related_kept: Option<RelatedKept>,
 }
 
 impl GameReport {
@@ -74,6 +78,7 @@ impl GameReport {
             deck_mismatch: None,
             replayed_without_deck: false,
             elapsed_ms,
+            related_kept: None,
         }
     }
 
@@ -101,6 +106,13 @@ impl GameReport {
         self
     }
 
+    /// 记录 `--related-layer` 过滤后 Oracle 侧留下的条目数。
+    #[must_use]
+    pub fn with_related_kept(mut self, kept: Option<RelatedKept>) -> Self {
+        self.related_kept = kept;
+        self
+    }
+
     /// 构造单局结构失配报告（如对局切分与 manifest 不一致、manifest 局号非法等），
     /// 供整次运行继续汇总、落盘 `last.json` 并按退出码 1 返回。
     pub fn structural_error(slug: String, reason: String, elapsed_ms: u64) -> Self {
@@ -119,6 +131,7 @@ impl GameReport {
             deck_mismatch: None,
             replayed_without_deck: false,
             elapsed_ms,
+            related_kept: None,
         }
     }
 }
@@ -159,6 +172,9 @@ pub struct RunReport {
     pub deck_bound_games: usize,
     /// 引擎判卡组不符、解绑重跑第二遍的局数。
     pub replayed_without_deck_games: usize,
+    /// `--related-layer` 时各局 Oracle 侧留下的关联卡条目数之和（其余口径不出现在 JSON 里）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related_kept: Option<RelatedKept>,
     /// 总耗时（毫秒）。
     pub elapsed_ms: u64,
     /// 按 `field_path` 汇总的差异局数（降序）。
@@ -225,6 +241,13 @@ impl RunReport {
             identity_ok_games: games.iter().filter(|g| g.identity_ok).count(),
             deck_bound_games: games.iter().filter(|g| g.deck_bound).count(),
             replayed_without_deck_games: games.iter().filter(|g| g.replayed_without_deck).count(),
+            related_kept: scope.related_layer.as_ref().map(|_| {
+                let mut sum = RelatedKept::default();
+                for k in games.iter().filter_map(|g| g.related_kept) {
+                    sum += k;
+                }
+                sum
+            }),
             elapsed_ms,
             by_field_path,
             games,
@@ -326,6 +349,13 @@ impl RunReport {
                 );
             }
             let _ = writeln!(s);
+        }
+        if let Some(k) = self.related_kept {
+            let _ = writeln!(
+                s,
+                "关联卡按层过滤：Oracle 侧留下 related_cards {} 条、opponent_tracker.related_cards {} 条（{} 局合计）",
+                k.related_cards, k.opponent_tracker, self.total_games
+            );
         }
         if !self.is_full_phase2 {
             let _ = writeln!(s, "⚠️  非完整口径（{}）", self.scope_desc);

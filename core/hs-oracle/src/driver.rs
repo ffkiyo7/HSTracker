@@ -1596,7 +1596,7 @@ fn run_single_game(
             ));
         }
     };
-    let oracle_game = match crate::record::parse_oracle_jsonl_with_panels(
+    let mut oracle_game = match crate::record::parse_oracle_jsonl_with_panels(
         &bytes,
         &mg.slug,
         &scope.unexcluded_panels(),
@@ -1610,6 +1610,11 @@ fn run_single_game(
             ));
         }
     };
+
+    let related_kept = scope
+        .related_layer
+        .as_ref()
+        .map(|layer| crate::related::filter_oracle_game(&mut oracle_game, layer));
 
     let (source, spec) = match lookup_game_spec(sources, mg) {
         Ok(pair) => pair,
@@ -1696,7 +1701,7 @@ fn run_single_game(
             mg.variant.as_deref(),
             deck.as_ref(),
             mi.as_ref(),
-            crate::adapter::EngineAdapter::new,
+            || crate::adapter::EngineAdapter::for_scope(scope),
             &oracle_game,
             scope,
             all_diffs,
@@ -1721,7 +1726,8 @@ fn run_single_game(
     )
     .with_deviations(outcome.deviations)
     .with_identity(identity)
-    .with_deck_pass(deck_pass))
+    .with_deck_pass(deck_pass)
+    .with_related_kept(related_kept))
 }
 
 /// 批量无引擎结构自洽检验（支持按 `source_type_filter` 跑 fixture 16 份或全量 78 份）。
