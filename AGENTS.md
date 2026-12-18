@@ -31,6 +31,8 @@
   `python3 scripts/agent/lane.py declare <线>`。理由：跨线改动会在共用看板上冲突，红龙的训练状态也会被别的线的构建打断。
 - 越线和危险命令由 hook 当场拦；每轮结束 Stop hook 跑 `scripts/agent/check.sh`；交付前跑 `scripts/agent/verify.sh` 留证据；
   重写 PR 自合并只走 `scripts/agent/merge-gate.sh`。全貌、验收阶梯和必须停下的事见 `docs/agent/README.md`。
+- 不是 Claude Code 的助手（没有上面那些 hook）：每轮改完自己跑 `scripts/agent/check.sh`，不过就接着修；
+  commit 后跑 `scripts/agent/verify.sh`，没全过不算交付。
 - 门禁文件（`.claude/settings.json`、`.claude/hooks/`、`scripts/agent/`、`REVIEW.md`、`.github/workflows/`）只由用户改，因为被检查的会话不该能改检查本身。
 - `dev0923`、`master`、`dev` 上不直接改文件，改动从 worktree 分支经 PR 进来；`scripts/agent/new-worktree.sh` 开 worktree 并补齐
   `CardDefs.bin`、本机签名的 `Config.xcconfig` 和 `downloaded-frameworks/`。
