@@ -52,8 +52,10 @@ step() {
         envmiss+=("$name")
     else
         echo "没过：$name（退出码 $rc，$((SECONDS - t0)) s，全文 $log）"
-        grep -E 'error(\[|:)|FAILED|failed|panicked|不通过|拦下|Diff|^  - ' "$log" | head -n 25 | sed 's/^/    | /'
-        tail -n 12 "$log" | sed 's/^/    | /'
+        # 先挑出像错误的行，再补日志尾巴；两段重叠的行只打一次
+        { grep -nE 'error(\[|:)|FAILED|failed|panicked|不通过|拦下|Diff|^  - ' "$log" | head -n 25
+          awk -v n="$(wc -l < "$log")" 'NR > n - 12 { print NR ":" $0 }' "$log"
+        } | awk -F: '!seen[$1]++' | sort -t: -k1,1n -s | cut -d: -f2- | sed 's/^/    | /'
         failed+=("$name")
     fi
 }

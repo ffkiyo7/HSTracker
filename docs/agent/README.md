@@ -81,3 +81,5 @@
 - deny 只看命令文本，`sh -c '…'`、`/usr/bin/git` 这类写法看不穿；hook 能看穿组合命令，但也不是安全边界。
 - Stop hook 每回合最多拦 3 次，放行后代码可能仍是红的；`merge-gate.sh` 只认同一 commit 的全过证据，所以红的进不了 `dev0923`。
 - 证据和审查结果放在 `.git/agent/` 里，不入库；换机器要重跑。
+- 叠在另一个还没合的分支上开工时，越线检查默认从本线基座（`origin/dev0923`）算起，会把下层分支的改动也算进来。
+  用 `git config branch.<分支>.agentBase <下层分支>` 改本地检查的起点；CI 和 `merge-gate.sh` 仍按 `origin/dev0923` 算，不受影响。
