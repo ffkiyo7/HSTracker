@@ -14,8 +14,8 @@
 set -euo pipefail
 
 AGENT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY=python3
-MAIN=$(cd "$(git -C "$AGENT" rev-parse --git-common-dir)/.." && pwd)   # 主检出
+PY="python3 -B"
+MAIN=$(cd "$(git -C "$AGENT" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # 主检出
 
 prep() {
     local wt="$1"

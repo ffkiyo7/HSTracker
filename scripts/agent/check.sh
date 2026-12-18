@@ -10,7 +10,7 @@ set -uo pipefail
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "check.sh：不在 git 仓库里" >&2; exit 3; }
 cd "$ROOT"
 AGENT="$ROOT/scripts/agent"
-PY=python3
+PY="python3 -B"
 
 LANE=""
 while [ $# -gt 0 ]; do

@@ -3,4 +3,4 @@
 # 红龙支线 push、直接 gh pr merge、--reset-fails、不带 --scratch-path 的 swift build。
 dir="${CLAUDE_PROJECT_DIR:-.}"
 [ -f "$dir/scripts/agent/lane.py" ] || exit 0
-exec python3 "$dir/scripts/agent/lane.py" bash-guard
+exec python3 -B "$dir/scripts/agent/lane.py" bash-guard

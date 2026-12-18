@@ -15,15 +15,15 @@ jobs:
         with:
           fetch-depth: 0
       - name: 一个 PR 只属于一条线、红龙不进 dev0923、共用看板分节
-        run: python3 scripts/agent/lane.py check --ci --base "origin/${{ github.base_ref }}" --branch "${{ github.head_ref }}"
+        run: python3 -B scripts/agent/lane.py check --ci --base "origin/${{ github.base_ref }}" --branch "${{ github.head_ref }}"
       - name: 新 .swift 在 project.pbxproj 登记 4 处
-        run: python3 scripts/agent/lane.py pbxproj-check --committed --base "origin/${{ github.base_ref }}"
+        run: python3 -B scripts/agent/lane.py pbxproj-check --committed --base "origin/${{ github.base_ref }}"
       - name: .xcstrings 规则
         run: |
           if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q '\.xcstrings$'; then
-            python3 docs/tasks/tools/check_xcstrings.py --baseline "origin/${{ github.base_ref }}"
+            python3 -B docs/tasks/tools/check_xcstrings.py --baseline "origin/${{ github.base_ref }}"
           else
             echo "没改 .xcstrings"
           fi
       - name: 门禁脚本单测
-        run: python3 -m unittest discover -s scripts/agent/tests -v
+        run: python3 -B -m unittest discover -s scripts/agent/tests -v

@@ -19,7 +19,7 @@ DRY=0
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 64
 cd "$ROOT"
 AGENT="$ROOT/scripts/agent"
-PY=python3
+PY="python3 -B"
 COMMON=$(cd "$(git rev-parse --git-common-dir)" && pwd)
 
 INFO=$(gh pr view "$PR" --json number,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup,url) \

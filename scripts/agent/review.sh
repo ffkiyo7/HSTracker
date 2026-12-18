@@ -13,7 +13,7 @@ set -uo pipefail
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 64
 cd "$ROOT"
 AGENT="$ROOT/scripts/agent"
-PY=python3
+PY="python3 -B"
 LANE=""
 while [ $# -gt 0 ]; do
     case "$1" in

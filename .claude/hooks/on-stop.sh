@@ -7,7 +7,7 @@
 [ "${HSTRACKER_AGENT_HOOKS:-on}" = off ] && exit 0
 input=$(cat)
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
-cwd=$(printf '%s' "$input" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("cwd",""))' 2>/dev/null)
+cwd=$(printf '%s' "$input" | python3 -B -c 'import json,sys; print(json.load(sys.stdin).get("cwd",""))' 2>/dev/null)
 [ -n "$cwd" ] && [ -d "$cwd" ] && cd "$cwd"
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 cd "$ROOT" || exit 0
@@ -18,8 +18,8 @@ mkdir -p "$STATE"
 fp=$( { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD --binary | shasum; } 2>/dev/null | shasum | cut -c1-40)
 [ "$(cat "$STATE/stop-ok" 2>/dev/null)" = "$fp" ] && exit 0
 
-lane=$(python3 scripts/agent/lane.py which --quiet 2>/dev/null) || exit 0
-base=$(python3 -c "import json;m=json.load(open('scripts/agent/lanes.json'));print(m['lanes'].get('$lane',{}).get('base') or m['base_ref'])" 2>/dev/null)
+lane=$(python3 -B scripts/agent/lane.py which --quiet 2>/dev/null) || exit 0
+base=$(python3 -B -c "import json;m=json.load(open('scripts/agent/lanes.json'));print(m['lanes'].get('$lane',{}).get('base') or m['base_ref'])" 2>/dev/null)
 mb=$(git merge-base "$base" HEAD 2>/dev/null) || exit 0
 if [ -z "$(git diff --name-only "$mb")" ] && [ -z "$(git ls-files --others --exclude-standard)" ]; then
     echo "$fp" > "$STATE/stop-ok"
@@ -41,7 +41,7 @@ echo "$tries" > "$STATE/stop-tries"
 cap=3
 [ $rc -eq 3 ] && cap=1
 if [ "$tries" -gt "$cap" ]; then
-    python3 -c 'import json,sys; print(json.dumps({"systemMessage": sys.argv[1]}, ensure_ascii=False))' \
+    python3 -B -c 'import json,sys; print(json.dumps({"systemMessage": sys.argv[1]}, ensure_ascii=False))' \
         "check.sh 本回合已连续 $((tries - 1)) 次没过（线 $lane，退出码 $rc），已放行结束；合并前必须重跑通过。日志：$log"
     exit 0
 fi
