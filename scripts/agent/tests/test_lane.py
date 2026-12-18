@@ -88,6 +88,8 @@ class Repo:
 class OwnershipTests(unittest.TestCase):
     def test_owner(self):
         self.assertEqual(L.owner_of(M, "core/hs-engine/src/lib.rs"), "rewrite")
+        self.assertEqual(L.owner_of(M, "core/hs-red-dragon/src/lib.rs"), "red-dragon")
+        self.assertEqual(L.owner_of(M, ".agents/skills/delivery-loop/SKILL.md"), "infra")
         self.assertEqual(L.owner_of(M, "Packages/RedDragonSim/tools/stage_b_daemon.py"), "red-dragon")
         self.assertEqual(L.owner_of(M, "HSTrackerTests/RedDragonFeedbackTests.swift"), "red-dragon")
         self.assertEqual(L.owner_of(M, "HSTrackerTests/Fixtures/RedDragon/a.log"), "red-dragon")
@@ -113,7 +115,7 @@ class OwnershipTests(unittest.TestCase):
         self.assertTrue(L.lane_may_edit(M, "red-dragon", "docs/red-dragon/status.md")[0])
         self.assertFalse(L.lane_may_edit(M, "red-dragon", "core/x.rs")[0])
         self.assertFalse(L.lane_may_edit(M, "red-dragon", "HSTracker/Game.swift")[0])
-        self.assertTrue(L.lane_may_edit(M, "red-dragon", "docs/rewrite/status.md")[0])
+        self.assertFalse(L.lane_may_edit(M, "red-dragon", "docs/rewrite/status.md")[0])
         self.assertFalse(L.lane_may_edit(M, L.PROTECTED, "HSTracker/Game.swift")[0])
         self.assertTrue(L.lane_may_edit(M, L.UNASSIGNED, "HSTracker/Game.swift")[0])
         self.assertFalse(L.lane_may_edit(M, L.UNASSIGNED, "core/x.rs")[0])
@@ -123,22 +125,28 @@ class OwnershipTests(unittest.TestCase):
 class SharedFileTests(unittest.TestCase):
     F = "docs/rewrite/status.md"
 
-    def test_red_dragon_may_only_touch_its_section(self):
-        after = STATUS_BASE.replace("2026-12-13", "2026-12-16").replace(
-            "## 等你拍板的问题", RD_SECTION + "## 等你拍板的问题")
-        self.assertEqual(L.check_shared_file(M, self.F, "red-dragon", STATUS_BASE, after), [])
-        bad = after.replace("- 阶段 2", "- 阶段 3")
-        self.assertTrue(L.check_shared_file(M, self.F, "red-dragon", STATUS_BASE, bad))
+    def test_red_dragon_does_not_write_the_board(self):
+        # 12-18 拍板：红龙只写 docs/red-dragon/，共用看板归重写 / 维护 / 门禁
+        after = STATUS_BASE.replace("## 等你拍板的问题", RD_SECTION + "## 等你拍板的问题")
+        self.assertTrue(L.check_shared_file(M, self.F, "red-dragon", STATUS_BASE, after))
+        self.assertFalse(L.lane_may_edit(M, "red-dragon", self.F)[0])
 
-    def test_rewrite_must_not_touch_red_section_or_date(self):
-        before = STATUS_BASE.replace("## 等你拍板的问题", RD_SECTION + "## 等你拍板的问题")
-        ok = before.replace("- 阶段 2", "- 阶段 3")
-        self.assertEqual(L.check_shared_file(M, self.F, "rewrite", before, ok), [])
-        self.assertTrue(L.check_shared_file(M, self.F, "rewrite", before, before.replace("状态 1", "状态 2")))
-        self.assertTrue(L.check_shared_file(M, self.F, "rewrite", before, before.replace("12-13", "12-18")))
+    def test_rewrite_maint_infra_may_edit_anything(self):
+        for lane in ("rewrite", "maint", "infra"):
+            self.assertEqual(L.check_shared_file(M, self.F, lane, STATUS_BASE,
+                                                 STATUS_BASE.replace("12-13", "12-18")), [])
+            self.assertTrue(L.lane_may_edit(M, lane, self.F)[0])
 
     def test_unassigned_may_not_touch(self):
         self.assertTrue(L.check_shared_file(M, self.F, L.UNASSIGNED, STATUS_BASE, STATUS_BASE + "- x\n"))
+
+    def test_constraints_only_rewrite_and_infra(self):
+        c = "docs/rewrite/constraints.md"
+        self.assertEqual(L.owner_of(M, c), "shared")
+        for lane in ("rewrite", "infra"):
+            self.assertTrue(L.lane_may_edit(M, lane, c)[0])
+        for lane in ("maint", "red-dragon"):
+            self.assertFalse(L.lane_may_edit(M, lane, c)[0])
 
 
 class CheckCommandTests(unittest.TestCase):

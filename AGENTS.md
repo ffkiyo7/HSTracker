@@ -9,24 +9,22 @@
 - Conventional Commits 前缀（`feat` / `fix` / `perf` / `docs` / `chore` / `build` / `test`），merge commit 不加。
 - 不带 `Co-Authored-By:` 署名行（2026-12-05 用户拍板）。commit message、PR 标题和描述、PR / issue 评论里不写 `Claude-Session:`、任何 `claude.ai` 会话 / 项目 / 线程链接（含「Requested by … · project thread」）和「Generated with / by Claude Code」行；工具自动加上的，发完立刻删掉。
 
-## 重写的放权（2026-12-17 用户拍板）
+## 重写的放权
 
-只管 `core/`、`proto/`、`app/` 的重写工作；目的是让用户只在任务收尾时介入一次。
+只管 `core/`、`proto/`、`app/` 的重写工作；目的是让用户只在任务收尾时介入一次。长期工程约束见 `docs/rewrite/constraints.md`。
 
 - **设计放置与任务书**：类型放哪个 crate、spec 没写到的字段取舍、阶段 3 任务书拆分，Claude 自定，记进
   `docs/rewrite/status.md`「待你过目」（写清选了什么、为什么、怎么改回），不停工等批。
 - **新增 Oracle 偏差**：先列行号与影响面，登记进 `deviation.rs` 并标为「待批」、记进 status.md「待批偏差」，
   照常推进；task 收尾时一次性交用户批。有未批偏差的 task 不得标 ✅。
-- **联网**：T2-09 spike 的 `polling`、`notify` 两个候选，Claude 可自己跑 `scripts/build-rust.sh fetch`；
-  其余新增或升级依赖、工具链组件仍先问。
+- **联网**：新增或升级依赖、工具链组件、新的联网步骤先问（T2-09 spike 的那次放行已用完）。
 - **`unsafe`**：放开 `hs-sys` 等第二个 `unsafe` crate 仍须先问。
 - **PR**：每个 task 一个分支一个 PR；`scripts/test.sh` 全绿、上面的 Xcode `build` 与 `test` 通过后，Claude 自己合进 `dev0923`。
 - **与红龙支线严格隔离**：重写工作不改 `Packages/RedDragonCore/`、`Packages/RedDragonSim/`、`Mods/RedDragon/`、
-  `docs/red-dragon/`，不合并、不 rebase 任何 `red-dragon/*` 分支。`docs/rewrite/status.md` 是两边唯一共用的文件：
-  重写只改阶段 2、3 各节、「已拍板」开头和文末「待你过目」「待批偏差」，不碰「独立子任务：红龙」小节、紧挨在
-  「等你拍板的问题」前面的几行和页首「更新日期」行（红龙分支在改这几处，碰了合并必冲突）。
+  `docs/red-dragon/`，不合并、不 rebase 任何 `red-dragon/*` 分支。两边不再共用看板：红龙进度只写 `docs/red-dragon/status.md`，
+  不写 `docs/rewrite/status.md`。
 
-## 两条线与门禁（2026-12-18）
+## 两条线与门禁
 
 - 主线（整体重写）和支线（红龙贼模型训练）的路径归属只以 `scripts/agent/lanes.json` 为准；一个分支、一个 PR 只属于一条线。
   分支名前缀定线（`rewrite/*`、`red-dragon/*`、`fix/*` 旧 App 维护、`chore/agent-*` 门禁），`claude/*` 这类自动起名的分支先
@@ -74,5 +72,6 @@ env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u AL
 
 ## 文档
 
-`docs/` 用中文。`docs/PLAN.md` 已停用（2026-12-07 用户拍板，历史记录保留不再追加），只维护单页看板 `docs/rewrite/status.md`（每次收工必须更新）；
+`docs/` 用中文。看板 `docs/rewrite/status.md` 每次收工更新，只记总进度、下一步与实现约束、等用户定和过目的事，
+不写流水账和对话原话；长期约束写 `docs/rewrite/constraints.md`。`docs/PLAN.md` 停用、只读；
 `docs/upstream-merges.md` 是合并手册；`docs/archive/` 是归档原文，不改。

@@ -8,7 +8,7 @@
 
 ## Important（任何一条都要修，修完重新 verify + review）
 
-- **越线**：分支改了不属于本线的文件（归属见 `scripts/agent/lanes.json`）；重写分支改了红龙路径，或合入 / rebase 了 `red-dragon/*`；`docs/rewrite/status.md` 改了别的线的小节。
+- **越线**：分支改了不属于本线的文件（归属见 `scripts/agent/lanes.json`）；重写分支改了红龙路径，或合入 / rebase 了 `red-dragon/*`；红龙分支改了 `docs/rewrite/status.md` 或 `docs/rewrite/constraints.md`。
 - **门禁被动过**：改了 `.claude/settings.json`、`.claude/hooks/`、`scripts/agent/`、`REVIEW.md`、`.github/`（infra 分支除外，且必须由用户合）。
 - **靠改测试凑通过**：删测试、`#[ignore]` / `XCTSkip` 新加的跳过、放宽断言、加 `sleep`、改 Oracle 语料或对账白名单而没有登记偏差。
 - **Oracle 偏差**：新差异没登记进 `deviation.rs` 并标「待批」、没写进 status.md「待批偏差」；或把有未批偏差的 task 标了 ✅。

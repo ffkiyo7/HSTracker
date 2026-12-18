@@ -11,7 +11,7 @@
 | 分支 | `rewrite/<任务>`，从 `origin/dev0923` 开 | `red-dragon/<步骤>`，从 `red-dragon/stage-b` 开；只在本地，不 push |
 | 只改 | `core/` `proto/` `app/` `docs/rewrite/` `scripts/build-rust.sh` `scripts/test.sh`，以及不属于任何线的旧 App 文件 | `Packages/RedDragonCore/` `Packages/RedDragonSim/` `Mods/RedDragon/` `docs/red-dragon/` `docs/research/red-dragon*` `HSTrackerTests/RedDragon*` `HSTrackerTests/Fixtures/RedDragon/` |
 | 不改 | 红龙的全部路径；门禁文件 | 其余一切，包括旧宿主 `HSTracker/`、`pbxproj`、`Resources/`、`.xcstrings`（acceptance.md 工程约束） |
-| 合入 | 每任务一个 PR，门禁全过后 Claude 经 `merge-gate.sh` 自合进 `dev0923` | 不合入 `dev0923`（Stage D 进 `core/hs-red-dragon` 时由用户另定） |
+| 合入 | 每任务一个 PR，门禁全过后 Claude 经 `merge-gate.sh` 自合进 `dev0923` | 不合入 `dev0923`；Stage D 的 `core/hs-red-dragon/` 已归红龙，怎么合进 `dev0923` 到时由用户定 |
 | 无人值守的执行者 | 本机 worktree 里的 Claude 会话 | `stage_b_daemon.py`（自己守门、自己停机）；Claude 只看结果、写日志、修 bug |
 
 另有两条辅助线：**旧 App 维护**（`fix/*`，只改不属于任何线的文件，PR 由用户合）和**门禁**（`chore/agent-*`，只由用户开、用户合）。
@@ -20,7 +20,7 @@
 
 ## 2. 两条线共用的东西
 
-- **`docs/rewrite/status.md`**：唯一共用文件。红龙只改「## 独立子任务：红龙…」小节和页首「更新日期」行；其余各线不碰这两处。`lane.py check` 按小节逐字核对。
+- **看板**：两条线各写各的。`docs/rewrite/status.md` 和 `docs/rewrite/constraints.md` 只由重写和门禁两条线写（status.md 维护线也能写），红龙只写 `docs/red-dragon/status.md`。红龙分支拿到这套门禁之前，它那份 `docs/rewrite/status.md` 已退回与 `dev0923` 的合并基点一致，单向合入不会冲突。
 - **GM7**：重写的工具链、target、Oracle 语料，红龙的全部产物都在这。语料（`oracle/`、`oracle-holdout-t2-06/`、`raw/`、`hover-calibration/`）和红龙的 `champion/`、`runs/`、`runs-stage-b/`、`used-seeds.txt` 不可再生，Claude 不能编辑、不能删。删东西一律 `/usr/bin/trash <绝对路径>`。
 - **CPU**：守护进程常驻 8 个进程时，重写的计时门（快档 ≤ 3 s、lex ≤ 20 ms）测出来的数字只作参考，要在停机后复测；检查脚本自动降优先级。Xcode test 同一时间只跑一份（`verify.sh` 里有锁）。
 - **守护进程用的 rdsim**：`red-dragon-sim/tmp/swift-build-stage-b/release/rdsim`。往这里重新构建会让下一次续跑判定「换程序」、作废进行中的一代；检查一律用 `tmp/swift-build-agent-check-*`。
@@ -46,8 +46,8 @@
 | | 主线：重写 | 支线：红龙 |
 |---|---|---|
 | 自动做 | 类型放置、任务书没写到的取舍、阶段 3 任务书拆分（记「待你过目」）；新 Oracle 偏差登记「待批」后照常推进；门禁全过自合并 | 守护进程按已批命令跑完一批后自己停（`--max-hours`、`fails ≥ 4`、incident）；Claude 读 `SUMMARY.md`、写 `stage-b-log.md`、修脚本 bug 并补单测 |
-| 先做后报 | 以 AGENTS.md「重写的放权」为准。那条转述来的放宽（「除 `unsafe` 外先做后报」）还在 status.md「待你过目」，没写进 AGENTS.md | — |
-| 必须停 | `unsafe`；新增或升级依赖、工具链组件（T2-09 那两个除外）；品牌名；改门禁文件；跨线改动 | 续跑下一批；换 rdsim；`--reset-fails`；改数据配比、锚点、门槛；跑 `--accept`；任何 commit / push |
+| 先做后报 | 以 AGENTS.md「重写的放权」为准。那条转述来的放宽（「除 `unsafe` 外先做后报」）在 status.md「等你定」，没写进 AGENTS.md | — |
+| 必须停 | `unsafe`；新增或升级依赖、工具链组件、新的联网步骤；品牌名；改门禁文件；跨线改动 | 续跑下一批；换 rdsim；`--reset-fails`；改数据配比、锚点、门槛；跑 `--accept`；任何 commit / push |
 | 两边都停 | 检查环境缺失（GM7、CardDefs.bin、签名）；同一项修 3 轮不过；审查 3 轮仍有 Important；下载模拟器运行时 | |
 
 停下时说清楚：卡在哪、试过什么、需要你做什么。
@@ -71,7 +71,7 @@
 ## 6. 需要你在本机或 GitHub 上做的事
 
 1. **给 `dev0923` 设分支保护**（仓库是公开的，免费）：Settings → Branches → `dev0923`：要求 PR、要求检查「lanes」通过、禁止强推。一个人用不用要求代码审查。没设之前 CI 只报不拦，`merge-gate.sh` 仍会在本地再跑一遍 CI 口径的检查。「lanes」要等这套门禁合进 `dev0923` 之后的第一个 PR 才会出现，出现后再把它设成必过。
-2. **修正 auto 模式的信任环境**：`~/.claude/settings.json` 的 `autoMode.environment` 现在写的是「/Users/wadorudi/Desktop，没有远端」，和这个仓库对不上。建议在本仓库跑一次 `/auto-mode-setup`，写进：可信仓库 `ffkiyo7/HSTracker`（公开）、`upstream` 只读；`rewrite/*` `fix/*` `chore/agent-*` 分支可推，`dev0923` 只经 PR；github.com 走本机代理；crates.io 只在用户要求时经 `build-rust.sh fetch`；GM7 语料不可再生。保留 `"$defaults"`。
+2. **auto 模式的信任环境**：`~/.claude/settings.json` 的 `autoMode.environment` 已补上保护条目（`dev0923` / `master` / `dev` 只经 PR、GM7 语料不可再生、upstream 只读、大下载先问）。「Trusted repo」「Source control」两条还写着 `/Users/wadorudi/Desktop`、没有远端：这两条是放宽信任的，要你自己改成本仓库（`ffkiyo7/HSTracker`，公开；`rewrite/*` `fix/*` `chore/agent-*` 可推；github.com 走本机代理），或在本仓库跑 `/auto-mode-setup`。
 3. **sandbox 暂不开**：xcodebuild 要写 `~/Library/Developer`、构建要读写 GM7、github.com 走本机代理，开了大概率要放一串例外；先靠上面的 deny + hook。
 
 ## 7. 怎么无人值守地跑

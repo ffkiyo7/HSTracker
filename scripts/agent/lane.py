@@ -142,7 +142,11 @@ def lane_may_edit(m: dict, lane: str, rel: str) -> tuple[bool, str]:
     if lane == PROTECTED:
         return False, "集成 / 镜像分支上不直接改文件"
     if own == "shared":
-        return True, "共用文件（分节规则由 check 在收尾时核对）"
+        spec = m["shared_files"].get(rel, {})
+        allowed = set(spec.get("default_owner_lanes") or []) | set(spec.get("owner_regions", {}))
+        if lane in allowed or lane == UNASSIGNED:
+            return True, "共用文件（分节规则由 check 在收尾时核对）"
+        return False, f"`{rel}` 不归「{lane}」线写（可写的线：{'、'.join(sorted(allowed))}）"
     if lane == UNASSIGNED:
         if own == "neutral":
             return True, "不属于任何线的文件"

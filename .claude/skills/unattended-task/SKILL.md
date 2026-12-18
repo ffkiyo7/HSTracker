@@ -38,7 +38,7 @@ description: 无人值守地把 HSTracker 的一个任务（重写阶段 3 的 T
    - **重写**：`git push -u origin <分支>` → `gh pr create`（标题和正文不写会话链接与「Generated with」）→ 等 CI → `scripts/agent/merge-gate.sh <PR号>`。合并只走这个脚本。
    - **旧 App 维护 / 门禁**：push + 开 PR，停下，由用户合。
    - **红龙**：不 push。续跑批次、换 rdsim、`--reset-fails`、改数据配比或门槛都等用户拍板；只汇报。
-5. 更新看板：重写和维护改 `docs/rewrite/status.md` 本线的小节；红龙改 `docs/red-dragon/status.md`（和 `docs/rewrite/status.md` 里「独立子任务：红龙」那一小节）。
+5. 更新看板：重写和维护改 `docs/rewrite/status.md`（只记总进度、下一步与实现约束、等用户定和过目的事，不写流水账）；红龙只改 `docs/red-dragon/status.md`。
 
 ## 5. 必须停下的事
 
