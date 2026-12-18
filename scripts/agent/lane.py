@@ -367,7 +367,7 @@ def _resolve_file(p: str) -> tuple[Path | None, str | None]:
     return root, rel.replace(os.sep, "/")
 
 
-_GATE_STATE = re.compile(r"/\.git/(?:worktrees/[^/]+/)?agent/(?:evidence|reviews|stop-ok|stop-tries|xcode\.lock)")
+_GATE_STATE = re.compile(r"/\.git/(?:worktrees/[^/]+/)?agent/(?:evidence|reviews|stop-ok|stop-tries|xcode\.lock|gate-rules)|/hstracker-gate\.[^/]+/")
 
 
 def guard_paths(m, paths: list[str]) -> list[str]:
@@ -531,7 +531,7 @@ def bash_problems(m, cmd: str, lane: str, cwd: str | None = None, lane_of=None) 
             j = args.index("-C")
             seg_lane = lane_of(os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(args[j + 1]))))
             args = args[:j] + args[j + 2:]
-        gate_state = any(k in joined for k in ("agent/evidence", "agent/reviews", "agent/stop-ok", "agent/stop-tries"))
+        gate_state = any(k in joined for k in ("agent/evidence", "agent/reviews", "agent/stop-ok", "agent/stop-tries", "agent/gate-rules", "hstracker-gate."))
         redirect = any(t in (">", ">>", ">|", "&>", "&>>") or t.startswith((">", "1>", "2>")) for t in toks[1:])
         if gate_state and (exe not in _EVIDENCE_READERS or redirect) \
                 and not exe.endswith(("verify.sh", "review.sh", "merge-gate.sh")):
@@ -637,7 +637,8 @@ def cmd_check(m, a) -> int:
     touched_lanes = sorted({owner_of(m, f) for f in files} & set(m["lanes"]))
     if a.ci:
         # CI 没有本机 git config：未归线分支按改动推断；一个 PR 只属于一条线
-        if lane == UNASSIGNED and len(touched_lanes) == 1:
+        if lane == UNASSIGNED and len(touched_lanes) == 1 and touched_lanes[0] != "infra":
+            # 门禁线只认分支名 chore/agent-*，不按改动推断
             lane, src = touched_lanes[0], "按改动推断"
         elif lane == UNASSIGNED and not touched_lanes:
             lane, src = "maint", "只改公共文件，按旧 App 维护算"
