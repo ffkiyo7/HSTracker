@@ -199,6 +199,9 @@ pub const APPROVED_DEVIATIONS: &[ApprovedDeviation] = &[
         (1138, 32184),
         398,
     ),
+    // 对手奥秘触发。
+    secret_gone_on_trigger("fixture__2026-10-05-g7-rewind", 9392),
+    secret_gone_on_trigger("fixture__2026-10-05-g7-rewind__nodeck", 9392),
 ];
 
 /// 已批准的计数器偏差（2026-12-19 用户核实）：T3-03 复核旧版的错以后不再照抄。一行一局（重连的一段一行）。
@@ -388,6 +391,23 @@ const fn hero_power_for_2(
     )
 }
 
+/// 待批（T3-04）：奥秘触发的块一开始就把它移除。旧版的 `BlockStartRegex`（PowerGameStateParser.swift:20）漏了
+/// `TriggerKeyword` 的捕获组，`opponentSecretTrigger`（Game.swift:4281）从不执行，要等奥秘进坟场才移除。
+/// 新版读真值（constraints.md「奥秘计入已触发」），所以触发块收尾的那个采样点上已经没有它。
+const fn secret_gone_on_trigger(slug: &'static str, block_end: u32) -> ApprovedDeviation {
+    ApprovedDeviation {
+        name: "secret_gone_on_trigger",
+        slug,
+        segment: 0,
+        lines: (block_end, block_end),
+        extra_points: &[],
+        fields: &["secrets.active", "secrets.secret_list"],
+        samples: 1,
+        old_counter: None,
+        pending: true,
+    }
+}
+
 /// 2026-12-13 用户批准：没有卡组时，新版高亮列表里还在手上的牌，旧版恒不高亮。
 const fn hand_highlight(
     slug: &'static str,
@@ -487,6 +507,8 @@ impl ApprovedDeviation {
         scope.fields.is_none()
             && if self.old_counter.is_some() {
                 scope.compares_counters()
+            } else if self.fields.iter().any(|f| f.starts_with("secrets.")) {
+                scope.compares_secrets()
             } else {
                 scope.includes_section("player_tracker")
             }
@@ -615,6 +637,24 @@ mod tests {
         let mut other_cards = oracle.clone();
         other_cards.player[id as usize].cards_to_display.pop();
         assert_eq!(sides(&other_cards), [false, false]);
+    }
+
+    #[test]
+    fn a_triggered_secret_is_excused_only_at_the_end_of_its_block() {
+        let d = secret_gone_on_trigger("x", 100);
+        let line = at(0, "Power.log", 100);
+        assert!(d.allows(line, "secrets.active.len"));
+        assert!(d.allows(line, "secrets.secret_list.len"));
+        assert!(!d.allows(line, "counters.player[0].value"));
+        assert!(!d.allows(at(0, "Power.log", 99), "secrets.active.len"));
+        assert!(!d.allows(at(0, "Power.log", 101), "secrets.active.len"));
+        // 口径里没有奥秘时不核对次数
+        assert!(d.is_countable(&DiffScope::full_phase2()));
+        let core = DiffScope {
+            preset: crate::project::StagePreset::Stage2Core,
+            ..DiffScope::default()
+        };
+        assert!(!d.is_countable(&core));
     }
 
     #[test]

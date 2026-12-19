@@ -35,8 +35,8 @@ pub const PHASE2_EXCLUDED: &[(&str, &str)] = &[
 pub const PERMANENTLY_EXCLUDED: &str = "queued_action_count";
 
 /// 阶段 3 已摘除的投影（`docs/rewrite/stage3/T3-01.md` §1.5）：后续任务把字段加进来即视为摘除，
-/// 默认口径（`2-full`）随之把它纳入对账；更窄的 `2-core` / `2-entities` 不受影响。T3-03 起有 `counters`。
-pub const PHASE3_UNEXCLUDED: &[&str] = &["counters"];
+/// 默认口径（`2-full`）随之把它纳入对账；更窄的 `2-core` / `2-entities` 不受影响。T3-03 起有 `counters`，T3-04 起有 `secrets`。
+pub const PHASE3_UNEXCLUDED: &[&str] = &["secrets", "counters"];
 
 /// 阶段 3 可摘除的投影：`PHASE2_EXCLUDED` 去掉 [`PERMANENTLY_EXCLUDED`]，保持表内顺序。
 pub fn stage3_panels() -> impl Iterator<Item = &'static str> {
@@ -237,7 +237,15 @@ impl DiffScope {
 
     /// 计数器是否在对账范围内。
     pub fn compares_counters(&self) -> bool {
-        let panel = crate::counters::COUNTERS_PANEL;
+        self.compares_unexcluded(crate::counters::COUNTERS_PANEL)
+    }
+
+    /// 奥秘是否在对账范围内。
+    pub fn compares_secrets(&self) -> bool {
+        self.compares_unexcluded(crate::secrets::SECRETS_PANEL)
+    }
+
+    fn compares_unexcluded(&self, panel: &str) -> bool {
         self.unexcluded_panels().contains(&panel) && self.compares_stage3_panel(panel)
     }
 
@@ -1029,17 +1037,17 @@ mod tests {
 
     #[test]
     fn stage3_unexclude_switches() {
-        // T3-03：默认口径只摘除了 counters，其余仍按 PHASE2_EXCLUDED 排除。
-        assert_eq!(PHASE3_UNEXCLUDED, ["counters"]);
+        // 默认口径摘除了 counters（T3-03）与 secrets（T3-04），其余仍按 PHASE2_EXCLUDED 排除。
+        assert_eq!(PHASE3_UNEXCLUDED, ["secrets", "counters"]);
         let default = DiffScope::full_phase2();
-        assert_eq!(default.unexcluded_panels(), vec!["counters"]);
-        assert!(default.compares_stage3_panel("counters"));
+        assert_eq!(default.unexcluded_panels(), vec!["secrets", "counters"]);
+        assert!(default.compares_counters() && default.compares_secrets());
         assert_eq!(
             default.excluded_panels(),
             PHASE2_EXCLUDED
                 .iter()
                 .map(|&(p, _)| p)
-                .filter(|&p| p != "counters")
+                .filter(|&p| p != "counters" && p != "secrets")
                 .collect::<Vec<_>>()
         );
         // 更窄的阶段 2 口径不带阶段 3 投影。
@@ -1062,16 +1070,19 @@ mod tests {
         assert!(parse_unexclude("queued_action_count").is_err());
         assert!(parse_unexclude("entities").is_err());
 
-        let secrets = DiffScope {
-            unexcluded: BTreeSet::from(["secrets".to_owned()]),
+        let effects = DiffScope {
+            unexcluded: BTreeSet::from(["active_effects".to_owned()]),
             ..DiffScope::full_phase2()
         };
-        assert!(!secrets.is_full_phase2());
-        assert_eq!(secrets.unexcluded_panels(), vec!["secrets", "counters"]);
-        assert!(!secrets.excluded_panels().contains(&"secrets"));
-        assert!(secrets.excluded_panels().contains(&"queued_action_count"));
-        assert!(secrets.compares_stage3_panel("secrets"));
-        assert_eq!(secrets.describe(), "stage=2-full, unexclude=secrets");
+        assert!(!effects.is_full_phase2());
+        assert_eq!(
+            effects.unexcluded_panels(),
+            vec!["secrets", "counters", "active_effects"]
+        );
+        assert!(!effects.excluded_panels().contains(&"active_effects"));
+        assert!(effects.excluded_panels().contains(&"queued_action_count"));
+        assert!(effects.compares_stage3_panel("active_effects"));
+        assert_eq!(effects.describe(), "stage=2-full, unexclude=active_effects");
 
         let full3 = DiffScope {
             preset: StagePreset::Stage3Full,

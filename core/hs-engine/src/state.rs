@@ -98,6 +98,9 @@ pub enum DeferredCheck {
     DrainTurnQueue,
     /// `setHeroOffline(id)`（`hero_assignment_deferred_to_top_block_end`）。
     SetHero(u32),
+    /// 奥秘的三处延迟检查（`secrets_avenge_…`、`secrets_reckoning_deferred_to_top_block_end`，
+    /// 以及变形奥秘的移除）。
+    Secret(hs_rules::secrets::SecretCheck),
 }
 
 /// 套牌里的一种牌。
@@ -246,6 +249,10 @@ pub struct CardHookState {
     pub pending_choice: Option<PendingChoice>,
     /// 带 `TaskList=` 的选项，等那个任务表结束才算给出（`choicesByTaskList`）。
     pub choices_by_task_list: Vec<QueuedOffer>,
+    /// 正在攻击的实体（`attackingEntity`）。
+    pub attacker: Option<u32>,
+    /// 正在被攻击的实体（`defendingEntity`）。
+    pub defender: Option<u32>,
     /// 最近一次给我方的选项（`player.offeredEntityIds`，含换牌；下一次选择才覆盖）。
     pub offered_entity_ids: Vec<u32>,
 }
@@ -344,7 +351,6 @@ pub struct GameState {
     /// 会话态。
     pub session: SessionState,
     /// 阶段 3 规则状态（`hs-rules`，方案 C：作为 `GameState` 字段随 PLAY 检查点一起克隆）。
-    /// T3-01 时为空，不参与任何引擎输出。
     pub rules: hs_rules::RulesState,
     /// 本局内见到的 GameState `CREATE_GAME` 次数（分段号 = 次数 - 1）；上一局已结束时的 `CREATE_GAME`
     /// 重新从 1 数。

@@ -25,6 +25,7 @@ mod lifecycle;
 mod player_events;
 mod power;
 mod rewind;
+mod secrets;
 mod state;
 mod tag_actions;
 mod tag_card_hooks;

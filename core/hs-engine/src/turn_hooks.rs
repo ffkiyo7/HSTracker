@@ -2,8 +2,8 @@
 
 use hs_model::{ExtraInfo, GameTag, Zone};
 
-use crate::cards;
 use crate::state::{GameState, PlayerTurn, Side};
+use crate::{cards, secrets};
 
 /// `handleTurnStart` 里改状态的部分：新回合开始 = 对方回合结束。
 pub(crate) fn handle_turn_start(st: &mut GameState, turn: PlayerTurn) {
@@ -19,6 +19,7 @@ pub(crate) fn handle_turn_start(st: &mut GameState, turn: PlayerTurn) {
     // `Player.onTurnEnd()`。
     let p = st.side_mut(ended);
     p.cards_played_last_turn = std::mem::take(&mut p.cards_played_this_turn);
+    secrets::turn_start(st, turn.is_player);
 }
 
 /// `handleOpponentHandCostReduction(value:)`。

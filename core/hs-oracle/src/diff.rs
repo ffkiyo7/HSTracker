@@ -643,42 +643,42 @@ mod tests {
             source_file: "Power.log",
             line_no: 7,
         };
-        // Oracle 一侧带上摘除后的值；引擎一侧只投影了 counters。
+        // Oracle 一侧带上摘除后的值；引擎一侧没有投影 active_effects。
+        let same = [
+            (
+                "secrets",
+                serde_json::json!({"active": [], "secret_list": []}).into(),
+            ),
+            (
+                "counters",
+                serde_json::json!({"player": [], "opponent": []}).into(),
+            ),
+        ];
+        let mut oracle_side = same.to_vec();
+        oracle_side.push(("active_effects", serde_json::json!({"player": []}).into()));
         let o = OracleState {
-            stage3: Stage3Panels(vec![
-                (
-                    "secrets",
-                    serde_json::json!({"active": [], "secret_list": []}).into(),
-                ),
-                (
-                    "counters",
-                    serde_json::json!({"player": [], "opponent": []}).into(),
-                ),
-            ]),
+            stage3: Stage3Panels(oracle_side),
             ..OracleState::default()
         };
         let r = OracleState {
-            stage3: Stage3Panels(vec![(
-                "counters",
-                serde_json::json!({"player": [], "opponent": []}).into(),
-            )]),
+            stage3: Stage3Panels(same.to_vec()),
             ..OracleState::default()
         };
 
-        // 默认口径：阶段 3 投影里只比已摘除的 counters，别的不在范围内，零差异。
+        // 默认口径：阶段 3 投影里只比已摘除的，别的不在范围内，零差异。
         let mut diffs = Vec::new();
         compare_state(&o, &r, &DiffScope::full_phase2(), loc, true, &mut diffs);
         assert!(diffs.is_empty(), "默认口径不应比其余阶段 3 投影：{diffs:?}");
 
-        // --unexclude secrets：只有 secrets 进入对账，引擎缺项按 null 报。
-        let secrets = DiffScope {
-            unexcluded: BTreeSet::from(["secrets".to_owned()]),
+        // --unexclude：只有点名的进入对账，引擎缺项按 null 报。
+        let effects = DiffScope {
+            unexcluded: BTreeSet::from(["active_effects".to_owned()]),
             ..DiffScope::full_phase2()
         };
         let mut diffs = Vec::new();
-        compare_state(&o, &r, &secrets, loc, true, &mut diffs);
+        compare_state(&o, &r, &effects, loc, true, &mut diffs);
         assert_eq!(diffs.len(), 1, "{diffs:?}");
-        assert_eq!(diffs[0].field_path, "secrets");
+        assert_eq!(diffs[0].field_path, "active_effects");
         assert_eq!(diffs[0].rust_val, "null");
 
         // 3-full：全部已摘除投影都比；值相等时不报。
@@ -689,7 +689,7 @@ mod tests {
         let mut diffs = Vec::new();
         compare_state(&o, &r, &full3, loc, true, &mut diffs);
         let paths: Vec<&str> = diffs.iter().map(|d| d.field_path.as_str()).collect();
-        assert_eq!(paths, vec!["secrets"]);
+        assert_eq!(paths, vec!["active_effects"]);
         let mut diffs = Vec::new();
         compare_state(&o, &o.clone(), &full3, loc, true, &mut diffs);
         assert!(diffs.is_empty());
@@ -759,5 +759,82 @@ mod tests {
         let mut short = good.clone();
         short["player"] = json!([]);
         assert!(!run(&state(short)).is_empty());
+    }
+
+    /// T3-04 S3：默认口径下，奥秘投影缺失、任一字段不同都必须报出来。
+    #[test]
+    fn secret_diffs_are_reported_in_the_default_scope() {
+        use crate::record::Stage3Panels;
+        use serde_json::{Value, json};
+
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "block_end",
+            source_file: "Power.log",
+            line_no: 7,
+        };
+        let state = |v: Value| OracleState {
+            stage3: Stage3Panels(vec![(
+                "secrets",
+                PanelValue::Secrets(serde_json::from_value(v).expect("奥秘 JSON")),
+            )]),
+            ..OracleState::default()
+        };
+        let good = json!({
+            "active": [{
+                "entity_id": 22, "card_class": "ROGUE", "candidates": ["LOOT_204", "LOOT_210"],
+            }],
+            "secret_list": [{
+                "card_id": "LOOT_204", "count": 1, "cost": 2, "is_created": false,
+                "zone_status": "none", "was_discarded": false, "highlight_in_hand": false,
+                "jousted": false, "extra_info": null, "suffix": null,
+            }],
+        });
+        let run = |rust: &OracleState| {
+            let mut diffs = Vec::new();
+            let scope = DiffScope::full_phase2();
+            compare_state(&state(good.clone()), rust, &scope, loc, true, &mut diffs);
+            diffs
+        };
+        assert!(run(&state(good.clone())).is_empty());
+
+        let missing = run(&OracleState::default());
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].field_path, "secrets");
+        assert_eq!(missing[0].rust_val, "null");
+
+        for (list, field, wrong) in [
+            ("active", "entity_id", json!(23)),
+            ("active", "card_class", Value::Null),
+            ("active", "candidates", json!(["LOOT_204"])),
+            ("active", "candidates", json!(["LOOT_210", "LOOT_204"])),
+            ("secret_list", "card_id", json!("LOOT_210")),
+            ("secret_list", "count", json!(2)),
+            ("secret_list", "cost", json!(3)),
+            ("secret_list", "is_created", json!(true)),
+            ("secret_list", "zone_status", json!("burned")),
+            ("secret_list", "highlight_in_hand", json!(true)),
+            ("secret_list", "suffix", json!("(+1)")),
+        ] {
+            let mut bad = good.clone();
+            bad[list][0][field] = wrong;
+            let diffs = run(&state(bad));
+            assert!(!diffs.is_empty(), "{list}.{field} 没报");
+            assert!(
+                diffs[0]
+                    .field_path
+                    .starts_with(&format!("secrets.{list}[0].{field}")),
+                "{}",
+                diffs[0].field_path
+            );
+        }
+
+        // 少一个奥秘、少一行也要报。
+        for list in ["active", "secret_list"] {
+            let mut short = good.clone();
+            short[list] = json!([]);
+            let diffs = run(&state(short));
+            assert_eq!(diffs[0].field_path, format!("secrets.{list}.len"));
+        }
     }
 }

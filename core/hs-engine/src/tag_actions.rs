@@ -10,7 +10,7 @@ use hs_rules::counters::{self, BlockRef, TagEvent};
 
 use crate::state::{DeferredCheck, Entity, GameState, PlayerTurn, Side};
 use crate::zone_latches::{mark_set_aside_at_setup, mark_shuffled_into_deck, update_zone_latches};
-use crate::{cards, player_events, tag_card_hooks};
+use crate::{cards, player_events, secrets, tag_card_hooks};
 
 /// 排队中的创建期标签动作（替代旧版闭包，纯值，随 `GameState` 一起克隆）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +159,17 @@ fn run_tag_action(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i
         GameTag::CantPlay => tag_card_hooks::cant_play(st, id),
         GameTag::Immolatestage => tag_card_hooks::immolate_stage(st, id, value),
         GameTag::Turn => tag_card_hooks::turn(st),
-        // step / hero_entity / maxresources / maxhandsize / corpses：旧版只更新面板与计数
+        GameTag::Step => {
+            if value == i64::from(Step::MainCleanup.to_u32()) {
+                secrets::main_cleanup(st);
+            }
+        }
+        GameTag::ResourcesUsed => secrets::resources_used(st, id, value),
+        GameTag::Attacking => secrets::combat_tag(st, id, value, true),
+        GameTag::Defending => secrets::combat_tag(st, id, value, false),
+        GameTag::Damage => secrets::damage_change(st, id, value, prev),
+        GameTag::Armor => secrets::armor_change(st, id, value, prev),
+        // hero_entity / maxresources / maxhandsize / corpses：旧版只更新面板与计数
         // （职业、法力 / 手牌上限、尸体），不改实体与回合，归 T2-07 / 阶段 3。
         _ => {}
     }
@@ -183,6 +193,12 @@ fn controller_change(st: &mut GameState, id: u32, prev: i64, value: i64) {
     if stolen {
         let turn = st.turn_number();
         player_events::moved(st, id, turn);
+        let by = if value == player_id {
+            Side::Player
+        } else {
+            Side::Opponent
+        };
+        secrets::stolen(st, id, by);
     }
 }
 
@@ -202,8 +218,9 @@ fn card_type_change(st: &mut GameState, id: u32, value: i64) {
     if value == i64::from(hs_model::CardType::Hero.to_u32()) {
         // setHeroAsync → 离线：排进延迟检查，顶层块结束排空（hero_assignment_deferred_to_top_block_end）。
         st.deferred_checks.push(DeferredCheck::SetHero(id));
+    } else if value == i64::from(hs_model::CardType::Minion.to_u32()) {
+        secrets::revealed_as_minion(st, id);
     }
-    // minionRevealed：战棋专用。
 }
 
 fn playstate_change(st: &mut GameState, id: u32, value: i64) {
@@ -274,11 +291,11 @@ fn num_turns_in_play_change(st: &mut GameState, id: u32, value: i64) {
     };
     let is_hero = entity.is_hero();
     let turn = st.turn_number();
-    turns_in_play_change(st, is_hero, turn);
+    turns_in_play_change(st, id, is_hero, turn);
 }
 
 /// `Game.turnsInPlayChange(entity:turn:)`。
-fn turns_in_play_change(st: &mut GameState, is_hero: bool, turn: i64) {
+fn turns_in_play_change(st: &mut GameState, id: u32, is_hero: bool, turn: i64) {
     let Some(player_entity) = st.player_entity() else {
         return;
     };
@@ -290,8 +307,9 @@ fn turns_in_play_change(st: &mut GameState, is_hero: bool, turn: i64) {
         }
         st.last_turn_start[slot] = turn;
         turn_start(st, is_player, turn);
+        return;
     }
-    // secretsManager.handleTurnsInPlayChange：阶段 3。
+    secrets::turns_in_play_change(st, id);
 }
 
 /// `Game.turnStart(player:turn:)`（离线：回合队列在顶层块结束排空，turn_queue_deferred_to_top_block_end）。
@@ -393,11 +411,16 @@ fn zone_change(st: &mut GameState, id: u32, value: i64, prev: i64) {
         Zone::Hand => zone_change_from_hand(st, mv),
         Zone::Play => zone_change_from_play(st, mv),
         Zone::Secret => {
-            if mv.to == Some(Zone::Setaside) && mv.side == Some(Side::Opponent) {
-                let turn = st.turn_number();
-                player_events::opponent_secret_removed(st, id, turn);
+            if mv.side == Some(Side::Opponent) {
+                match mv.to {
+                    Some(Zone::Setaside) => {
+                        let turn = st.turn_number();
+                        player_events::opponent_secret_removed(st, id, turn);
+                    }
+                    Some(Zone::Secret | Zone::Graveyard) => secrets::remove(st, id),
+                    _ => {}
+                }
             }
-            // 移除奥秘候选：阶段 3。
         }
         Zone::Invalid => {
             let setup_done = st.setup_done;
@@ -624,6 +647,12 @@ fn zone_change_from_hand(st: &mut GameState, mv: Move) {
                 st.hooks.last_card_played = id;
                 if let Some(side) = mv.side_if_known(st) {
                     player_events::play(st, side, id, turn);
+                    if side == Side::Player {
+                        secrets::card_played(st, id);
+                    }
+                }
+                if mv.side == Some(Side::Player) {
+                    secrets::minion_played(st, id);
                 }
             } else if let Some(side) = mv.side {
                 player_events::put_into_play(st, side, id, turn);

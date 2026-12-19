@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::OracleError;
 use crate::counters::{COUNTERS_PANEL, OracleCounters};
+use crate::secrets::{OracleSecrets, SECRETS_PANEL};
 
 /// 状态快照采样点种类（与 `GoldenOracleExportTests.swift` `runPass` 完全对应）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -434,7 +435,9 @@ pub enum PanelValue {
     /// 通用 JSON。
     Json(serde_json::Value),
     /// `counters`（条目多，走强类型）。
-    Counters(crate::counters::OracleCounters),
+    Counters(OracleCounters),
+    /// `secrets`（强类型，免得为它逐条再解析一遍）。
+    Secrets(OracleSecrets),
 }
 
 impl PanelValue {
@@ -444,6 +447,9 @@ impl PanelValue {
             Self::Json(v) => Cow::Borrowed(v),
             Self::Counters(c) => {
                 Cow::Owned(serde_json::to_value(c).unwrap_or(serde_json::Value::Null))
+            }
+            Self::Secrets(s) => {
+                Cow::Owned(serde_json::to_value(s).unwrap_or(serde_json::Value::Null))
             }
         }
     }
@@ -594,10 +600,13 @@ pub enum OracleMetaRecord {
 
 /// 单层扁平反序列化载体：不缓冲、流式跳过阶段 3 大字段，且严格拒绝任何未建模字段。
 ///
-/// `C` 是 `counters` 的类型：没摘除时用 `IgnoredAny` 跳过，摘除后直接读成 `OracleCounters`。
+/// `C` / `S` 是 `counters` / `secrets` 的类型：没摘除时用 `IgnoredAny` 跳过，摘除后直接读成强类型。
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, bound = "C: Deserialize<'de>")]
-struct RawRecord<C> {
+#[serde(
+    deny_unknown_fields,
+    bound = "C: Deserialize<'de>, S: Deserialize<'de>"
+)]
+struct RawRecord<C, S> {
     kind: String,
     // header 字段
     #[serde(default)]
@@ -655,8 +664,8 @@ struct RawRecord<C> {
     // 阶段 3 / 永久排除面板：显式流式跳过（零堆分配）
     #[serde(default, rename = "queued_action_count")]
     _queued_action_count: Option<IgnoredAny>,
-    #[serde(default, rename = "secrets")]
-    _secrets: Option<IgnoredAny>,
+    #[serde(default)]
+    secrets: Option<S>,
     #[serde(default)]
     counters: Option<C>,
     #[serde(default, rename = "active_effects")]
@@ -691,11 +700,9 @@ fn req<T>(v: Option<T>, kind: &str, field: &str, line_idx: usize) -> Result<T, O
     })
 }
 
-/// 只取阶段 3 投影的第二遍反序列化载体（其余字段一律忽略；`counters` 在首遍就读出来了）。
+/// 只取阶段 3 投影的第二遍反序列化载体（其余字段一律忽略；`counters` 与 `secrets` 在首遍就读出来了）。
 #[derive(Default, Deserialize)]
 struct RawStage3 {
-    #[serde(default)]
-    secrets: Option<serde_json::Value>,
     #[serde(default)]
     active_effects: Option<serde_json::Value>,
     #[serde(default)]
@@ -715,7 +722,6 @@ struct RawStage3OpponentTracker {
 impl RawStage3 {
     fn take(&mut self, panel: &str) -> Option<serde_json::Value> {
         match panel {
-            "secrets" => self.secrets.take(),
             "active_effects" => self.active_effects.take(),
             "highlights" => self.highlights.take(),
             "related_cards" => self.related_cards.take(),
@@ -736,7 +742,7 @@ pub fn parse_oracle_jsonl(bytes: &[u8], context: &str) -> Result<OracleGame, Ora
 /// 同 [`parse_oracle_jsonl`]，另把 `panels` 里列出的阶段 3 投影（已摘除项）留在
 /// [`OracleState::stage3`] 里供对账；`panels` 为空时与 [`parse_oracle_jsonl`] 完全相同。
 ///
-/// `counters` 在首遍解析里直接读出；其余已摘除项对状态记录逐条再解析一遍（只取这几个字段）。
+/// `counters` 与 `secrets` 在首遍解析里直接读出；其余已摘除项对状态记录逐条再解析一遍（只取这几个字段）。
 /// 某条状态记录缺这一项时记为 `null`。
 pub fn parse_oracle_jsonl_with_panels(
     bytes: &[u8],
@@ -746,7 +752,10 @@ pub fn parse_oracle_jsonl_with_panels(
     let mut header: Option<OracleHeader> = None;
     let mut records = Vec::new();
     let want_counters = panels.contains(&COUNTERS_PANEL);
-    let want_extra = panels.iter().any(|&p| p != COUNTERS_PANEL);
+    let want_secrets = panels.contains(&SECRETS_PANEL);
+    let want_extra = panels
+        .iter()
+        .any(|&p| p != COUNTERS_PANEL && p != SECRETS_PANEL);
     for (idx, raw_line) in bytes.split(|&b| b == b'\n').enumerate() {
         let line_idx = idx + 1;
         let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
@@ -757,14 +766,27 @@ pub fn parse_oracle_jsonl_with_panels(
             context: format!("{context}:{line_idx}"),
             source,
         };
-        let (mut rec, mut counters) = if want_counters {
-            let mut raw: RawRecord<OracleCounters> =
-                serde_json::from_slice(line).map_err(json_error)?;
-            let counters = raw.counters.take().map(PanelValue::Counters);
-            (convert_raw(raw, line_idx)?, counters)
-        } else {
-            let raw: RawRecord<IgnoredAny> = serde_json::from_slice(line).map_err(json_error)?;
-            (convert_raw(raw, line_idx)?, None)
+        let typed = |c: Option<OracleCounters>, s: Option<OracleSecrets>| {
+            (c.map(PanelValue::Counters), s.map(PanelValue::Secrets))
+        };
+        // 没摘除的一项用 `IgnoredAny` 跳过，不分配
+        let (mut rec, (mut counters, mut secrets)) = match (want_counters, want_secrets) {
+            (true, true) => {
+                let (rec, c, s) = read_record(line, line_idx, json_error)?;
+                (rec, typed(c, s))
+            }
+            (true, false) => {
+                let (rec, c, _) = read_record::<_, IgnoredAny>(line, line_idx, json_error)?;
+                (rec, typed(c, None))
+            }
+            (false, true) => {
+                let (rec, _, s) = read_record::<IgnoredAny, _>(line, line_idx, json_error)?;
+                (rec, typed(None, s))
+            }
+            (false, false) => {
+                let (rec, ..) = read_record::<IgnoredAny, IgnoredAny>(line, line_idx, json_error)?;
+                (rec, (None, None))
+            }
         };
         if let OracleRecord::State { state, .. } = &mut rec
             && !panels.is_empty()
@@ -778,10 +800,10 @@ pub fn parse_oracle_jsonl_with_panels(
                 panels
                     .iter()
                     .map(|&p| {
-                        let v = if p == COUNTERS_PANEL {
-                            counters.take()
-                        } else {
-                            extra.take(p).map(PanelValue::Json)
+                        let v = match p {
+                            COUNTERS_PANEL => counters.take(),
+                            SECRETS_PANEL => secrets.take(),
+                            _ => extra.take(p).map(PanelValue::Json),
                         };
                         (p, v.unwrap_or(PanelValue::Json(serde_json::Value::Null)))
                     })
@@ -812,7 +834,18 @@ pub fn parse_oracle_jsonl_with_panels(
     Ok(OracleGame { header, records })
 }
 
-fn convert_raw<C>(raw: RawRecord<C>, line_idx: usize) -> Result<OracleRecord, OracleError> {
+/// 解析一行：记录本体，加上首遍就读出来的两项投影。
+fn read_record<'a, C: Deserialize<'a>, S: Deserialize<'a>>(
+    line: &'a [u8],
+    line_idx: usize,
+    json_error: impl FnOnce(serde_json::Error) -> OracleError,
+) -> Result<(OracleRecord, Option<C>, Option<S>), OracleError> {
+    let mut raw: RawRecord<C, S> = serde_json::from_slice(line).map_err(json_error)?;
+    let (counters, secrets) = (raw.counters.take(), raw.secrets.take());
+    Ok((convert_raw(raw, line_idx)?, counters, secrets))
+}
+
+fn convert_raw<C, S>(raw: RawRecord<C, S>, line_idx: usize) -> Result<OracleRecord, OracleError> {
     let k = raw.kind.as_str();
     match k {
         "header" => Ok(OracleRecord::Header(OracleHeader {
@@ -1065,7 +1098,7 @@ mod tests {
     const SAMPLE_JSONL: &str = concat!(
         r#"{"kind":"header","schema_version":"1.0","slug":"s","build_number":1,"game_type":"GT_RANKED","format_type":"FT_WILD","player_id":1,"opponent_id":2,"deck_bound":false,"variant":null,"player_deck":null}"#,
         "\n",
-        r#"{"kind":"setup","line_no":10,"source_file":"Power.log","segment":0,"turn":0,"step":"INVALID","queued_action_count":99,"secrets":{"active":[1,2]},"counters":{"player":[{"id":"X"}]},"active_effects":{"player":[]},"highlights":[{"source_card_id":"A"}],"related_cards":{"by_entity":[]},"entities":[{"id":1,"card_id":"CS2_231","latest_card_id":"CS2_231","zone":"DECK","zone_pos":0,"controller":1,"original_zone":null,"original_controller":1,"created":false,"was_shuffled_into_deck":false,"was_set_aside_at_setup":false,"hidden":false,"discarded":false,"extra_info":{"kind":"incindius","turn_played":4,"counter":2}}],"opponent_hand":[],"player_tracker":{"mode":"zone_groups","groups":{"deck":[],"hand":[],"played":[]},"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}},"opponent_tracker":{"cards":[],"groups":null,"related_cards":[{"card_id":"IGNORED"}],"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}}}"#,
+        r#"{"kind":"setup","line_no":10,"source_file":"Power.log","segment":0,"turn":0,"step":"INVALID","queued_action_count":99,"secrets":{"active":[{"entity_id":7,"card_class":null,"candidates":["EX1_289"]}],"secret_list":[]},"counters":{"player":[{"id":"X"}]},"active_effects":{"player":[]},"highlights":[{"source_card_id":"A"}],"related_cards":{"by_entity":[]},"entities":[{"id":1,"card_id":"CS2_231","latest_card_id":"CS2_231","zone":"DECK","zone_pos":0,"controller":1,"original_zone":null,"original_controller":1,"created":false,"was_shuffled_into_deck":false,"was_set_aside_at_setup":false,"hidden":false,"discarded":false,"extra_info":{"kind":"incindius","turn_played":4,"counter":2}}],"opponent_hand":[],"player_tracker":{"mode":"zone_groups","groups":{"deck":[],"hand":[],"played":[]},"cards":[],"top":[],"bottom":[],"sideboards":[],"godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}},"opponent_tracker":{"cards":[],"groups":null,"related_cards":[{"card_id":"IGNORED"}],"package_cards":[],"package_label":"","godfrey_cards":[],"counts":{"deck":30,"hand":0,"has_coin":false,"game_started":true}}}"#,
         "\n",
         r#"{"kind":"rewind","segment":0,"play_line_no":20,"rewind_line_no":30}"#,
         "\n",
@@ -1193,15 +1226,29 @@ mod tests {
         let kept = parse_oracle_jsonl_with_panels(
             SAMPLE_JSONL.as_bytes(),
             "t",
-            &["secrets", "opponent_tracker.related_cards"],
+            &[
+                "secrets",
+                "active_effects",
+                "opponent_tracker.related_cards",
+            ],
         )
         .unwrap();
         let OracleRecord::State { state, .. } = &kept.records[0] else {
             panic!("首条应为状态记录");
         };
+        // 奥秘走强类型
+        let secrets = state.stage3.get("secrets").unwrap();
+        assert!(matches!(secrets, PanelValue::Secrets(s) if s.active[0].entity_id == 7));
         assert_eq!(
-            state.stage3.get("secrets"),
-            Some(&serde_json::json!({"active": [1, 2]}).into())
+            *secrets.to_json(),
+            serde_json::json!({
+                "active": [{"entity_id": 7, "card_class": null, "candidates": ["EX1_289"]}],
+                "secret_list": [],
+            })
+        );
+        assert_eq!(
+            state.stage3.get("active_effects"),
+            Some(&serde_json::json!({"player": []}).into())
         );
         assert_eq!(
             state.stage3.get("opponent_tracker.related_cards"),

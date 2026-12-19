@@ -535,8 +535,8 @@ fn block_start(st: &mut GameState, ev: &PowerEvent<'_>, content: &str, time: Log
         block.target =
             bracket(&target).map_or(EntityCardRef::None, |t| EntityCardRef::from_log(t.card_id));
     }
-    // secretsManager.onNewBlock：阶段 3。
     st.parser.blocks.push(block);
+    st.rules.secrets.new_block();
 
     if let Some((block_type, b, effect, ..)) = matched {
         if block_type == "PLAY" {
