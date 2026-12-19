@@ -201,7 +201,7 @@ pub const APPROVED_DEVIATIONS: &[ApprovedDeviation] = &[
     ),
 ];
 
-/// 待批的计数器偏差：T3-03 复核旧版的错以后不再照抄。一行一局（重连的一段一行）。
+/// 已批准的计数器偏差（2026-12-19 用户核实）：T3-03 复核旧版的错以后不再照抄。一行一局（重连的一段一行）。
 #[rustfmt::skip]
 const COUNTER_DEVIATIONS: &[ApprovedDeviation] = &[
     // 圣光法术，78 局语料。
@@ -323,7 +323,7 @@ const COUNTER_DEVIATIONS: &[ApprovedDeviation] = &[
     hero_power_for_2("Hearthstone_2026_12_09_22_34_48__g11", (222498, 239641), 337, &[], &[222292, 224648, 233722, 236570]),
 ];
 
-/// 待批：计数器的偏差。
+/// 计数器的偏差。
 const fn counter(
     name: &'static str,
     old: OldCounter,
@@ -340,11 +340,11 @@ const fn counter(
         fields: &[],
         samples,
         old_counter: Some(old),
-        pending: true,
+        pending: false,
     }
 }
 
-/// 待批：神圣法术各算各的；旧版把双方的加给我方、把我方的加给对手。
+/// 神圣法术各算各的；旧版把双方的加给我方、把我方的加给对手。
 const fn holy_spells(slug: &'static str, lines: (u32, u32), samples: usize) -> ApprovedDeviation {
     counter(
         "holy_spells_controller",
@@ -355,7 +355,7 @@ const fn holy_spells(slug: &'static str, lines: (u32, u32), samples: usize) -> A
     )
 }
 
-/// 待批：无界空宇不算被反制的牌；`at` 是 `CANT_PLAY` 的行号。
+/// 无界空宇不算被反制的牌；`at` 是 `CANT_PLAY` 的行号。
 const fn countered_play(
     slug: &'static str,
     lines: (u32, u32),
@@ -371,7 +371,7 @@ const fn countered_play(
     )
 }
 
-/// 待批：2 费的英雄技能不算「消耗 2 点法力的牌」；`mine`、`theirs` 是双方用技能花费的行号。
+/// 2 费的英雄技能不算「消耗 2 点法力的牌」；`mine`、`theirs` 是双方用技能花费的行号。
 const fn hero_power_for_2(
     slug: &'static str,
     lines: (u32, u32),
@@ -531,7 +531,7 @@ mod tests {
         assert!(
             ApprovedDeviation::for_game("Hearthstone_2026_12_05_14_38_36__g04")
                 .iter()
-                .all(|d| d.pending)
+                .all(|d| d.old_counter.is_some())
         );
     }
 
@@ -618,10 +618,10 @@ mod tests {
     }
 
     #[test]
-    fn counter_rows_are_pending_and_unique() {
+    fn counter_rows_are_approved_and_unique() {
         let mut seen = std::collections::BTreeSet::new();
         for d in COUNTER_DEVIATIONS {
-            assert!(d.pending && d.old_counter.is_some() && d.fields.is_empty() && d.samples > 0);
+            assert!(!d.pending && d.old_counter.is_some() && d.fields.is_empty() && d.samples > 0);
             assert!(seen.insert((d.name, d.slug, d.segment)), "{d:?}");
         }
     }
