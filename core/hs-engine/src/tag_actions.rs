@@ -6,6 +6,7 @@
 //! 卡牌特例在 `tag_card_hooks.rs`，牌的去向事件在 `player_events.rs`；法力 / 手牌上限等面板归 T2-07。
 
 use hs_model::{CardType, EntityCardRef, GameTag, Mulligan, PlayState, State, Step, Zone};
+use hs_rules::counters::{self, BlockRef, TagEvent};
 
 use crate::state::{DeferredCheck, Entity, GameState, PlayerTurn, Side};
 use crate::zone_latches::{mark_set_aside_at_setup, mark_shuffled_into_deck, update_zone_latches};
@@ -69,8 +70,56 @@ pub(crate) fn invoke_queued_actions(st: &mut GameState) {
     }
 }
 
-/// `TagChangeActions.findAction` 的分发。
+/// `TagChangeActions.findAction` 的分发；动作跑完后把这条变化送给计数器（`TagChangeActions.swift:146-148`）。
 fn run_action(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i64) {
+    run_tag_action(st, tag, id, value, prev);
+    notify_counters(st, tag, id, value, prev);
+}
+
+/// `CounterManager.handleTagChange`。先问有没有计数器订阅，再凑上下文：多数标签没人要。
+fn notify_counters(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i64) {
+    let Some(entity) = st.entities.get(id) else {
+        return;
+    };
+    if !counters::wants(tag, entity) || !st.is_traditional_match() {
+        return;
+    }
+    let mulligan_done =
+        matches!(tag, GameTag::Zone | GameTag::NumTurnsInPlay) && st.is_mulligan_done();
+    let is_current = if matches!(
+        tag,
+        GameTag::CurrentPlayer | GameTag::Predamage | GameTag::Damage
+    ) {
+        [st.player_entity(), st.opponent_entity()]
+            .map(|e| e.is_some_and(|e| e.has(GameTag::CurrentPlayer)))
+    } else {
+        [false; 2]
+    };
+    let turn = match st.game_entity() {
+        Some(g) if mulligan_done => (g.tag(GameTag::Turn) + 1) / 2,
+        _ => 0,
+    };
+    let ev = TagEvent {
+        entities: &st.entities,
+        player_id: st.player.id,
+        opponent_id: st.opponent.id,
+        entity,
+        tag,
+        value,
+        prev,
+        block: st.parser.blocks.current().map(|b| BlockRef {
+            id: b.id,
+            block_type: b.block_type.as_deref(),
+            card: &b.card,
+        }),
+        mulligan_done,
+        turn,
+        is_current,
+    };
+    st.rules.counters.on_tag(&ev);
+}
+
+fn run_tag_action(st: &mut GameState, tag: GameTag, id: u32, value: i64, prev: i64) {
     match tag {
         GameTag::Zone => {
             zone_change(st, id, value, prev);

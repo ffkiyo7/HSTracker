@@ -80,7 +80,13 @@ mod tests {
     /// 方案 C：规则状态是 `GameState` 的字段，压环 / 弹回时随整份状态一起克隆。
     #[test]
     fn checkpoint_carries_rules_state() {
-        let state = GameState::default();
+        let mut state = GameState::default();
+        // 随便改一处计数器：抉择计数加一
+        let mut source = hs_model::Entity::new(9);
+        source.set_tag(hs_model::GameTag::Controller, 1);
+        source.set_tag(hs_model::GameTag::Discover, 1);
+        state.rules.counters.on_choice(1, 2, &source);
+        assert_ne!(state.rules, GameState::default().rules);
         let mut ring = CheckpointRing::default();
         ring.push(PlayCheckpoint {
             segment: 0,

@@ -5,6 +5,7 @@
 use hs_log::LoadingScreenEvent;
 use hs_log::power::GameInfo;
 use hs_model::{CardType, EntityCardRef, GameTag, LogTime, Zone};
+use hs_rules::counters::Counters;
 
 use crate::state::{
     CardHookState, DeferredCheck, GameResult, GameState, InGameInfo, Mode, PlayerState,
@@ -51,8 +52,7 @@ pub(crate) fn reset(st: &mut GameState) {
         pending_choice: st.hooks.pending_choice.take(),
         ..CardHookState::default()
     };
-    // 阶段 3 规则状态属单局（T3-01 时为空）；逐项对齐旧版 `Game.reset()` 留给各批。
-    st.rules = hs_rules::RulesState::default();
+    // 规则状态不在这里清：旧版 `Game.reset()` 不动 `CounterManager`，它只在开局与局末重建。
 }
 
 /// `Game.inMenu()`。
@@ -82,6 +82,7 @@ pub(crate) fn game_start(st: &mut GameState, time: LogTime) {
     st.game_ended = false;
     st.is_in_menu = false;
     st.handled_game_end = false;
+    st.rules.counters = Counters::default();
     st.session = SessionState::InGame(InGameInfo {
         mode: st.previous_mode.clone().unwrap_or_default(),
         game_type: Box::from(st.current_game_type()),
@@ -95,6 +96,9 @@ pub(crate) fn game_end(st: &mut GameState) {
         return;
     }
     st.handled_game_end = true;
+    // `handleEndGame` 末尾（Game.swift:2759）：不分对局类型都清。局末那条 `STATE=COMPLETE` 之后还会送给
+    // 清零后的计数器，同旧版。
+    st.rules.counters = Counters::default();
     if st.is_traditional_match() {
         st.opponent.is_playing_whizbang = false;
         st.known_opponent_deck = None;

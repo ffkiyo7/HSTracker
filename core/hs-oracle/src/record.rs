@@ -13,6 +13,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::OracleError;
+use crate::counters::{COUNTERS_PANEL, OracleCounters};
 
 /// 状态快照采样点种类（与 `GoldenOracleExportTests.swift` `runPass` 完全对应）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -425,14 +426,41 @@ pub struct OracleOpponentHandCard {
 /// 默认口径下为空，Oracle 解析走原来的 `IgnoredAny` 快路径、零额外分配。
 /// 引擎投影里缺某一项即视为「尚未实现」，对账时按 `null` 报 Diff。
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Stage3Panels(pub Vec<(&'static str, serde_json::Value)>);
+pub struct Stage3Panels(pub Vec<(&'static str, PanelValue)>);
+
+/// 一项阶段 3 投影的值。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelValue {
+    /// 通用 JSON。
+    Json(serde_json::Value),
+    /// `counters`（条目多，走强类型）。
+    Counters(crate::counters::OracleCounters),
+}
+
+impl PanelValue {
+    /// 转成 JSON（定位差异用）。
+    pub fn to_json(&self) -> Cow<'_, serde_json::Value> {
+        match self {
+            Self::Json(v) => Cow::Borrowed(v),
+            Self::Counters(c) => {
+                Cow::Owned(serde_json::to_value(c).unwrap_or(serde_json::Value::Null))
+            }
+        }
+    }
+}
+
+impl From<serde_json::Value> for PanelValue {
+    fn from(v: serde_json::Value) -> Self {
+        Self::Json(v)
+    }
+}
 
 // JSON 值里没有 NaN（serde_json 不产出非有限浮点），`PartialEq` 是自反的。
 impl Eq for Stage3Panels {}
 
 impl Stage3Panels {
     /// 取某个投影的值。
-    pub fn get(&self, panel: &str) -> Option<&serde_json::Value> {
+    pub fn get(&self, panel: &str) -> Option<&PanelValue> {
         self.0.iter().find(|(p, _)| *p == panel).map(|(_, v)| v)
     }
 
@@ -565,9 +593,11 @@ pub enum OracleMetaRecord {
 }
 
 /// 单层扁平反序列化载体：不缓冲、流式跳过阶段 3 大字段，且严格拒绝任何未建模字段。
+///
+/// `C` 是 `counters` 的类型：没摘除时用 `IgnoredAny` 跳过，摘除后直接读成 `OracleCounters`。
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawRecord {
+#[serde(deny_unknown_fields, bound = "C: Deserialize<'de>")]
+struct RawRecord<C> {
     kind: String,
     // header 字段
     #[serde(default)]
@@ -627,8 +657,8 @@ struct RawRecord {
     _queued_action_count: Option<IgnoredAny>,
     #[serde(default, rename = "secrets")]
     _secrets: Option<IgnoredAny>,
-    #[serde(default, rename = "counters")]
-    _counters: Option<IgnoredAny>,
+    #[serde(default)]
+    counters: Option<C>,
     #[serde(default, rename = "active_effects")]
     _active_effects: Option<IgnoredAny>,
     #[serde(default, rename = "highlights")]
@@ -661,13 +691,11 @@ fn req<T>(v: Option<T>, kind: &str, field: &str, line_idx: usize) -> Result<T, O
     })
 }
 
-/// 只取阶段 3 投影的第二遍反序列化载体（其余字段一律忽略）。
-#[derive(Deserialize)]
+/// 只取阶段 3 投影的第二遍反序列化载体（其余字段一律忽略；`counters` 在首遍就读出来了）。
+#[derive(Default, Deserialize)]
 struct RawStage3 {
     #[serde(default)]
     secrets: Option<serde_json::Value>,
-    #[serde(default)]
-    counters: Option<serde_json::Value>,
     #[serde(default)]
     active_effects: Option<serde_json::Value>,
     #[serde(default)]
@@ -688,7 +716,6 @@ impl RawStage3 {
     fn take(&mut self, panel: &str) -> Option<serde_json::Value> {
         match panel {
             "secrets" => self.secrets.take(),
-            "counters" => self.counters.take(),
             "active_effects" => self.active_effects.take(),
             "highlights" => self.highlights.take(),
             "related_cards" => self.related_cards.take(),
@@ -709,7 +736,7 @@ pub fn parse_oracle_jsonl(bytes: &[u8], context: &str) -> Result<OracleGame, Ora
 /// 同 [`parse_oracle_jsonl`]，另把 `panels` 里列出的阶段 3 投影（已摘除项）留在
 /// [`OracleState::stage3`] 里供对账；`panels` 为空时与 [`parse_oracle_jsonl`] 完全相同。
 ///
-/// 已摘除项对状态记录逐条再解析一遍（只取这几个字段），只在摘除口径下付出这份开销。
+/// `counters` 在首遍解析里直接读出；其余已摘除项对状态记录逐条再解析一遍（只取这几个字段）。
 /// 某条状态记录缺这一项时记为 `null`。
 pub fn parse_oracle_jsonl_with_panels(
     bytes: &[u8],
@@ -718,29 +745,46 @@ pub fn parse_oracle_jsonl_with_panels(
 ) -> Result<OracleGame, OracleError> {
     let mut header: Option<OracleHeader> = None;
     let mut records = Vec::new();
+    let want_counters = panels.contains(&COUNTERS_PANEL);
+    let want_extra = panels.iter().any(|&p| p != COUNTERS_PANEL);
     for (idx, raw_line) in bytes.split(|&b| b == b'\n').enumerate() {
         let line_idx = idx + 1;
         let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
         if line.is_empty() {
             continue;
         }
-        let raw: RawRecord = serde_json::from_slice(line).map_err(|source| OracleError::Json {
+        let json_error = |source| OracleError::Json {
             context: format!("{context}:{line_idx}"),
             source,
-        })?;
-        let mut rec = convert_raw(raw, line_idx)?;
-        if !panels.is_empty()
-            && let OracleRecord::State { state, .. } = &mut rec
+        };
+        let (mut rec, mut counters) = if want_counters {
+            let mut raw: RawRecord<OracleCounters> =
+                serde_json::from_slice(line).map_err(json_error)?;
+            let counters = raw.counters.take().map(PanelValue::Counters);
+            (convert_raw(raw, line_idx)?, counters)
+        } else {
+            let raw: RawRecord<IgnoredAny> = serde_json::from_slice(line).map_err(json_error)?;
+            (convert_raw(raw, line_idx)?, None)
+        };
+        if let OracleRecord::State { state, .. } = &mut rec
+            && !panels.is_empty()
         {
-            let mut extra: RawStage3 =
-                serde_json::from_slice(line).map_err(|source| OracleError::Json {
-                    context: format!("{context}:{line_idx}"),
-                    source,
-                })?;
+            let mut extra: RawStage3 = if want_extra {
+                serde_json::from_slice(line).map_err(json_error)?
+            } else {
+                RawStage3::default()
+            };
             state.stage3 = Stage3Panels(
                 panels
                     .iter()
-                    .map(|&p| (p, extra.take(p).unwrap_or(serde_json::Value::Null)))
+                    .map(|&p| {
+                        let v = if p == COUNTERS_PANEL {
+                            counters.take()
+                        } else {
+                            extra.take(p).map(PanelValue::Json)
+                        };
+                        (p, v.unwrap_or(PanelValue::Json(serde_json::Value::Null)))
+                    })
                     .collect(),
             );
         }
@@ -768,7 +812,7 @@ pub fn parse_oracle_jsonl_with_panels(
     Ok(OracleGame { header, records })
 }
 
-fn convert_raw(raw: RawRecord, line_idx: usize) -> Result<OracleRecord, OracleError> {
+fn convert_raw<C>(raw: RawRecord<C>, line_idx: usize) -> Result<OracleRecord, OracleError> {
     let k = raw.kind.as_str();
     match k {
         "header" => Ok(OracleRecord::Header(OracleHeader {
@@ -1100,6 +1144,45 @@ mod tests {
     }
 
     #[test]
+    fn counters_are_read_typed_in_the_first_pass() {
+        let with = |counters: &str| {
+            let (header, rest) = SAMPLE_JSONL.split_once('\n').unwrap();
+            let state = rest.lines().next().unwrap();
+            let mut v: serde_json::Value = serde_json::from_str(state).unwrap();
+            let m = v.as_object_mut().unwrap();
+            m.remove("counters");
+            if !counters.is_empty() {
+                m.insert("counters".into(), serde_json::from_str(counters).unwrap());
+            }
+            parse_oracle_jsonl_with_panels(
+                format!("{header}\n{v}\n").as_bytes(),
+                "t",
+                &[COUNTERS_PANEL],
+            )
+        };
+        let panel = |g: OracleGame| match &g.records[0] {
+            OracleRecord::State { state, .. } => state.stage3.get(COUNTERS_PANEL).cloned(),
+            _ => panic!("首条应为状态记录"),
+        };
+        let entry = r#"{"id":"FatigueCounter","visible":true,"has_value":true,"value":"2","sort_value":1,"cards_to_display":[]}"#;
+        let json = format!(r#"{{"player":[{entry}],"opponent":[]}}"#);
+        let got = panel(with(&json).unwrap()).unwrap();
+        assert!(matches!(got, PanelValue::Counters(_)), "走强类型");
+        assert_eq!(
+            *got.to_json(),
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()
+        );
+        // 整项缺失记为 null，对账时照样报差异。
+        assert_eq!(
+            panel(with("").unwrap()),
+            Some(serde_json::Value::Null.into())
+        );
+        // 没见过的计数器、多出来的字段都不能悄悄放过。
+        assert!(with(&json.replace("FatigueCounter", "BogusCounter")).is_err());
+        assert!(with(&json.replace("\"visible\"", "\"x\":1,\"visible\"")).is_err());
+    }
+
+    #[test]
     fn keeps_unexcluded_stage3_panels_only() {
         let base = parse_oracle_jsonl(SAMPLE_JSONL.as_bytes(), "t").unwrap();
         // 空清单与默认解析逐字段相同。
@@ -1118,11 +1201,11 @@ mod tests {
         };
         assert_eq!(
             state.stage3.get("secrets"),
-            Some(&serde_json::json!({"active": [1, 2]}))
+            Some(&serde_json::json!({"active": [1, 2]}).into())
         );
         assert_eq!(
             state.stage3.get("opponent_tracker.related_cards"),
-            Some(&serde_json::json!([{"card_id": "IGNORED"}]))
+            Some(&serde_json::json!([{"card_id": "IGNORED"}]).into())
         );
         assert_eq!(state.stage3.get("counters"), None, "没摘除的投影不保留");
         // 阶段 2 部分不受影响。

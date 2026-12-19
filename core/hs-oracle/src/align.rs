@@ -11,15 +11,16 @@
 
 use std::fmt;
 
+use crate::counters::{COUNTERS_PANEL, OracleCounters};
 use crate::deviation::ApprovedDeviation;
 use crate::diff::{
     DiffLocation, FieldDiff, compare_game_end_summary, compare_header, compare_rewind,
-    compare_state,
+    compare_state_with,
 };
 use crate::project::{DiffScope, RewindEvent};
 use crate::record::{
     OracleGame, OracleGameEndSummary, OracleHeader, OracleRecord, OracleRewind, OracleState,
-    SampleKind,
+    PanelValue, SampleKind,
 };
 
 /// 结构错误（采样点失配），优先级高于字段差异报告。
@@ -61,7 +62,7 @@ pub enum StructuralMismatch {
         /// Oracle `header.player_id`。
         oracle_player_id: i64,
     },
-    /// 已批准偏差的采样点数与登记的不一致。
+    /// 登记过的偏差的采样点数与登记的不一致。
     DeviationCountMismatch {
         /// 偏差名。
         name: &'static str,
@@ -111,7 +112,7 @@ impl fmt::Display for StructuralMismatch {
                 actual,
             } => write!(
                 f,
-                "已批准的偏差 {name} 应正好涉及 {expected} 个采样点，实际 {actual} 个"
+                "登记的偏差 {name} 应正好涉及 {expected} 个采样点，实际 {actual} 个"
             ),
             Self::TrailingOracleRecords {
                 remaining,
@@ -150,7 +151,7 @@ pub struct AlignOutcome {
     pub matched_deduped: usize,
     /// 匹配的 Rewind 数。
     pub matched_rewinds: usize,
-    /// 已批准的偏差与各自放行的采样点数。
+    /// 登记过的偏差与各自放行的采样点数。
     pub deviations: Vec<(&'static ApprovedDeviation, usize)>,
     /// 身份硬断言（驱动在对齐结束后填写；`None` 表示未比对）。
     pub identity: Option<crate::driver::IdentityCheck>,
@@ -215,25 +216,75 @@ impl<'a> Aligner<'a> {
         }
     }
 
-    /// 按已批准的偏差放行（只给真引擎用）。
+    /// 按登记过的偏差放行（只给真引擎用）。
     #[must_use]
     pub fn with_deviations(mut self, deviations: &[&'static ApprovedDeviation]) -> Self {
         self.deviations = deviations.iter().map(|&d| (d, 0)).collect();
         self
     }
 
-    /// 比对一个状态采样点；落在已批准偏差里的字段只计数。
+    /// 计数器的偏差：给采样点计数，并返回放行之后拿去比的计数器投影（没有放行时为 `None`）。
+    ///
+    /// 放行的那几条与 Oracle 完全相同，所以直接换成 Oracle 的；其余照旧比新版的。
+    fn allow_counters(
+        &mut self,
+        oracle: &OracleState,
+        rust: &OracleState,
+        loc: DiffLocation<'_>,
+    ) -> Option<PanelValue> {
+        if !self
+            .deviations
+            .iter()
+            .any(|(d, _)| d.old_counter.is_some() && d.covers(loc))
+            || !self.scope.compares_counters()
+        {
+            return None;
+        }
+        let (Some(PanelValue::Counters(o)), Some(PanelValue::Counters(r))) = (
+            oracle.stage3.get(COUNTERS_PANEL),
+            rust.stage3.get(COUNTERS_PANEL),
+        ) else {
+            return None;
+        };
+        let mut allowed: Option<OracleCounters> = None;
+        for (d, samples) in &mut self.deviations {
+            let Some((id, sides)) = d.explains_counter(loc, o, r) else {
+                continue;
+            };
+            if sides == [false; 2] {
+                continue;
+            }
+            *samples += 1;
+            let i = id as usize;
+            let out = allowed.get_or_insert_with(|| r.clone());
+            if sides[0] {
+                out.player[i].clone_from(&o.player[i]);
+            }
+            if sides[1] {
+                out.opponent[i].clone_from(&o.opponent[i]);
+            }
+        }
+        allowed.map(PanelValue::Counters)
+    }
+
+    /// 比对一个状态采样点；落在登记过的偏差里的字段只计数。
     fn check_state(&mut self, oracle: &OracleState, rust: &OracleState, loc: DiffLocation<'_>) {
         let want_more = self.want_more_diffs();
-        if !self.deviations.iter().any(|(d, _)| d.covers(loc)) {
+        let allowed = self.allow_counters(oracle, rust, loc);
+        let counters = allowed.as_ref();
+        if !self
+            .deviations
+            .iter()
+            .any(|(d, _)| d.old_counter.is_none() && d.covers(loc))
+        {
             if want_more {
                 let (scope, all) = (self.scope, self.all_diffs);
-                compare_state(oracle, rust, scope, loc, all, &mut self.diffs);
+                compare_state_with(oracle, rust, counters, scope, loc, all, &mut self.diffs);
             }
             return;
         }
         let mut found = Vec::new();
-        compare_state(oracle, rust, self.scope, loc, true, &mut found);
+        compare_state_with(oracle, rust, counters, self.scope, loc, true, &mut found);
         for (d, samples) in &mut self.deviations {
             let before = found.len();
             found.retain(|f| !d.allows(loc, &f.field_path));
@@ -688,6 +739,8 @@ mod tests {
         extra_points: &[],
         fields: &["turn"],
         samples: 2,
+        old_counter: None,
+        pending: false,
     };
 
     /// 放行区间内的登记字段只计数；区间外、别的字段、次数不对都照样报。

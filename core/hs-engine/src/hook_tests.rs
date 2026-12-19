@@ -6,6 +6,7 @@
 use hs_carddb::{CardIdx, CardType, DbfId, Race, Rarity, SpellSchool, cards as db};
 use hs_log::{SessionClock, TimelineLine, lex_power};
 use hs_model::{CardMark, EntityCardRef, ExtraInfo, GameTag, LogTime, Mulligan, Step, Zone};
+use hs_rules::counters::{CounterId, Counters};
 
 use crate::state::{Entity, GameState, GuessedCardState, PlayerTurn, Side, StoredCard};
 use crate::{Engine, InputEvent, MatchInfo, Mode, cards, turn_hooks, views};
@@ -911,6 +912,188 @@ fn a_rewind_keeps_the_linked_deck_and_settings() {
     let st = &g.engine.state;
     assert_eq!(st.known_opponent_deck.as_deref(), Some(&deck[..]));
     assert_eq!(st.settings, settings);
+}
+
+// ---- 计数器（T3-03）的接线 ----
+
+fn count(g: &Game, id: CounterId, side: Side) -> i64 {
+    g.engine.state.rules.counters.value(id, side)
+}
+
+/// 我方块外召一只野兽（语料外的最短累计路径）。
+fn summon_beast(g: &mut Game, id: u32) {
+    g.put(id, db::CS2_237, 1, Zone::Setaside);
+    g.tag(id, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+}
+
+#[test]
+fn counters_live_for_one_match() {
+    let beasts = |g: &Game| count(g, CounterId::BeastsSummonedThisGame, Side::Player);
+    let mut g = Game::new();
+    summon_beast(&mut g, 50);
+    assert_eq!(beasts(&g), 1);
+    // 旧版 `Game.reset()` 不动 `CounterManager`
+    g.engine.step(InputEvent::Reset);
+    assert_eq!(beasts(&g), 1);
+    // 开局重建
+    g.engine.step(InputEvent::SyntheticGameStart {
+        baseline: Mode::Tournament,
+        time: LogTime::default(),
+    });
+    assert_eq!(g.engine.state.rules.counters, Counters::default());
+
+    // 局末清零（Game.swift:2759）
+    let mut g = Game::new();
+    summon_beast(&mut g, 50);
+    g.tag(50, GameTag::Zone, i64::from(Zone::Graveyard.to_u32()));
+    assert_eq!(count(&g, CounterId::MinionsDiedThisGame, Side::Player), 1);
+    g.lines(&["TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE "]);
+    assert_eq!(g.engine.state.rules.counters, Counters::default());
+}
+
+/// 回溯丢弃的那段里累计的数不作数，检查点之前的保留。
+#[test]
+fn a_rewind_takes_the_counters_back() {
+    let mut g = Game::new();
+    summon_beast(&mut g, 50);
+    g.put(70, YETI, 1, Zone::Hand);
+    g.start("PLAY", 70, 0); // 这里存检查点
+    g.tag(70, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+    summon_beast(&mut g, 51);
+    assert_eq!(
+        count(&g, CounterId::BeastsSummonedThisGame, Side::Player),
+        2
+    );
+    assert_eq!(count(&g, CounterId::CardsPlayedThisTurn, Side::Player), 1);
+    g.put(90, cards::REWIND_TIMELINE_TOKEN, 1, Zone::Play);
+    g.start("POWER", 90, 0);
+    assert!(g.engine.skipping_rewound_tail(), "触发了回溯");
+    assert_eq!(
+        count(&g, CounterId::BeastsSummonedThisGame, Side::Player),
+        1
+    );
+    assert_eq!(count(&g, CounterId::CardsPlayedThisTurn, Side::Player), 0);
+}
+
+/// 一组抉择：给出 `options`，`task_list` 为空时不写那一段。
+fn offer(g: &mut Game, id: u32, player: &str, task_list: &str, source: u32, options: &[u32]) {
+    let p = format!("{T}GameState.DebugPrintEntityChoices() - ");
+    let mut text = format!(
+        "{p}id={id} Player={player} TaskList={task_list} ChoiceType=GENERAL CountMin=1 CountMax=1\n\
+         {p}  Source={}\n",
+        g.bracket(source)
+    );
+    for (i, &o) in options.iter().enumerate() {
+        text += &format!("{p}  Entities[{i}]={}\n", g.bracket(o));
+    }
+    g.raw(&text);
+}
+
+fn choose(g: &mut Game, id: u32, player: &str, option: u32) {
+    let p = format!("{T}GameState.DebugPrintEntitiesChosen() - ");
+    let text = format!(
+        "{p}id={id} Player={player} EntitiesCount=1\n{p}  Entities[0]={}\n",
+        g.bracket(option)
+    );
+    g.raw(&text);
+}
+
+/// 随便一行，让 `ChoicesHandler` 收掉正在读的段落。
+fn settle(g: &mut Game) {
+    g.lines(&["TAG_CHANGE Entity=GameEntity tag=TURN value=7 "]);
+}
+
+/// 给我方的选项算「已知的牌」（BaseCounter.swift:240-247）：带任务表的等那个任务表跑完才算。
+#[test]
+fn offered_options_make_our_counters_visible() {
+    let shown = |g: &Game| {
+        let [mine, _] = views::counters(&g.engine.state, None);
+        mine[CounterId::AmountHealedThisGame as usize].visible
+    };
+    for (task_list, player, want) in [
+        ("", "Me#1", true),
+        ("9", "Me#1", true),
+        ("9", "Opp#2", false),
+    ] {
+        let mut g = Game::new();
+        g.st().hooks.player_ids_by_name = vec![("Me#1".into(), 1), ("Opp#2".into(), 2)];
+        let owner = if player == "Me#1" { 1 } else { 2 };
+        g.put(40, YETI, owner, Zone::Play);
+        // 除外区里的选项本身不算已知
+        g.put(60, db::DAL_799, owner, Zone::Setaside);
+        assert!(!shown(&g));
+        offer(&mut g, 3, player, task_list, 40, &[60]);
+        settle(&mut g);
+        if task_list.is_empty() {
+            assert!(shown(&g));
+        } else {
+            assert!(!shown(&g), "任务表还没跑完");
+            g.raw(&format!(
+                "{T}PowerProcessor.EndCurrentTaskList() - m_currentTaskList=8\n"
+            ));
+            assert!(!shown(&g), "不是这个任务表");
+            g.raw(&format!(
+                "{T}PowerProcessor.EndCurrentTaskList() - m_currentTaskList=9\n"
+            ));
+        }
+        assert_eq!(shown(&g), want, "{player} {task_list:?}");
+    }
+}
+
+#[test]
+fn discovers_are_counted_when_the_choice_is_made() {
+    let mut g = Game::new();
+    g.st().hooks.player_ids_by_name = vec![("Me#1".into(), 1), ("Opp#2".into(), 2)];
+    g.put(40, YETI, 1, Zone::Play);
+    g.set(40, GameTag::Discover, 1);
+    g.put(41, YETI, 2, Zone::Play);
+    g.set(41, GameTag::Discover, 1);
+    g.put(60, YETI, 1, Zone::Setaside);
+    offer(&mut g, 3, "Me#1", "9", 40, &[60]);
+    settle(&mut g);
+    let both = |g: &Game| {
+        [Side::Player, Side::Opponent].map(|s| count(g, CounterId::DiscoversThisGame, s))
+    };
+    assert_eq!(both(&g), [0, 0], "只是给出，还没选");
+    choose(&mut g, 3, "Me#1", 60);
+    settle(&mut g);
+    assert_eq!(both(&g), [1, 0]);
+    offer(&mut g, 4, "Opp#2", "10", 41, &[60]);
+    choose(&mut g, 4, "Opp#2", 60);
+    settle(&mut g);
+    assert_eq!(both(&g), [1, 1]);
+}
+
+/// 对手可能带什么要看职业：引擎存的是小写枚举名，14 种都得认得回来。
+#[test]
+fn opponent_class_reaches_the_counter_views() {
+    use hs_carddb::CardClass;
+    let mut g = Game::new();
+    for raw in 2..=14 {
+        let class = CardClass::from_u32(raw);
+        // 与 `lifecycle.rs` 写入时的写法一致
+        g.st().opponent.original_class = Some(format!("{class:?}").to_lowercase().into());
+        let input = views::counter_input(&g.engine.state, None);
+        assert_eq!(input.classes[1], Some(class));
+    }
+
+    g.st().opponent.original_class = Some("warlock".into());
+    g.put(50, db::TSC_955t, 1, Zone::Hand);
+    g.tag(50, GameTag::TagScriptDataNum1, 2);
+    g.put(51, db::BOT_283, 2, Zone::Hand);
+    g.start("PLAY", 51, 0);
+    g.tag(51, GameTag::Zone, i64::from(Zone::Play.to_u32()));
+    g.end();
+    let pogo = |g: &Game, legal| {
+        let [_, theirs] = views::counters(&g.engine.state, legal);
+        theirs[CounterId::PogoHopper as usize].clone()
+    };
+    let legal = std::collections::BTreeSet::from([db::BOT_283]);
+    assert!(!pogo(&g, Some(&legal)).visible, "职业对不上");
+    g.st().opponent.original_class = Some("rogue".into());
+    assert!(pogo(&g, Some(&legal)).visible);
+    // 旧版离线时取不到赛制合法性，全当不合法（见 `ViewInput::legal`）
+    assert!(!pogo(&g, None).visible);
 }
 
 // ---- 打出之后的累计 ----

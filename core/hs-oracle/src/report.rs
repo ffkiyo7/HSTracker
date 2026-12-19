@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::OracleError;
 use crate::align::StructuralMismatch;
+use crate::counters::CountersCompared;
 use crate::deviation::ApprovedDeviation;
 use crate::diff::FieldDiff;
 use crate::manifest::gm7_root;
@@ -33,6 +34,8 @@ pub struct GameReport {
     pub matched_rewinds: usize,
     /// 本局登记的已批准偏差与各自放行的采样点数。
     pub approved_deviations: Vec<(&'static str, usize)>,
+    /// 同上，登记了、还待用户批的。
+    pub pending_deviations: Vec<(&'static str, usize)>,
     /// 是否做了身份硬断言（只对真引擎；Oracle `header.player_id > 0` 就比，
     /// 引擎没推断出我方与推断错误同样记为失配；Oracle `player_id <= 0` 时不比）。
     pub identity_checked: bool,
@@ -46,6 +49,9 @@ pub struct GameReport {
     pub replayed_without_deck: bool,
     /// 本局耗时（毫秒）。
     pub elapsed_ms: u64,
+    /// 参与对账的计数器条目数（计数器不在口径里时不出现）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counters_compared: Option<CountersCompared>,
     /// `--related-layer` 时 Oracle 侧留下的关联卡条目数（其余口径不出现在 JSON 里）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub related_kept: Option<RelatedKept>,
@@ -72,20 +78,29 @@ impl GameReport {
             matched_deduped,
             matched_rewinds,
             approved_deviations: Vec::new(),
+            pending_deviations: Vec::new(),
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
             deck_mismatch: None,
             replayed_without_deck: false,
             elapsed_ms,
+            counters_compared: None,
             related_kept: None,
         }
     }
 
-    /// 记录已批准偏差的命中情况。
+    /// 记录登记过的偏差的命中情况。
     #[must_use]
     pub fn with_deviations(mut self, deviations: Vec<(&'static ApprovedDeviation, usize)>) -> Self {
-        self.approved_deviations = deviations.into_iter().map(|(d, n)| (d.name, n)).collect();
+        for (d, n) in deviations {
+            let list = if d.pending {
+                &mut self.pending_deviations
+            } else {
+                &mut self.approved_deviations
+            };
+            list.push((d.name, n));
+        }
         self
     }
 
@@ -103,6 +118,13 @@ impl GameReport {
         self.deck_bound = deck_pass.deck_bound;
         self.deck_mismatch = deck_pass.first_pass_mismatch;
         self.replayed_without_deck = deck_pass.replayed_without_deck;
+        self
+    }
+
+    /// 记录参与对账的计数器条目数。
+    #[must_use]
+    pub fn with_counters_compared(mut self, n: Option<CountersCompared>) -> Self {
+        self.counters_compared = n;
         self
     }
 
@@ -125,12 +147,14 @@ impl GameReport {
             matched_deduped: 0,
             matched_rewinds: 0,
             approved_deviations: Vec::new(),
+            pending_deviations: Vec::new(),
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
             deck_mismatch: None,
             replayed_without_deck: false,
             elapsed_ms,
+            counters_compared: None,
             related_kept: None,
         }
     }
@@ -172,6 +196,9 @@ pub struct RunReport {
     pub deck_bound_games: usize,
     /// 引擎判卡组不符、解绑重跑第二遍的局数。
     pub replayed_without_deck_games: usize,
+    /// 各局参与对账的计数器条目数之和（计数器不在口径里时不出现）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counters_compared: Option<CountersCompared>,
     /// `--related-layer` 时各局 Oracle 侧留下的关联卡条目数之和（其余口径不出现在 JSON 里）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub related_kept: Option<RelatedKept>,
@@ -241,6 +268,13 @@ impl RunReport {
             identity_ok_games: games.iter().filter(|g| g.identity_ok).count(),
             deck_bound_games: games.iter().filter(|g| g.deck_bound).count(),
             replayed_without_deck_games: games.iter().filter(|g| g.replayed_without_deck).count(),
+            counters_compared: scope.compares_counters().then(|| {
+                let mut sum = CountersCompared::default();
+                for c in games.iter().filter_map(|g| g.counters_compared) {
+                    sum += c;
+                }
+                sum
+            }),
             related_kept: scope.related_layer.as_ref().map(|_| {
                 let mut sum = RelatedKept::default();
                 for k in games.iter().filter_map(|g| g.related_kept) {
@@ -312,20 +346,25 @@ impl RunReport {
             self.elapsed_ms as f64 / 1000.0
         );
         // 同一局的不同分段各有一条登记，局数按对局去重。
-        let mut approved: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
-        for g in &self.games {
-            for &(name, samples) in g.approved_deviations.iter().filter(|(_, n)| *n > 0) {
-                let total = approved.entry(name).or_default();
-                total.0.insert(&g.slug);
-                total.1 += samples;
+        for (label, listed) in [
+            (
+                "已批准的偏差",
+                (|g| &g.approved_deviations) as fn(&GameReport) -> &Vec<_>,
+            ),
+            ("待批的偏差", |g| &g.pending_deviations),
+        ] {
+            let mut totals: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
+            for g in &self.games {
+                for &(name, samples) in listed(g).iter().filter(|(_, n)| *n > 0) {
+                    let total = totals.entry(name).or_default();
+                    total.0.insert(&g.slug);
+                    total.1 += samples;
+                }
             }
-        }
-        for (name, (games, samples)) in approved {
-            let games = games.len();
-            let _ = writeln!(
-                s,
-                "已批准的偏差：{name}，{games} 局，放行 {samples} 个采样点"
-            );
+            for (name, (games, samples)) in totals {
+                let games = games.len();
+                let _ = writeln!(s, "{label}：{name}，{games} 局，放行 {samples} 个采样点");
+            }
         }
         if self.identity_checked_games > 0 {
             let _ = writeln!(
@@ -349,6 +388,13 @@ impl RunReport {
                 );
             }
             let _ = writeln!(s);
+        }
+        if let Some(c) = self.counters_compared {
+            let _ = writeln!(
+                s,
+                "计数器：比对 {} 条，其中有值的 {} 条（{} 局合计）",
+                c.entries, c.with_value, self.total_games
+            );
         }
         if let Some(k) = self.related_kept {
             let _ = writeln!(

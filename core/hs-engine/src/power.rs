@@ -41,6 +41,9 @@ pub(crate) fn handle_power_line(st: &mut GameState, line: &Line<'_, PowerEvent<'
     }
     if content.starts_with("PowerProcessor.EndCurrentTaskList") {
         choices::flush(st);
+        if let PowerEvent::EndCurrentTaskList(task_list) = line.event {
+            choices::end_task_list(st, task_list);
+        }
         return;
     }
     parser_handle(st, &line.event, content, line.time);

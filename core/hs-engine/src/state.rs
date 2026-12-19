@@ -48,6 +48,8 @@ pub struct KnownCard {
 pub struct OfferedChoice {
     /// 选择 id。
     pub id: u32,
+    /// `TaskList=`（可能没有）。
+    pub task_list: Option<u32>,
     /// 选择方 `PlayerID`。
     pub player_id: i64,
     /// `ChoiceType=GENERAL`（发现 / 感知宝珠等；换牌不看）。
@@ -67,6 +69,17 @@ pub enum PendingChoice {
     Offering(OfferedChoice),
     /// 正在读选中的结果。
     Choosing(OfferedChoice),
+}
+
+/// 等任务表结束才给出的一组选项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedOffer {
+    /// `TaskList=`。
+    pub task_list: u32,
+    /// 选择方 `PlayerID`。
+    pub player_id: i64,
+    /// 选项实体。
+    pub offered: Vec<u32>,
 }
 
 /// 排队中的回合开始（`PlayerTurn`）。
@@ -231,6 +244,10 @@ pub struct CardHookState {
     pub choices: BTreeMap<u32, OfferedChoice>,
     /// 正在读的选择。
     pub pending_choice: Option<PendingChoice>,
+    /// 带 `TaskList=` 的选项，等那个任务表结束才算给出（`choicesByTaskList`）。
+    pub choices_by_task_list: Vec<QueuedOffer>,
+    /// 最近一次给我方的选项（`player.offeredEntityIds`，含换牌；下一次选择才覆盖）。
+    pub offered_entity_ids: Vec<u32>,
 }
 
 impl CardHookState {
@@ -247,6 +264,13 @@ impl CardHookState {
                 .values()
                 .map(|c| (c.offered.capacity() + c.chosen.capacity()) * 4)
                 .sum::<usize>()
+            + self.choices_by_task_list.capacity() * size_of::<QueuedOffer>()
+            + self
+                .choices_by_task_list
+                .iter()
+                .map(|q| q.offered.capacity() * 4)
+                .sum::<usize>()
+            + self.offered_entity_ids.capacity() * 4
     }
 }
 

@@ -1,6 +1,7 @@
-//! 选择行（`ChoicesHandler.swift`；`Game.swift:4950-4956,4988,5024-5048`）。
+//! 选择行（`ChoicesHandler.swift`；`Game.swift:4538-4560,4950-4956,4984-4988,5024-5048`）。
 //!
-//! 只取影响实体的两处：我方感知宝珠的去留、对手发现选中的实体。换牌与面板不看。
+//! 只取四处：我方感知宝珠的去留、对手发现选中的实体、给我方的选项（计数器判断「已知的牌」用）、
+//! 发现计数。面板不看。
 
 use hs_log::EntityRef;
 use hs_log::power::ChoiceEvent;
@@ -8,7 +9,7 @@ use hs_model::GameTag;
 
 use crate::cards;
 use crate::power::ref_id;
-use crate::state::{GameState, OfferedChoice, PendingChoice};
+use crate::state::{GameState, OfferedChoice, PendingChoice, QueuedOffer};
 
 /// `GameState.DebugPrintEntityChoices` / `DebugPrintEntitiesChosen`。
 /// 返回 `false` 表示这一行不属于这两段，调用方要 [`flush`]。
@@ -18,6 +19,7 @@ pub(crate) fn handle(st: &mut GameState, ev: &ChoiceEvent<'_>) -> bool {
         ChoiceEvent::EntityChoices {
             id,
             player,
+            task_list,
             choice_type,
             ..
         } => {
@@ -25,6 +27,7 @@ pub(crate) fn handle(st: &mut GameState, ev: &ChoiceEvent<'_>) -> bool {
             if let Some(player_id) = player_id(st, player) {
                 st.hooks.pending_choice = Some(PendingChoice::Offering(OfferedChoice {
                     id: *id,
+                    task_list: *task_list,
                     player_id,
                     is_general: choice_type.eq_ignore_ascii_case("general"),
                     source_entity_id: 1,
@@ -76,19 +79,56 @@ pub(crate) fn flush(st: &mut GameState) {
     match st.hooks.pending_choice.take() {
         None => {}
         Some(PendingChoice::Offering(c)) => {
+            if let Some(task_list) = c.task_list {
+                st.hooks.choices_by_task_list.push(QueuedOffer {
+                    task_list,
+                    player_id: c.player_id,
+                    offered: c.offered.clone(),
+                });
+            } else if c.player_id == st.player.id {
+                st.hooks.offered_entity_ids.clone_from(&c.offered);
+            }
             st.hooks.choices.insert(c.id, c);
         }
         Some(PendingChoice::Choosing(c)) => {
             if c.is_general {
                 if c.player_id == st.player.id {
+                    discover_picked(st, &c);
                     sphere_of_sapience(st, &c);
                 }
                 if c.player_id == st.opponent.id {
+                    discover_picked(st, &c);
                     st.hooks.last_discover_choice = c.chosen.first().map_or(0, |&id| id.into());
                 }
             }
             st.hooks.choices.insert(c.id, c);
         }
+    }
+}
+
+/// `PowerProcessor.EndCurrentTaskList()`：排队等这个任务表的选项现在给出。
+pub(crate) fn end_task_list(st: &mut GameState, task_list: u32) {
+    let player_id = st.player.id;
+    let hooks = &mut st.hooks;
+    for q in hooks
+        .choices_by_task_list
+        .extract_if(.., |q| q.task_list == task_list)
+    {
+        if q.player_id == player_id {
+            hooks.offered_entity_ids = q.offered;
+        }
+    }
+}
+
+/// `CounterManager.handleChoicePicked`。
+fn discover_picked(st: &mut GameState, choice: &OfferedChoice) {
+    if !st.is_traditional_match() {
+        return;
+    }
+    if let Some(source) = st.entities.get(choice.source_entity_id) {
+        st.rules
+            .counters
+            .on_choice(st.player.id, st.opponent.id, source);
     }
 }
 
