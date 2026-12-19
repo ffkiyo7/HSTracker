@@ -3,6 +3,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::counters::COUNTERS_PANEL;
 use crate::project::DiffScope;
 use crate::record::{
     OracleCardRow, OracleCardZoneGroups, OracleEntity, OracleGameEndSummary, OracleHeader,
@@ -146,6 +147,24 @@ pub fn compare_state(
     all: bool,
     out: &mut Vec<FieldDiff>,
 ) {
+    compare_state_with(oracle, rust, None, scope, loc, all, out);
+}
+
+/// 同 [`compare_state`]；`counters` 有值时代替 `rust` 的计数器投影（登记过的偏差已经放行过的那份）。
+pub(crate) fn compare_state_with(
+    oracle: &OracleState,
+    rust: &OracleState,
+    counters: Option<&PanelValue>,
+    scope: &DiffScope,
+    loc: DiffLocation<'_>,
+    all: bool,
+    out: &mut Vec<FieldDiff>,
+) {
+    let rust_panel = |panel: &str| {
+        counters
+            .filter(|_| panel == COUNTERS_PANEL)
+            .or_else(|| rust.stage3.get(panel))
+    };
     // 1. 快速 typed 相等判定：完全相等直接返回。
     let mut all_eq = true;
     if scope.includes_section("segment") && oracle.segment != rust.segment {
@@ -195,7 +214,7 @@ pub fn compare_state(
     if all_eq
         && stage3
             .iter()
-            .any(|&p| scope.compares_stage3_panel(p) && oracle.stage3.get(p) != rust.stage3.get(p))
+            .any(|&p| scope.compares_stage3_panel(p) && oracle.stage3.get(p) != rust_panel(p))
     {
         all_eq = false;
     }
@@ -337,7 +356,7 @@ pub fn compare_state(
         if stop(out) || !scope.compares_stage3_panel(panel) {
             continue;
         }
-        let (o, r) = (oracle.stage3.get(panel), rust.stage3.get(panel));
+        let (o, r) = (oracle.stage3.get(panel), rust_panel(panel));
         if o == r {
             continue;
         }

@@ -1,7 +1,8 @@
 //! T3-03 计数器的逻辑测试（C5、C6）。
 //!
 //! 对账照不到的地方在这里补：24 种在 78 局与盲测里都没累计过的、4 种语料很薄的（C5），25 种累计过但从没
-//! 显示过的（C6）。期望值全部由旧版 Swift 推出，括号里是 `CounterSystem/Counters/<类名>.swift` 的行号。
+//! 显示过的（C6）。期望值全部由旧版 Swift 推出，括号里是 `CounterSystem/Counters/<类名>.swift` 的行号；
+//! 文末「不照抄」一节例外，按卡面推。
 //! 这些局面没有真实对局佐证。
 //!
 //! 每一步都同时喂两份状态：一份按订阅分发，一份对 66 种全部广播（旧版做法），两份必须始终相等（C7）。
@@ -1208,33 +1209,34 @@ fn excavate_tier_is_visible_once_counted() {
 }
 
 #[test]
-fn holy_spells_played_keeps_the_old_controller_bug() {
+fn holy_spells_played_counts_only_its_own_side() {
     let icon = cards::MIS_918;
-    let cast = |g: &mut Game, owner| {
+    let cast = |g: &mut Game, owner, school: SpellSchool| {
         let id = g.put(cards::CS2_089, owner, Zone::Hand);
-        g.set(
-            id,
-            GameTag::SpellSchool,
-            i64::from(SpellSchool::Holy.to_u32()),
-        );
+        g.set(id, GameTag::SpellSchool, i64::from(school.to_u32()));
         g.start("PLAY", cards::CS2_089);
         g.zone(id, Zone::Play);
         g.end();
         id
     };
+    let holy = SpellSchool::Holy;
     let mut g = Game::new().knowing(&[icon]).against(CardClass::Paladin);
-    let id = cast(&mut g, ME);
-    // :48 条件写反了一半：我方打的，双方计数器都加一
+    // 我方打的只算我方（旧版 :48 双方都加一）
+    let mine = cast(&mut g, ME, holy);
     g.mine(C::HolySpellsPlayed, true, "1", 1, &[icon]);
-    g.theirs(C::HolySpellsPlayed, true, "1", 1, &[icon]);
-    // 对手打的：只有我方计数器加
-    cast(&mut g, OPP);
-    g.mine(C::HolySpellsPlayed, true, "2", 2, &[icon]);
-    g.theirs(C::HolySpellsPlayed, true, "1", 1, &[icon]);
-    // 撤销只认最后计的那张（NumericCounter.swift:46-52）：我方最后一张是对手那次
-    g.tag(id, GameTag::CantPlay, 1);
-    g.mine(C::HolySpellsPlayed, true, "2", 2, &[icon]);
     g.theirs(C::HolySpellsPlayed, false, "0", 0, &[]);
+    // 对手打的只算对手（旧版只加到我方）
+    cast(&mut g, OPP, holy);
+    cast(&mut g, OPP, holy);
+    g.mine(C::HolySpellsPlayed, true, "1", 1, &[icon]);
+    g.theirs(C::HolySpellsPlayed, true, "2", 2, &[icon]);
+    // 别的派系不算
+    cast(&mut g, OPP, SpellSchool::Fire);
+    g.theirs(C::HolySpellsPlayed, true, "2", 2, &[icon]);
+    // 我方那张被反制：只撤我方的，对手后来打的不影响
+    g.tag(mine, GameTag::CantPlay, 1);
+    g.mine(C::HolySpellsPlayed, true, "0", 0, &[icon]);
+    g.theirs(C::HolySpellsPlayed, true, "2", 2, &[icon]);
 }
 
 #[test]
@@ -1402,4 +1404,192 @@ fn ceaseless_expanse_burned_cards_need_a_guess() {
     g.zone(burned, Zone::Graveyard);
     assert_eq!(g.counters.value(C::TheCeaselessExpanse, Side::Player), 1);
     assert_eq!(g.counters.value(C::TheCeaselessExpanse, Side::Opponent), 1);
+}
+
+// ---- 不照抄：旧版有错、按卡面改过的（圣光法术那个在上面） ----
+
+/// 匕首精通，2 费的英雄技能。
+const DAGGER_MASTERY: CardIdx = cards::HERO_03bp;
+
+impl Game {
+    /// 从手牌打出后被反制：进战场，内层触发块里写 `CANT_PLAY`，回到打出块后移进除外区
+    /// （真实日志的次序，如 `Hearthstone_2026_12_06_19_53_52` 的 19366–19449 行）。
+    fn play_countered(&mut self, id: u32, card: CardIdx) {
+        self.start("PLAY", card);
+        self.zone(id, Zone::Play);
+        let outer = self.block.take();
+        self.start("TRIGGER", cards::MAW_006);
+        self.tag(id, GameTag::CantPlay, 1);
+        self.block = outer;
+        self.zone(id, Zone::Setaside);
+        self.end();
+    }
+}
+
+#[test]
+fn cards_played_for_2_mana_leaves_out_hero_powers() {
+    let list = [cards::JAIL_474, cards::JAIL_470];
+    let mut g = Game::new().knowing(&[cards::JAIL_474]);
+    let p = g.player_entity(ME);
+    let spend = |g: &mut Game, card, total| {
+        g.start("PLAY", card);
+        g.tag(p, GameTag::NumResourcesSpentThisGame, total);
+        g.end();
+    };
+    // 2 费的牌算一次
+    spend(&mut g, YETI, 2);
+    g.mine(C::CardsPlayedFor2Mana, true, "1", 1, &list);
+    // 同样花 2 费的英雄技能不算（旧版算）
+    spend(&mut g, DAGGER_MASTERY, 4);
+    g.mine(C::CardsPlayedFor2Mana, true, "1", 1, &list);
+    // 花费不是 2 的牌不算；之后的 2 费牌照算
+    spend(&mut g, YETI, 7);
+    spend(&mut g, YETI, 9);
+    g.mine(C::CardsPlayedFor2Mana, true, "2", 2, &list);
+    g.theirs(C::CardsPlayedFor2Mana, false, "0", 0, &[]);
+}
+
+#[test]
+fn cards_played_for_2_mana_counts_unseen_cards() {
+    // 对手从手牌打出时区块上还没有卡 id：不是英雄技能，照算
+    let mut g = Game::new();
+    let p = g.player_entity(OPP);
+    g.block = Some((1, "PLAY", EntityCardRef::None));
+    g.tag(p, GameTag::NumResourcesSpentThisGame, 2);
+    assert_eq!(g.counters.value(C::CardsPlayedFor2Mana, Side::Opponent), 1);
+    assert_eq!(g.counters.value(C::CardsPlayedFor2Mana, Side::Player), 0);
+}
+
+#[test]
+fn paladin_cards_played_leaves_out_hero_powers() {
+    let icon = cards::TID_077;
+    let mut g = Game::new().knowing(&[icon]).against(CardClass::Paladin);
+    let paladin = i64::from(CardClass::Paladin.to_u32());
+    let enter = |g: &mut Game, source, owner| {
+        let id = g.put(cards::CS2_101t, owner, Zone::Hand);
+        g.set(id, GameTag::Class, paladin);
+        g.start("PLAY", source);
+        g.zone(id, Zone::Play);
+        g.end();
+    };
+    enter(&mut g, cards::CS2_101t, ME);
+    g.mine(C::PaladinCardsPlayed, true, "1", 1, &[icon]);
+    // 英雄技能的打出块里进场的圣骑士实体不是打出的牌（旧版算）
+    enter(&mut g, cards::HERO_04bp, ME);
+    g.mine(C::PaladinCardsPlayed, true, "1", 1, &[icon]);
+    // 对手的各算各的
+    enter(&mut g, cards::CS2_101t, OPP);
+    g.mine(C::PaladinCardsPlayed, true, "1", 1, &[icon]);
+    g.theirs(C::PaladinCardsPlayed, true, "1", 1, &[icon]);
+}
+
+#[test]
+fn ceaseless_expanse_takes_back_a_countered_play() {
+    let icon = cards::GDB_142;
+    let mut g = Game::new().knowing(&[icon]);
+    let id = g.put(YETI, ME, Zone::Deck);
+    g.zone(id, Zone::Hand);
+    g.mine(C::TheCeaselessExpanse, true, "1", 1, &[icon]);
+    // 打出后被反制：抽到的那次留着，打出的那次撤销（旧版停在 2）
+    g.play_countered(id, YETI);
+    g.mine(C::TheCeaselessExpanse, true, "1", 1, &[icon]);
+    // 双方都算，所以两边一起撤
+    assert_eq!(g.counters.value(C::TheCeaselessExpanse, Side::Opponent), 1);
+    // 重连重发一遍 `CANT_PLAY`，不再减
+    g.set(id, GameTag::CantPlay, 0);
+    g.tag(id, GameTag::CantPlay, 1);
+    g.mine(C::TheCeaselessExpanse, true, "1", 1, &[icon]);
+    // 没被反制的照算，奥秘也算打出
+    g.play(YETI, OPP);
+    let secret = g.put(cards::EX1_287, OPP, Zone::Hand);
+    g.zone(secret, Zone::Secret);
+    g.mine(C::TheCeaselessExpanse, true, "3", 3, &[icon]);
+    g.tag(secret, GameTag::CantPlay, 1);
+    g.mine(C::TheCeaselessExpanse, true, "2", 2, &[icon]);
+}
+
+#[test]
+fn ceaseless_expanse_keeps_draws_and_deaths() {
+    let mut g = Game::new();
+    let n = |g: &Game| g.counters.value(C::TheCeaselessExpanse, Side::Player);
+    // 抽到、死掉、烧掉的都不是打出：同一个实体上写 `CANT_PLAY` 也不撤
+    let drawn = g.put(YETI, ME, Zone::Deck);
+    g.zone(drawn, Zone::Hand);
+    g.tag(drawn, GameTag::CantPlay, 1);
+    assert_eq!(n(&g), 1);
+    let died = g.put(YETI, OPP, Zone::Play);
+    g.zone(died, Zone::Graveyard);
+    g.tag(died, GameTag::CantPlay, 1);
+    assert_eq!(n(&g), 2);
+    // 别的牌被反制、而它自己的打出没数到（对手的法术在触发块里才亮明）：不撤上一张
+    g.play(YETI, ME);
+    let spell = g.put(cards::CS2_032, OPP, Zone::Hand);
+    g.start("TRIGGER", cards::TSC_032);
+    g.zone(spell, Zone::Play);
+    g.tag(spell, GameTag::CantPlay, 1);
+    g.end();
+    assert_eq!(n(&g), 3);
+}
+
+/// 打出块里不是「打出」的换区：烧掉、弃掉、进除外区、重连重发。
+fn other_moves_in_a_play_block(g: &mut Game, card: CardIdx, owner: i64) {
+    for (from, to) in [
+        (Zone::Deck, Zone::Graveyard),
+        (Zone::Hand, Zone::Graveyard),
+        (Zone::Deck, Zone::Setaside),
+        (Zone::Deck, Zone::Hand),
+        (Zone::Play, Zone::Graveyard),
+        (Zone::Invalid, Zone::Play),
+    ] {
+        let id = g.put(card, owner, from);
+        g.start("PLAY", YETI);
+        g.zone(id, to);
+        g.end();
+    }
+}
+
+#[test]
+fn tendril_and_pogo_count_only_plays_from_hand() {
+    for (c, class) in [
+        (C::ChaoticTendril, CardClass::Mage),
+        (C::PogoHopper, CardClass::Rogue),
+    ] {
+        let icon = c.spec().display_card;
+        let mut g = Game::new().against(class);
+        let values = |g: &Game| [Side::Player, Side::Opponent].map(|s| g.counters.value(c, s));
+        g.play(icon, ME);
+        g.play(icon, OPP);
+        g.play(icon, OPP);
+        assert_eq!(values(&g), [1, 2], "{c:?}");
+        // 打出块里别的换区不算（旧版每次都加一）
+        other_moves_in_a_play_block(&mut g, icon, ME);
+        other_moves_in_a_play_block(&mut g, icon, OPP);
+        assert_eq!(values(&g), [1, 2], "{c:?}");
+        // 被反制的不算（旧版进战场、移进除外区各加一次）
+        let id = g.put(icon, ME, Zone::Hand);
+        g.play_countered(id, icon);
+        assert_eq!(values(&g), [1, 2], "{c:?}");
+    }
+}
+
+#[test]
+fn timethief_rafaam_counts_only_plays_from_hand() {
+    let icon = cards::TIME_005;
+    let (tiny, green) = (cards::TIME_005t1, cards::TIME_005t2);
+    let mut g = Game::new().knowing(&[icon]);
+    // 烧掉、弃掉的没打过（旧版算）
+    other_moves_in_a_play_block(&mut g, tiny, ME);
+    g.mine(C::TimethiefRafaam, true, "0", 0, &[]);
+    let played = g.play(tiny, ME);
+    g.mine(C::TimethiefRafaam, true, "1", 1, &[tiny]);
+    // 打过的弹回手里再打、这次被反制：先前那次仍算
+    g.set(played, GameTag::Zone, i64::from(Zone::Hand.to_u32()));
+    g.play_countered(played, tiny);
+    g.mine(C::TimethiefRafaam, true, "1", 1, &[tiny]);
+    // 被反制的不算，也不列出来；之后真打出来再算
+    let id = g.put(green, ME, Zone::Hand);
+    g.play_countered(id, green);
+    g.mine(C::TimethiefRafaam, true, "1", 1, &[tiny]);
+    g.play(green, ME);
+    g.mine(C::TimethiefRafaam, true, "2", 2, &[tiny, green]);
 }

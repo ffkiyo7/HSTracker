@@ -449,7 +449,7 @@ pub static SPECS: [CounterSpec; COUNTER_COUNT] = [
         related: &[
             cards::YOG_514, // ChaoticTendril
         ],
-        subscription: Subscription::Tags(&[GameTag::Zone]),
+        subscription: Subscription::Tags(&[GameTag::Zone, GameTag::CantPlay]),
     },
     CounterSpec {
         counter: CounterId::Colossus,
@@ -901,7 +901,7 @@ pub static SPECS: [CounterSpec; COUNTER_COUNT] = [
         related: &[
             cards::BOT_283, // PogoHopper
         ],
-        subscription: Subscription::Tags(&[GameTag::Zone]),
+        subscription: Subscription::Tags(&[GameTag::Zone, GameTag::CantPlay]),
     },
     CounterSpec {
         counter: CounterId::ProtossMinionCostReduction,
@@ -961,7 +961,7 @@ pub static SPECS: [CounterSpec; COUNTER_COUNT] = [
         related: &[
             cards::GDB_142, // TheCeaselessExpanse
         ],
-        subscription: Subscription::Tags(&[GameTag::Zone]),
+        subscription: Subscription::Tags(&[GameTag::Zone, GameTag::CantPlay]),
     },
     CounterSpec {
         counter: CounterId::TimethiefRafaam,
@@ -970,7 +970,7 @@ pub static SPECS: [CounterSpec; COUNTER_COUNT] = [
         related: &[
             cards::TIME_005, // TimethiefRafaam
         ],
-        subscription: Subscription::Tags(&[GameTag::Zone]),
+        subscription: Subscription::Tags(&[GameTag::Zone, GameTag::CantPlay]),
     },
     CounterSpec {
         counter: CounterId::TyrandeSpellsPlayed,

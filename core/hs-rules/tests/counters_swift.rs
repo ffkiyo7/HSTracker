@@ -323,6 +323,14 @@ fn handled_tags(text: &str) -> BTreeSet<u32> {
     out
 }
 
+/// 旧代码不看 `cant_play`、我们有意多订阅的：被反制的牌要撤销。旧版无尽虚空的撤销走不到，另三个没写。
+const ALSO_UNDO_COUNTERED: [CounterId; 4] = [
+    CounterId::ChaoticTendril,
+    CounterId::PogoHopper,
+    CounterId::TheCeaselessExpanse,
+    CounterId::TimethiefRafaam,
+];
+
 #[test]
 fn subscriptions_cover_every_tag_the_swift_handlers_look_at() {
     let mut errs = Vec::new();
@@ -336,7 +344,14 @@ fn subscriptions_cover_every_tag_the_swift_handlers_look_at() {
             assert!(matches!(spec.subscription, Subscription::Tags([])));
             continue;
         }
-        let old = handled_tags(&text);
+        let mut old = handled_tags(&text);
+        if ALSO_UNDO_COUNTERED.contains(&c) {
+            assert!(
+                old.insert(GameTag::CantPlay.to_u32()),
+                "{}：旧代码本来就看 cant_play，豁免多余",
+                spec.id
+            );
+        }
         match spec.subscription {
             Subscription::AnyTagOf(card) => {
                 // 旧代码不判标签、只判卡：订阅也只能按卡，不能列标签。
@@ -362,7 +377,10 @@ fn subscriptions_cover_every_tag_the_swift_handlers_look_at() {
         }
     }
     assert!(errs.is_empty(), "{}", errs.join("\n"));
-    eprintln!("计数器：订阅 {total} 条（计数器 × 标签），与旧代码逐个一致");
+    eprintln!(
+        "计数器：订阅 {total} 条（计数器 × 标签），除豁免的 {} 条 cant_play 外与旧代码逐个一致",
+        ALSO_UNDO_COUNTERED.len()
+    );
 }
 
 /// 图标卡平时就是注册表里那张；灌注的动态那张在 `counters.rs` 里测。

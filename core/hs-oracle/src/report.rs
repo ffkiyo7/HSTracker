@@ -34,6 +34,8 @@ pub struct GameReport {
     pub matched_rewinds: usize,
     /// 本局登记的已批准偏差与各自放行的采样点数。
     pub approved_deviations: Vec<(&'static str, usize)>,
+    /// 同上，登记了、还待用户批的。
+    pub pending_deviations: Vec<(&'static str, usize)>,
     /// 是否做了身份硬断言（只对真引擎；Oracle `header.player_id > 0` 就比，
     /// 引擎没推断出我方与推断错误同样记为失配；Oracle `player_id <= 0` 时不比）。
     pub identity_checked: bool,
@@ -76,6 +78,7 @@ impl GameReport {
             matched_deduped,
             matched_rewinds,
             approved_deviations: Vec::new(),
+            pending_deviations: Vec::new(),
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
@@ -87,10 +90,17 @@ impl GameReport {
         }
     }
 
-    /// 记录已批准偏差的命中情况。
+    /// 记录登记过的偏差的命中情况。
     #[must_use]
     pub fn with_deviations(mut self, deviations: Vec<(&'static ApprovedDeviation, usize)>) -> Self {
-        self.approved_deviations = deviations.into_iter().map(|(d, n)| (d.name, n)).collect();
+        for (d, n) in deviations {
+            let list = if d.pending {
+                &mut self.pending_deviations
+            } else {
+                &mut self.approved_deviations
+            };
+            list.push((d.name, n));
+        }
         self
     }
 
@@ -137,6 +147,7 @@ impl GameReport {
             matched_deduped: 0,
             matched_rewinds: 0,
             approved_deviations: Vec::new(),
+            pending_deviations: Vec::new(),
             identity_checked: false,
             identity_ok: false,
             deck_bound: false,
@@ -335,20 +346,25 @@ impl RunReport {
             self.elapsed_ms as f64 / 1000.0
         );
         // 同一局的不同分段各有一条登记，局数按对局去重。
-        let mut approved: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
-        for g in &self.games {
-            for &(name, samples) in g.approved_deviations.iter().filter(|(_, n)| *n > 0) {
-                let total = approved.entry(name).or_default();
-                total.0.insert(&g.slug);
-                total.1 += samples;
+        for (label, listed) in [
+            (
+                "已批准的偏差",
+                (|g| &g.approved_deviations) as fn(&GameReport) -> &Vec<_>,
+            ),
+            ("待批的偏差", |g| &g.pending_deviations),
+        ] {
+            let mut totals: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
+            for g in &self.games {
+                for &(name, samples) in listed(g).iter().filter(|(_, n)| *n > 0) {
+                    let total = totals.entry(name).or_default();
+                    total.0.insert(&g.slug);
+                    total.1 += samples;
+                }
             }
-        }
-        for (name, (games, samples)) in approved {
-            let games = games.len();
-            let _ = writeln!(
-                s,
-                "已批准的偏差：{name}，{games} 局，放行 {samples} 个采样点"
-            );
+            for (name, (games, samples)) in totals {
+                let games = games.len();
+                let _ = writeln!(s, "{label}：{name}，{games} 局，放行 {samples} 个采样点");
+            }
         }
         if self.identity_checked_games > 0 {
             let _ = writeln!(

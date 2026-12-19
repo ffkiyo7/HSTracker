@@ -1,5 +1,9 @@
 //! 计数器状态与分发（旧版各计数器的 `handleTagChange` / `handleChoicePicked`，逐个照抄）。
 //!
+//! 有 7 个不照抄：旧版有错、这里改成符合卡面的行为，分支注释里写「旧版」错在哪——`CardsPlayedFor2Mana`、
+//! `PaladinCardsPlayed`、`HolySpellsPlayed`、`TheCeaselessExpanse`、`ChaoticTendril`、`PogoHopper`、
+//! `TimethiefRafaam`。与 Oracle 的差异登记在 `hs-oracle/src/deviation.rs`。
+//!
 //! 每个分支的注释写旧文件行号（`Counters/<类名>.swift`）。控制者的判断旧版有几种写法、互不等价，
 //! 收在 [`Cx`] 的四个方法里，逐个照抄原文用的那种，不统一。
 
@@ -285,6 +289,20 @@ impl<'a> Cx<'a> {
         self.zone() && self.ev.prev == z(from) && self.ev.value == z(to)
     }
 
+    /// 从手牌打出：打出块里直接从手牌进战场。块里还有别的换区（烧牌、弃牌、被反制后移走、重连重发）。
+    fn played_from_hand(&self) -> bool {
+        self.play_block && self.moved(Zone::Hand, Zone::Play)
+    }
+
+    /// 当前区块是在用英雄技能（它也是 `PLAY` 块，但不是一张牌）。
+    fn using_hero_power(&self) -> bool {
+        self.ev.block.is_some_and(|b| {
+            b.card
+                .card()
+                .is_some_and(|c| c.card_type() == CardType::HeroPower)
+        })
+    }
+
     fn card_is(&self, card: CardIdx) -> bool {
         self.ev.entity.card.is(card)
     }
@@ -340,6 +358,15 @@ impl SideCounters {
         }
         self.n[id as usize] -= 1;
         true
+    }
+
+    /// 同 [`Self::discount_if_cant_play`]，撤销后忘掉那个实体：重连会把 `CANT_PLAY` 重发一遍，不能再减一次。
+    fn undo_countered(&mut self, id: CounterId, cx: &Cx<'_>) -> bool {
+        let undone = self.discount_if_cant_play(id, cx);
+        if undone {
+            self.last[id as usize] = 0;
+        }
+        undone
     }
 
     fn set_stats(&mut self, id: CounterId, value: i64) {
@@ -453,13 +480,14 @@ impl SideCounters {
                 }
             }
             // CardsPlayedFor2ManaCounter.swift:41-57。花费记在玩家实体上，所以记住的也是玩家实体。
-            // 旧版还排除英雄技能，但它查的是空卡（`Card(id:)` 不查卡库），永远排不掉，照抄。
+            // 卡面说的是「使用过的牌」，英雄技能不算；旧版也想排除，但查的是空卡（`Card(id:)` 不查卡库），排不掉。
             C::CardsPlayedFor2Mana => {
                 if cx.player_or_else(side)
                     && !self.discount_if_cant_play(id, cx)
                     && tag == GameTag::NumResourcesSpentThisGame
                     && cx.play_block
                     && ev.value - ev.prev == 2
+                    && !cx.using_hero_power()
                 {
                     self.count_entity(id, cx);
                 }
@@ -487,14 +515,15 @@ impl SideCounters {
                     self.count_entity(id, cx);
                 }
             }
-            // ChaoticTendrilCounter.swift:45-54、PogoHopperCounter.swift:46-55。不看去了哪个区，照抄。
+            // ChaoticTendrilCounter.swift:45-54、PogoHopperCounter.swift:46-55。只数打出的，被反制的撤销；
+            // 旧版不看去了哪个区，打出块里任何换区都算，被反制的能算两次。
             C::ChaoticTendril | C::PogoHopper => {
-                if cx.zone()
-                    && cx.play_block
-                    && cx.controlled(side)
+                if cx.controlled(side)
                     && cx.latest_is(id.spec().display_card)
+                    && !self.undo_countered(id, cx)
+                    && cx.played_from_hand()
                 {
-                    *self.at(id) += 1;
+                    self.count_entity(id, cx);
                 }
             }
             // ColossusCounter.swift:64-79。不看区块。
@@ -627,13 +656,11 @@ impl SideCounters {
                     *self.at(id) = ev.value;
                 }
             }
-            // HolySpellsPlayedCounter.swift:44-69。旧版条件写反了一半：我方计数器不看控制者，
-            // 对手计数器反而跳过对手打出的，照抄。
+            // HolySpellsPlayedCounter.swift:44-69。卡面是「你施放的」，各数各的；旧版控制者条件写反了一半：
+            // 我方计数器不看控制者，对手计数器反而只数我方打出的。
             C::HolySpellsPlayed => {
-                if side == Side::Opponent && cx.controller == ev.opponent_id {
-                    return;
-                }
-                if !self.discount_if_cant_play(id, cx)
+                if cx.own(side)
+                    && !self.discount_if_cant_play(id, cx)
                     && cx.to_play_or_secret()
                     && cx.play_block
                     && e.is_spell()
@@ -751,12 +778,13 @@ impl SideCounters {
             }
             // OverloadThisGameCounter.swift:40-58
             C::OverloadThisGame => self.set_nonzero(id, side, cx, GameTag::OverloadThisGame),
-            // PaladinCardsPlayedCounter.swift:43-80。排除英雄技能那句同样查的是空卡，恒不生效，照抄。
+            // PaladinCardsPlayedCounter.swift:43-80。英雄技能不算，旧版同样因为查的是空卡而排不掉。
             C::PaladinCardsPlayed => {
                 if cx.own(side)
                     && !self.discount_if_cant_play(id, cx)
                     && cx.to_play_or_secret()
                     && cx.play_block
+                    && !cx.using_hero_power()
                     && e.tag(GameTag::Class) == i64::from(CardClass::Paladin.to_u32())
                 {
                     self.count_entity(id, cx);
@@ -853,31 +881,19 @@ impl SideCounters {
                     *self.at(id) += 1;
                 }
             }
-            // TheCeaselessExpanseCounter.swift:45-91。双方都算。旧版先判标签是 ZONE 再调
-            // `discountIfCantPlay`，所以撤销永远不会发生，不移植。
+            // TheCeaselessExpanseCounter.swift:45-91。双方都算。打出的那次记住实体，被反制就撤销；抽到、被摧毁的
+            // 不记。旧版先挡掉了非 ZONE 标签，撤销那句永远走不到。
             C::TheCeaselessExpanse => {
-                if cx.zone() && ev.mulligan_done && expanse_counts(cx) {
+                if self.undo_countered(id, cx) || !cx.zone() || !ev.mulligan_done {
+                    return;
+                }
+                if cx.played_from_hand() || cx.moved(Zone::Hand, Zone::Secret) {
+                    self.count_entity(id, cx);
+                } else if expanse_drawn_or_destroyed(cx) {
                     *self.at(id) += 1;
                 }
             }
-            // TimethiefRafaamCounter.swift:52-70。不看去了哪个区，照抄。
-            C::TimethiefRafaam => {
-                if !cx.zone() || !cx.play_block || !cx.controlled(side) {
-                    return;
-                }
-                let Some(card) = e.latest_card().known() else {
-                    return;
-                };
-                if !ids::RAFAAMS.contains(&card) || self.rafaams.iter().any(|r| r.1 == card) {
-                    return;
-                }
-                let cost = cx.latest_cost();
-                match self.rafaams.binary_search_by_key(&cost, |r| r.0) {
-                    Ok(i) => self.rafaams[i].1 = card,
-                    Err(i) => self.rafaams.insert(i, (cost, card)),
-                }
-                *self.at(id) += 1;
-            }
+            C::TimethiefRafaam => self.timethief_rafaam(side, cx),
             // TyrandeSpellsPlayedCounter.swift:38-61
             C::TyrandeSpellsPlayed => {
                 if !cx.card_is(ids::PULL_OF_THE_MOON) || !cx.own(side) {
@@ -1091,6 +1107,36 @@ impl SideCounters {
         *self.at(ID) = minion_types::count(&self.minions_played);
     }
 
+    /// TimethiefRafaamCounter.swift:52-70：打出过的不同拉法姆，被反制的撤销。旧版不看去了哪个区，
+    /// 打出块里烧掉、弃掉的也算。
+    fn timethief_rafaam(&mut self, side: Side, cx: &Cx<'_>) {
+        const ID: CounterId = CounterId::TimethiefRafaam;
+        let Some(card) = cx.ev.entity.latest_card().known() else {
+            return;
+        };
+        if !ids::RAFAAMS.contains(&card) || !cx.controlled(side) {
+            return;
+        }
+        if self.undo_countered(ID, cx) {
+            self.rafaams.retain(|r| r.1 != card);
+            return;
+        }
+        if !cx.played_from_hand() {
+            return;
+        }
+        if self.rafaams.iter().any(|r| r.1 == card) {
+            // 打过的再打一次不计，它被反制也就不该撤销先前那次
+            self.last[ID as usize] = 0;
+            return;
+        }
+        let cost = cx.latest_cost();
+        match self.rafaams.binary_search_by_key(&cost, |r| r.0) {
+            Ok(i) => self.rafaams[i].1 = card,
+            Err(i) => self.rafaams.insert(i, (cost, card)),
+        }
+        self.count_entity(ID, cx);
+    }
+
     /// SelfDamageCounter.swift:54-79：自己回合里己方英雄受到的伤害。
     fn self_damage(&mut self, side: Side, cx: &Cx<'_>) {
         let ev = cx.ev;
@@ -1126,12 +1172,9 @@ impl SideCounters {
     }
 }
 
-/// TheCeaselessExpanseCounter.swift:64-90：抽到、打出、被摧毁（含烧牌与圣骑士光环到期）。
-fn expanse_counts(cx: &Cx<'_>) -> bool {
+/// TheCeaselessExpanseCounter.swift:64-90 里打出以外的：抽到、被摧毁（含烧牌与圣骑士光环到期）。
+fn expanse_drawn_or_destroyed(cx: &Cx<'_>) -> bool {
     let e = cx.ev.entity;
-    if cx.moved(Zone::Hand, Zone::Play) {
-        return cx.play_block;
-    }
     if cx.moved(Zone::Play, Zone::Graveyard) {
         return e.is_minion() || e.is_weapon() || e.is_location();
     }
@@ -1141,7 +1184,7 @@ fn expanse_counts(cx: &Cx<'_>) -> bool {
     if cx.moved(Zone::Secret, Zone::Graveyard) {
         return cx.ev.block.is_some_and(|b| b.block_type == Some("TRIGGER")) && !e.is_secret();
     }
-    cx.moved(Zone::Deck, Zone::Hand) || cx.moved(Zone::Hand, Zone::Secret)
+    cx.moved(Zone::Deck, Zone::Hand)
 }
 
 /// `Cards.by(dbfId:collectible: false)`。
