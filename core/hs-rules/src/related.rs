@@ -74,7 +74,7 @@ fn id_key(card: &EntityCardRef) -> EntityCardRef {
 }
 
 /// 旧版 `Cards.by(cardId:)` 取不到的牌：英雄技能，以及英雄皮肤系列的英雄。
-fn hidden_from_by_card_id(idx: CardIdx) -> bool {
+pub(crate) fn hidden_from_by_card_id(idx: CardIdx) -> bool {
     let c = hs_carddb::db().card(idx);
     match c.card_type() {
         CardType::HeroPower => true,

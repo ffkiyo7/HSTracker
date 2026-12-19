@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use hs_carddb::{CardDb, DbfId};
-use hs_log::{FoundDeck, TimelineLine, deckstring};
+use hs_log::power::PrintPower;
+use hs_log::{FoundDeck, PowerEvent, TimelineLine, deckstring};
 use hs_model::{PlayerId, Step};
 
 use crate::manifest::OracleDeckFile;
@@ -163,10 +164,16 @@ pub(crate) fn is_game_state_create_game(line: &TimelineLine<'_>) -> bool {
 }
 
 pub(crate) fn is_complete(line: &TimelineLine<'_>) -> bool {
+    // 每一行都要问一次：先看已经解析好的标签值，只有 `value=COMPLETE` 的行才去整行找子串
+    // （`str::contains` 每次都要为长模式重建查找表，快档里占过一成）。
     matches!(
         line,
         TimelineLine::Power(l)
-            if l.content.starts_with("PowerTaskList.DebugPrintPower")
+            if matches!(
+                &l.event,
+                PowerEvent::Print(_, PrintPower::TagChange { value, .. })
+                    if value.raw.starts_with("COMPLETE")
+            ) && l.content.starts_with("PowerTaskList.DebugPrintPower")
                 && l.content.contains("TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE")
     )
 }

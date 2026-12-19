@@ -1611,6 +1611,9 @@ fn run_single_game(
         }
     };
 
+    let counters_compared = scope
+        .compares_counters()
+        .then(|| crate::counters::count_compared(&oracle_game));
     let related_kept = scope
         .related_layer
         .as_ref()
@@ -1727,6 +1730,7 @@ fn run_single_game(
     .with_deviations(outcome.deviations)
     .with_identity(identity)
     .with_deck_pass(deck_pass)
+    .with_counters_compared(counters_compared)
     .with_related_kept(related_kept))
 }
 

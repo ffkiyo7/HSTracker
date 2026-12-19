@@ -161,13 +161,21 @@ impl Entity {
         self.tag(tag) > 0
     }
 
-    /// `isInZone(zone:)`：有 `FAKE_ZONE` 时以它为准。
-    pub fn is_in_zone(&self, zone: Zone) -> bool {
-        let current = match self.tag(GameTag::FakeZone) {
+    fn zone_value(&self) -> i64 {
+        match self.tag(GameTag::FakeZone) {
             fake if fake > 0 => fake,
             _ => self.tag(GameTag::Zone),
-        };
-        current == i64::from(zone.to_u32())
+        }
+    }
+
+    /// `isInZone(zone:)`：有 `FAKE_ZONE` 时以它为准。
+    pub fn is_in_zone(&self, zone: Zone) -> bool {
+        self.zone_value() == i64::from(zone.to_u32())
+    }
+
+    /// 当前所在区（口径同 [`Self::is_in_zone`]，要判好几个区时只查一次标签）。
+    pub fn current_zone(&self) -> Zone {
+        Zone::from_u32(u32::try_from(self.zone_value()).unwrap_or(0))
     }
 
     /// `zonePosition`。

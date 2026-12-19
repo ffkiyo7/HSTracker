@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::project::DiffScope;
 use crate::record::{
     OracleCardRow, OracleCardZoneGroups, OracleEntity, OracleGameEndSummary, OracleHeader,
-    OracleOpponentTracker, OracleRewind, OracleState, OracleTrackerCounts,
+    OracleOpponentTracker, OracleRewind, OracleState, OracleTrackerCounts, PanelValue,
 };
 
 /// 单条字段级差异。
@@ -337,9 +337,12 @@ pub fn compare_state(
         if stop(out) || !scope.compares_stage3_panel(panel) {
             continue;
         }
-        let ov = oracle.stage3.get(panel).unwrap_or(&Value::Null);
-        let rv = rust.stage3.get(panel).unwrap_or(&Value::Null);
-        diff_values(panel, ov, rv, scope, loc, all, out);
+        let (o, r) = (oracle.stage3.get(panel), rust.stage3.get(panel));
+        if o == r {
+            continue;
+        }
+        let json = |v: Option<&PanelValue>| v.map_or(Value::Null, |v| v.to_json().into_owned());
+        diff_values(panel, &json(o), &json(r), scope, loc, all, out);
     }
 }
 
@@ -621,26 +624,32 @@ mod tests {
             source_file: "Power.log",
             line_no: 7,
         };
-        // Oracle 一侧带上摘除后的值；引擎一侧（T3-01）一项都不投影。
+        // Oracle 一侧带上摘除后的值；引擎一侧只投影了 counters。
         let o = OracleState {
             stage3: Stage3Panels(vec![
                 (
                     "secrets",
-                    serde_json::json!({"active": [], "secret_list": []}),
+                    serde_json::json!({"active": [], "secret_list": []}).into(),
                 ),
                 (
                     "counters",
-                    serde_json::json!({"player": [], "opponent": []}),
+                    serde_json::json!({"player": [], "opponent": []}).into(),
                 ),
             ]),
             ..OracleState::default()
         };
-        let r = OracleState::default();
+        let r = OracleState {
+            stage3: Stage3Panels(vec![(
+                "counters",
+                serde_json::json!({"player": [], "opponent": []}).into(),
+            )]),
+            ..OracleState::default()
+        };
 
-        // 默认口径：阶段 3 投影不在对账范围内，零差异。
+        // 默认口径：阶段 3 投影里只比已摘除的 counters，别的不在范围内，零差异。
         let mut diffs = Vec::new();
         compare_state(&o, &r, &DiffScope::full_phase2(), loc, true, &mut diffs);
-        assert!(diffs.is_empty(), "默认口径不应比阶段 3 投影：{diffs:?}");
+        assert!(diffs.is_empty(), "默认口径不应比其余阶段 3 投影：{diffs:?}");
 
         // --unexclude secrets：只有 secrets 进入对账，引擎缺项按 null 报。
         let secrets = DiffScope {
@@ -661,9 +670,75 @@ mod tests {
         let mut diffs = Vec::new();
         compare_state(&o, &r, &full3, loc, true, &mut diffs);
         let paths: Vec<&str> = diffs.iter().map(|d| d.field_path.as_str()).collect();
-        assert_eq!(paths, vec!["secrets", "counters"]);
+        assert_eq!(paths, vec!["secrets"]);
         let mut diffs = Vec::new();
         compare_state(&o, &o.clone(), &full3, loc, true, &mut diffs);
         assert!(diffs.is_empty());
+    }
+
+    /// T3-03 C3：默认口径下，计数器投影缺失、任一字段不同都必须报出来。
+    #[test]
+    fn counters_diffs_are_reported_in_the_default_scope() {
+        use crate::record::Stage3Panels;
+        use serde_json::{Value, json};
+
+        let loc = DiffLocation {
+            segment: 0,
+            kind: "block_end",
+            source_file: "Power.log",
+            line_no: 7,
+        };
+        let state = |v: Value| OracleState {
+            stage3: Stage3Panels(vec![(
+                "counters",
+                PanelValue::Counters(serde_json::from_value(v).expect("计数器 JSON")),
+            )]),
+            ..OracleState::default()
+        };
+        let good = json!({
+            "player": [{
+                "id": "FatigueCounter", "visible": true, "has_value": true,
+                "value": "2", "sort_value": 1, "cards_to_display": ["RLK_110"],
+            }],
+            "opponent": [],
+        });
+        let run = |rust: &OracleState| {
+            let mut diffs = Vec::new();
+            let scope = DiffScope::full_phase2();
+            compare_state(&state(good.clone()), rust, &scope, loc, true, &mut diffs);
+            diffs
+        };
+        assert!(run(&state(good.clone())).is_empty());
+
+        let missing = run(&OracleState::default());
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].field_path, "counters");
+        assert_eq!(missing[0].rust_val, "null");
+
+        for (field, wrong) in [
+            ("id", json!("ColossusCounter")),
+            ("visible", json!(false)),
+            ("has_value", json!(false)),
+            ("value", json!("3")),
+            ("sort_value", json!(2)),
+            ("cards_to_display", json!(["ONY_034"])),
+        ] {
+            let mut bad = good.clone();
+            bad["player"][0][field] = wrong;
+            let diffs = run(&state(bad));
+            assert_eq!(diffs.len(), 1, "{field}：{diffs:?}");
+            assert!(
+                diffs[0]
+                    .field_path
+                    .starts_with(&format!("counters.player[0].{field}")),
+                "{}",
+                diffs[0].field_path
+            );
+        }
+
+        // 少一个计数器也要报。
+        let mut short = good.clone();
+        short["player"] = json!([]);
+        assert!(!run(&state(short)).is_empty());
     }
 }

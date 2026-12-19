@@ -13,7 +13,7 @@ use hs_rules::related::{RelatedCards, RelatedEntry, RelatedSource};
 use serde_json::{Map, Value};
 
 use crate::project::oracle_card_id;
-use crate::record::{OracleGame, OracleRecord};
+use crate::record::{OracleGame, OracleRecord, PanelValue};
 
 /// `--related-layer` 涉及的两项投影（打开即摘除）。
 pub const RELATED_PANELS: [&str; 2] = ["related_cards", "opponent_tracker.related_cards"];
@@ -104,6 +104,9 @@ pub fn filter_oracle_game(game: &mut OracleGame, layer: &RelatedLayer) -> Relate
             continue;
         };
         for (panel, value) in &mut state.stage3.0 {
+            let PanelValue::Json(value) = value else {
+                continue;
+            };
             let n = layer.filter(panel, value);
             match *panel {
                 "related_cards" => kept.related_cards += n,

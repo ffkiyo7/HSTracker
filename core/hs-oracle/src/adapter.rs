@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use hs_engine::views::{opponent_hand, opponent_tracker, player_tracker, related_cards};
+use hs_engine::views::{counters, opponent_hand, opponent_tracker, player_tracker, related_cards};
 use hs_engine::{
     DeckCard, DeckSideboard, DeckSpec, Engine, EngineEvent, GameState, InputEvent, Mode,
 };
@@ -24,7 +24,7 @@ use crate::record::{
     OracleCardRow, OracleCardZoneGroups, OracleDeckCard, OracleEntity, OracleExtraInfo,
     OracleGameEndSummary, OracleHeader, OracleOpponentHandCard, OracleOpponentTracker,
     OraclePlainDeck, OraclePlayerTracker, OraclePositionalCardRow, OracleSideboard, OracleState,
-    OracleTrackerCounts,
+    OracleTrackerCounts, PanelValue,
 };
 use crate::related::RelatedLayer;
 use crate::structure::{BoundDeck, MatchInfo};
@@ -71,7 +71,7 @@ impl EngineAdapter {
     /// 阶段 3 投影：只算本口径摘除了的项；还没实现的项不出现（对账时按 `null` 报「尚未实现」）。
     ///
     /// T3-02 起有 `related_cards`（L1 静态卡池）与 `opponent_tracker.related_cards`（L1 没有
-    /// 「对手可能持有」的卡，恒为空数组）。
+    /// 「对手可能持有」的卡，恒为空数组）；T3-03 起有 `counters`。
     fn project_stage3(
         &self,
         st: &GameState,
@@ -81,6 +81,12 @@ impl EngineAdapter {
         let mut out = Vec::new();
         for &panel in &self.stage3 {
             let mut value = match panel {
+                // 导出时没有网络，没有合法卡表
+                "counters" => {
+                    let projected = crate::counters::project_counters(&counters(st, None));
+                    out.push((panel, PanelValue::Counters(projected)));
+                    continue;
+                }
                 "related_cards" => {
                     crate::related::project_related_cards(&related_cards(st, player, opponent))
                 }
@@ -90,7 +96,7 @@ impl EngineAdapter {
             if let Some(layer) = &self.related_layer {
                 layer.filter(panel, &mut value);
             }
-            out.push((panel, value));
+            out.push((panel, PanelValue::Json(value)));
         }
         crate::record::Stage3Panels(out)
     }
