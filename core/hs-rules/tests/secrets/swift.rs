@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use hs_carddb::{CardClass, CardIdx, SpellSchool};
 use hs_model::TagClass;
@@ -24,10 +25,11 @@ fn repo_root() -> PathBuf {
 
 /// 读一个 Swift 文件，去掉行注释（这些文件的字符串里没有 `//`）。
 fn read(rel: &str) -> String {
-    let path = repo_root().join(rel);
-    strip_comments(
-        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读 {}：{e}", path.display())),
-    )
+    strip_comments(&read_raw(&repo_root().join(rel)))
+}
+
+fn read_raw(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("读 {}：{e}", path.display()))
 }
 
 fn strip_comments(text: &str) -> String {
@@ -37,33 +39,52 @@ fn strip_comments(text: &str) -> String {
         .join("\n")
 }
 
-/// `dir` 下全部 `.swift`，相对仓库根，升序。
-fn swift_files(dir: &str) -> Vec<String> {
-    let (root, mut out) = (repo_root(), Vec::new());
+/// `dir` 下全部 `.swift` 里含有 `needle` 的：`(相对仓库根的路径, 去掉行注释的正文)`，按路径升序。
+///
+/// 旧代码有两千多个文件，分几个线程读。
+fn swift_files(dir: &str, needle: &str) -> Vec<(String, String)> {
+    let (root, mut paths) = (repo_root(), Vec::new());
     let mut stack = vec![root.join(dir)];
     while let Some(d) = stack.pop() {
         for entry in std::fs::read_dir(&d).unwrap_or_else(|e| panic!("读 {}：{e}", d.display())) {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "swift") {
-                let rel = path.strip_prefix(&root).unwrap();
-                out.push(rel.to_str().unwrap().to_owned());
+                paths.push(path);
             }
         }
     }
+    let load = |path: &PathBuf| {
+        let text = read_raw(path);
+        let rel = path.strip_prefix(&root).unwrap().to_str().unwrap();
+        text.contains(needle)
+            .then(|| (rel.to_owned(), strip_comments(&text)))
+    };
+    let mut out: Vec<_> = std::thread::scope(|s| {
+        let parts: Vec<_> = paths
+            .chunks(paths.len().div_ceil(8).max(1))
+            .map(|part| s.spawn(move || part.iter().filter_map(load).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
     out.sort();
     out
 }
 
 type Ids = BTreeMap<String, String>;
 
+/// 好几条测试都要，只解析一次。
+static IDS: LazyLock<Ids> = LazyLock::new(parse_card_ids);
+static SWIFT_CLASSES: LazyLock<Classes> = LazyLock::new(parse_classes);
+
 /// `<ext>.<struct>.<name>` → CardId。
-fn swift_card_ids() -> Ids {
+fn parse_card_ids() -> Ids {
     let mut out = BTreeMap::new();
-    for file in swift_files(CARD_IDS) {
+    for (_, text) in swift_files(CARD_IDS, "static let ") {
         let (mut ext, mut st) = (String::new(), String::new());
-        for line in read(&file).lines() {
+        for line in text.lines() {
             if let Some(rest) = line.strip_prefix("extension CardIds.") {
                 ext = ident(rest).to_owned();
             } else if let Some(rest) = line.strip_prefix("    struct ") {
@@ -271,10 +292,10 @@ fn swift_class(class: &str, ids: &Ids) -> ClassTable {
 
 #[test]
 fn secret_tables_match_the_swift_sources() {
-    let ids = swift_card_ids();
+    let ids = &*IDS;
     let mut total = 0;
     for (name, class, want) in CLASSES {
-        let n = check_class(&swift_class(name, &ids), &rust_class(class))
+        let n = check_class(&swift_class(name, ids), &rust_class(class))
             .unwrap_or_else(|e| panic!("{name}：{e:?}"));
         assert_eq!(n, want, "{name}");
         total += n;
@@ -307,7 +328,7 @@ fn secret_tables_match_the_swift_sources() {
     // 有定义、没进 `All` 的只有失时往生：照抄，不当候选。
     let mut orphans = Vec::new();
     for (name, ..) in CLASSES {
-        let t = swift_class(name, &ids);
+        let t = swift_class(name, ids);
         for (n, c) in t.ids.iter().filter(|(n, _)| !t.all.contains(n)) {
             orphans.push((format!("{name}.{n}"), c.clone()));
         }
@@ -323,7 +344,7 @@ fn secret_tables_match_the_swift_sources() {
 
 #[test]
 fn missing_extra_reordered_or_changed_secrets_are_caught() {
-    let swift = swift_class("Mage", &swift_card_ids());
+    let swift = swift_class("Mage", &IDS);
     let rust = rust_class(TagClass::Mage);
     let err = |rust: &[(String, Vec<CardIdx>)], needle: &str| {
         let errs = check_class(&swift, rust).expect_err("应当失败");
@@ -374,7 +395,7 @@ fn unparsable_secret_tables_are_errors_not_skips() {
 
 #[test]
 fn helper_tables_match_the_swift_sources() {
-    let ids = swift_card_ids();
+    let ids = &*IDS;
     let text = read(&format!("{CARD_IDS}CardIds.swift"));
     let list = enclosed(
         &text,
@@ -388,7 +409,7 @@ fn helper_tables_match_the_swift_sources() {
         .into_iter()
         .map(|i| {
             let (c, n) = i.split_once(':').unwrap();
-            (card(c, &ids).unwrap(), n.trim().parse().unwrap())
+            (card(c, ids).unwrap(), n.trim().parse().unwrap())
         })
         .collect();
     assert_eq!(swift, DEATHRATTLE_SUMMONS);
@@ -494,8 +515,8 @@ fn every_secrets_manager_call_has_a_destination() {
     let engine = read_rust_engine();
     let (mut total, mut moved) = (0, 0);
     let mut seen = Vec::new();
-    for file in swift_files("HSTracker") {
-        let sites = call_sites(&read(&file));
+    for (file, text) in swift_files("HSTracker", "secretsManager") {
+        let sites = call_sites(&text);
         if sites.is_empty() {
             continue;
         }
@@ -588,10 +609,9 @@ struct Class {
 }
 
 /// 关联卡系统里的全部类。
-fn swift_classes() -> BTreeMap<String, Class> {
+fn parse_classes() -> Classes {
     let mut out = BTreeMap::new();
-    for file in swift_files(RELATED) {
-        let text = read(&file);
+    for (_, text) in swift_files(RELATED, "class ") {
         for (at, kw) in text.match_indices("class ") {
             // 只要声明：行首，前面至多有访问修饰
             let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -727,8 +747,8 @@ fn rust_predicate(pool: Pool) -> (String, &'static str) {
 
 #[test]
 fn generators_match_the_swift_sources() {
-    let (classes, ids) = (swift_classes(), swift_card_ids());
-    let names = conforming(&classes, "ICardGenerator");
+    let (classes, ids) = (&*SWIFT_CLASSES, &*IDS);
+    let names = conforming(classes, "ICardGenerator");
     let rust: Vec<&str> = GENERATORS.iter().map(|g| g.class).collect();
     assert_eq!(names, rust);
     assert_eq!(names.len(), 37);
@@ -739,11 +759,11 @@ fn generators_match_the_swift_sources() {
 
     let mut errs = Vec::new();
     for g in GENERATORS {
-        match swift_card_of(&classes, g.class, &ids) {
+        match swift_card_of(classes, g.class, ids) {
             Ok(c) if c == g.card => {}
             other => errs.push(format!("{}：卡 {other:?}", g.class)),
         }
-        match swift_predicate(&classes, g.class) {
+        match swift_predicate(classes, g.class) {
             Ok(p) if p == rust_predicate(g.pool) => {}
             other => errs.push(format!(
                 "{}：谓词 {other:?} ≠ {:?}",
@@ -759,8 +779,8 @@ fn generators_match_the_swift_sources() {
 
 #[test]
 fn tutors_match_the_swift_sources() {
-    let (classes, ids) = (swift_classes(), swift_card_ids());
-    let names = conforming(&classes, "ISpellSchoolTutor");
+    let (classes, ids) = (&*SWIFT_CLASSES, &*IDS);
+    let names = conforming(classes, "ISpellSchoolTutor");
     let rust: Vec<&str> = TUTORS.iter().map(|t| t.class).collect();
     assert_eq!(names, rust);
     assert_eq!(names.len(), 20);
@@ -770,7 +790,7 @@ fn tutors_match_the_swift_sources() {
     assert_eq!(direct.count(), 16);
     for t in TUTORS {
         assert_eq!(
-            swift_card_of(&classes, t.class, &ids),
+            swift_card_of(classes, t.class, ids),
             Ok(Some(t.card)),
             "{}",
             t.class
@@ -781,8 +801,8 @@ fn tutors_match_the_swift_sources() {
             .map(|s| format!("SpellSchool.{}.rawValue", s.swift_name().unwrap()))
             .collect();
         assert_eq!(
-            inherited(&classes, t.class, "var tutoredSpellSchools: [Int]").or_else(|| inherited(
-                &classes,
+            inherited(classes, t.class, "var tutoredSpellSchools: [Int]").or_else(|| inherited(
+                classes,
                 t.class,
                 "let tutoredSpellSchools: [Int]"
             )),

@@ -2,7 +2,7 @@
 //!
 //! 一种奥秘 = 旧版一个 `MultiIdCard`：同名的各版本（经典 / 核心 / 原版 / 占位）算同一种。次序即
 //! `CardIds.Secrets.all`（猎人、法师、圣骑士、潜行者各自的 `All` 依次相连）。
-//! `tests/secrets_swift.rs` 逐项对照 Swift 源码。
+//! `tests/secrets/swift.rs` 逐项对照 Swift 源码。
 
 use hs_carddb::{CardIdx, CardSet, cards};
 use hs_model::TagClass;

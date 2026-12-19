@@ -1432,7 +1432,7 @@ fn azalina_is_remembered_by_controller() {
 
 // ---- 奥秘推导（T3-04）的接线 ----
 //
-// 排除条件在 `hs-rules/tests/secrets.rs`；这里验证旧版每个调用点都接上了、时刻没错。
+// 排除条件在 `hs-rules/tests/secrets/logic.rs`；这里验证旧版每个调用点都接上了、时刻没错。
 
 use hs_model::TagClass;
 use hs_rules::secrets::{SecretId, SecretSet};

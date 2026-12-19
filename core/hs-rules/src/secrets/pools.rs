@@ -4,7 +4,7 @@
 //! - **导师**（旧版 `ISpellSchoolTutor`）：从牌库里抽指定派系法术的牌，候选收窄到那些派系。
 //!
 //! 只迁 `isInGeneratorPool` 与 `tutoredSpellSchools`。写成数据表，T3-05 建 `predicates.toml` 时直接吸收；
-//! 高亮与关联卡不在这里。类清单与谓词由 `tests/secrets_swift.rs` 对照 Swift 源码。
+//! 高亮与关联卡不在这里。类清单与谓词由 `tests/secrets/swift.rs` 对照 Swift 源码。
 //!
 //! 旧版一部分谓词拿的是 `Card(id:)`——只有 id、不查卡库的空卡，派系 / 类型 / 系列都是空的，恒不成立。
 //! 这里一律查卡库的真实值；赛制合法性沿用 `legal` 入参，`None` 时同旧版离线，全当不合法。
