@@ -391,7 +391,7 @@ const fn hero_power_for_2(
     )
 }
 
-/// 待批（T3-04）：奥秘触发的块一开始就把它移除。旧版的 `BlockStartRegex`（PowerGameStateParser.swift:20）漏了
+/// 2026-12-21 用户批准（T3-04）：奥秘触发的块一开始就把它移除。旧版的 `BlockStartRegex`（PowerGameStateParser.swift:20）漏了
 /// `TriggerKeyword` 的捕获组，`opponentSecretTrigger`（Game.swift:4281）从不执行，要等奥秘进坟场才移除。
 /// 新版读真值（constraints.md「奥秘计入已触发」），所以触发块收尾的那个采样点上已经没有它。
 const fn secret_gone_on_trigger(slug: &'static str, block_end: u32) -> ApprovedDeviation {
@@ -404,7 +404,7 @@ const fn secret_gone_on_trigger(slug: &'static str, block_end: u32) -> ApprovedD
         fields: &["secrets.active", "secrets.secret_list"],
         samples: 1,
         old_counter: None,
-        pending: true,
+        pending: false,
     }
 }
 
