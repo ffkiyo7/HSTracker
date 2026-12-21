@@ -71,7 +71,7 @@ impl EngineAdapter {
     /// 阶段 3 投影：只算本口径摘除了的项；还没实现的项不出现（对账时按 `null` 报「尚未实现」）。
     ///
     /// T3-02 起有 `related_cards`（L1 静态卡池）与 `opponent_tracker.related_cards`（L1 没有
-    /// 「对手可能持有」的卡，恒为空数组）；T3-03 起有 `counters`。
+    /// 「对手可能持有」的卡，恒为空数组）；T3-03 起有 `counters`，T3-04 起有 `secrets`。
     fn project_stage3(
         &self,
         st: &GameState,
@@ -85,6 +85,11 @@ impl EngineAdapter {
                 "counters" => {
                     let projected = crate::counters::project_counters(&counters(st, None));
                     out.push((panel, PanelValue::Counters(projected)));
+                    continue;
+                }
+                "secrets" => {
+                    let projected = crate::secrets::project_secrets(st);
+                    out.push((panel, PanelValue::Secrets(projected)));
                     continue;
                 }
                 "related_cards" => {
@@ -195,7 +200,7 @@ fn project_row(r: &CardRow) -> OracleCardRow {
     }
 }
 
-fn project_rows(rows: &[CardRow]) -> Vec<OracleCardRow> {
+pub(crate) fn project_rows(rows: &[CardRow]) -> Vec<OracleCardRow> {
     rows.iter().map(project_row).collect()
 }
 

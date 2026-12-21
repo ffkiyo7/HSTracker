@@ -18,6 +18,7 @@ pub mod project;
 pub mod record;
 pub mod related;
 pub mod report;
+pub mod secrets;
 pub mod structure;
 
 use std::fmt;

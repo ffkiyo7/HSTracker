@@ -14,6 +14,7 @@ use crate::diff::FieldDiff;
 use crate::manifest::gm7_root;
 use crate::project::{DiffScope, normalize_array_indices};
 use crate::related::RelatedKept;
+use crate::secrets::SecretsCompared;
 
 /// 单局对账报告。
 #[derive(Debug, Clone, Serialize)]
@@ -52,6 +53,9 @@ pub struct GameReport {
     /// 参与对账的计数器条目数（计数器不在口径里时不出现）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counters_compared: Option<CountersCompared>,
+    /// 参与对账的奥秘条目数（奥秘不在口径里时不出现）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets_compared: Option<SecretsCompared>,
     /// `--related-layer` 时 Oracle 侧留下的关联卡条目数（其余口径不出现在 JSON 里）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub related_kept: Option<RelatedKept>,
@@ -86,6 +90,7 @@ impl GameReport {
             replayed_without_deck: false,
             elapsed_ms,
             counters_compared: None,
+            secrets_compared: None,
             related_kept: None,
         }
     }
@@ -128,6 +133,13 @@ impl GameReport {
         self
     }
 
+    /// 记录参与对账的奥秘条目数。
+    #[must_use]
+    pub fn with_secrets_compared(mut self, n: Option<SecretsCompared>) -> Self {
+        self.secrets_compared = n;
+        self
+    }
+
     /// 记录 `--related-layer` 过滤后 Oracle 侧留下的条目数。
     #[must_use]
     pub fn with_related_kept(mut self, kept: Option<RelatedKept>) -> Self {
@@ -155,6 +167,7 @@ impl GameReport {
             replayed_without_deck: false,
             elapsed_ms,
             counters_compared: None,
+            secrets_compared: None,
             related_kept: None,
         }
     }
@@ -199,6 +212,9 @@ pub struct RunReport {
     /// 各局参与对账的计数器条目数之和（计数器不在口径里时不出现）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counters_compared: Option<CountersCompared>,
+    /// 各局参与对账的奥秘条目数之和（奥秘不在口径里时不出现）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets_compared: Option<SecretsCompared>,
     /// `--related-layer` 时各局 Oracle 侧留下的关联卡条目数之和（其余口径不出现在 JSON 里）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub related_kept: Option<RelatedKept>,
@@ -271,6 +287,13 @@ impl RunReport {
             counters_compared: scope.compares_counters().then(|| {
                 let mut sum = CountersCompared::default();
                 for c in games.iter().filter_map(|g| g.counters_compared) {
+                    sum += c;
+                }
+                sum
+            }),
+            secrets_compared: scope.compares_secrets().then(|| {
+                let mut sum = SecretsCompared::default();
+                for c in games.iter().filter_map(|g| g.secrets_compared) {
                     sum += c;
                 }
                 sum
@@ -394,6 +417,13 @@ impl RunReport {
                 s,
                 "计数器：比对 {} 条，其中有值的 {} 条（{} 局合计）",
                 c.entries, c.with_value, self.total_games
+            );
+        }
+        if let Some(c) = self.secrets_compared {
+            let _ = writeln!(
+                s,
+                "奥秘：比对活跃奥秘 {} 条（{} 个采样点）、secret_list {} 行（{} 局合计）",
+                c.active, c.samples, c.list_rows, self.total_games
             );
         }
         if let Some(k) = self.related_kept {

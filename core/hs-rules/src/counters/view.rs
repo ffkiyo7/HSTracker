@@ -114,7 +114,7 @@ fn listed_collectible(c: &Card) -> bool {
 }
 
 /// 双职业组（`Card.swift:219-244`）。
-fn group_has_class(group: MultiClassGroup, class: CardClass) -> bool {
+pub(crate) fn group_has_class(group: MultiClassGroup, class: CardClass) -> bool {
     use CardClass as K;
     use MultiClassGroup as G;
     let classes: &[CardClass] = match group {

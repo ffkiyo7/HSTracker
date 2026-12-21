@@ -1,5 +1,5 @@
 //! 牌的去向事件：`Player.swift:871-1280` 的各个方法，加上 `Game.swift` 同名事件里的特例
-//! （猜幸运币、可交易、神话组、变装大师、芬利爵士……）。面板、奥秘求解与统计不在这里。
+//! （猜幸运币、可交易、神话组、变装大师、芬利爵士……）。面板与统计不在这里，奥秘推导只调 `secrets`。
 //!
 //! `turn` 一律是事件发生时的 `turnNumber()`。
 
@@ -7,7 +7,7 @@ use hs_model::{CardType, EntityCardRef, GameTag, Mulligan, Zone};
 
 use crate::cards;
 use crate::state::{Entity, GameState, GuessedCardState, PredictedCard, Side};
-use crate::{lifecycle, turn_hooks};
+use crate::{lifecycle, secrets, turn_hooks};
 
 /// 回牌库 / 打出时仍保留 `storedCardIds` 的牌。
 fn keeps_stored_cards(card: &EntityCardRef) -> bool {
@@ -339,8 +339,16 @@ pub(crate) fn remove_first(list: &mut Vec<u32>, id: u32) {
 
 // ---- 离开牌库 ----
 
-/// `playerDraw` / `opponentDraw` → `draw`（`drawer` 是哪张牌抽的，只记对手）。
+/// `playerDraw` / `opponentDraw`。
 pub(crate) fn draw(st: &mut GameState, side: Side, id: u32, turn: i64, drawer: Option<u32>) {
+    record_draw(st, side, id, turn, drawer);
+    if side == Side::Player {
+        secrets::card_drawn(st);
+    }
+}
+
+/// `Player.draw`（`drawer` 是哪张牌抽的，只记对手）。
+fn record_draw(st: &mut GameState, side: Side, id: u32, turn: i64, drawer: Option<u32>) {
     if side == Side::Player {
         if st
             .entities
@@ -418,8 +426,16 @@ pub(crate) fn secret_played(st: &mut GameState, side: Side, id: u32, from: Zone,
         Zone::Hand => {
             spell_from_hand(st, side, id, turn);
             record_spell_school(st, side, id);
+            if side == Side::Player {
+                secrets::card_played(st, id);
+            }
         }
+        // 旧版还会按 `creatorId` 给无面谜题记下可能的奥秘（Player.swift:1174），但走到这里的调用
+        // `creatorId` 都是 nil，从不生效。
         _ => touch(st, id, turn, |e| e.info.created = true),
+    }
+    if side == Side::Opponent {
+        secrets::opponent_secret_played(st, id);
     }
 }
 
@@ -444,6 +460,7 @@ pub(crate) fn secret_triggered(st: &mut GameState, side: Side, id: u32) {
     if side == Side::Opponent {
         let turn = st.turn_number();
         moved(st, id, turn);
+        secrets::triggered(st, id);
     }
 }
 
@@ -451,6 +468,7 @@ pub(crate) fn secret_triggered(st: &mut GameState, side: Side, id: u32) {
 pub(crate) fn opponent_secret_removed(st: &mut GameState, id: u32, turn: i64) {
     if st.entities.get(id).is_some_and(Entity::is_secret) {
         moved(st, id, turn);
+        secrets::remove(st, id);
     }
 }
 
@@ -468,6 +486,7 @@ pub(crate) fn play_to_graveyard(st: &mut GameState, side: Side, id: u32, turn: i
         p.deathrattles_played += u32::from(deathrattle);
         p.dead_minions.push(id);
     }
+    secrets::died(st, side, id);
 }
 
 /// `playerJoust` / `opponentJoust` → `joustReveal`。

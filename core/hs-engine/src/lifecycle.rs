@@ -11,7 +11,7 @@ use crate::state::{
     CardHookState, DeferredCheck, GameResult, GameState, InGameInfo, Mode, PlayerState,
     SessionState, UNKNOWN_HUMAN_PLAYER,
 };
-use crate::{godfrey, turn_hooks};
+use crate::{godfrey, secrets, turn_hooks};
 
 /// 开局 MatchInfo（离线由日志玩家名补齐，`match_info_from_log_player_names`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +52,8 @@ pub(crate) fn reset(st: &mut GameState) {
         pending_choice: st.hooks.pending_choice.take(),
         ..CardHookState::default()
     };
-    // 规则状态不在这里清：旧版 `Game.reset()` 不动 `CounterManager`，它只在开局与局末重建。
+    // 计数器不在这里清：旧版 `Game.reset()` 不动 `CounterManager`，它只在开局与局末重建。奥秘则要清。
+    st.rules.secrets.reset();
 }
 
 /// `Game.inMenu()`。
@@ -92,6 +93,8 @@ pub(crate) fn game_start(st: &mut GameState, time: LogTime) {
 
 /// `Game.gameEnd()`（`handleEndGame` 只记一次）。
 pub(crate) fn game_end(st: &mut GameState) {
+    // 旧版在 `handleEndGame` 之外，每次 `gameEnd()` 都清（Game.swift:2421）。
+    st.rules.secrets.reset();
     if st.handled_game_end {
         return;
     }
@@ -283,6 +286,7 @@ fn run_deferred(st: &mut GameState, check: DeferredCheck) {
             }
         }
         DeferredCheck::SetHero(id) => set_hero_offline(st, id),
+        DeferredCheck::Secret(check) => secrets::run_check(st, check),
     }
 }
 

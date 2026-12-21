@@ -29,7 +29,7 @@ oracle-diff — Golden Oracle 全量对账工具
   --stage <2-core|2-entities|2-full|3-full>
                                   指定口径预设（默认 2-full；3-full = 2-full 再摘除 6 项阶段 3
                                   投影、只剩 queued_action_count，阶段 3 收尾前必有 Diff，不进门禁）
-  --unexclude <field>             临时摘除一项阶段 3 投影纳入对账（可重复）：secrets、counters（2-full 已含）、
+  --unexclude <field>             临时摘除一项阶段 3 投影纳入对账（可重复）：secrets、counters（2-full 都已含）、
                                   active_effects、highlights、related_cards、
                                   opponent_tracker.related_cards；queued_action_count 不能摘除
   --related-layer <L1|L2|L3>      摘除 related_cards 与 opponent_tracker.related_cards，且只比源卡在
@@ -274,6 +274,15 @@ fn main() -> ExitCode {
                 eprintln!("oracle-diff: 计数器在对账范围内，但 Oracle 侧没有可比的条目，对账无效");
                 return ExitCode::from(1);
             }
+            // 奥秘只在少数局出现：只跑指定几局时可以没有，全量时没有就是空转。
+            if config.slugs.is_none()
+                && report
+                    .secrets_compared
+                    .is_some_and(|c| c.active == 0 || c.list_rows == 0)
+            {
+                eprintln!("oracle-diff: 奥秘在对账范围内，但 Oracle 侧没有可比的条目，对账无效");
+                return ExitCode::from(1);
+            }
             if report.all_passed() {
                 ExitCode::SUCCESS
             } else {
@@ -368,17 +377,17 @@ mod tests {
 
     #[test]
     fn stage3_switches() {
-        // 默认口径只带已正式摘除的 counters（T3-03）。
+        // 默认口径只带已正式摘除的 counters（T3-03）与 secrets（T3-04）。
         let ParseOutcome::Run(cfg) = parse_args(&args(&[])).unwrap() else {
             panic!("expected Run");
         };
         assert!(cfg.scope.unexcluded.is_empty());
-        assert_eq!(cfg.scope.unexcluded_panels(), vec!["counters"]);
+        assert_eq!(cfg.scope.unexcluded_panels(), vec!["secrets", "counters"]);
 
         // --unexclude 可重复、两种写法都认。
         let ParseOutcome::Run(cfg) = parse_args(&args(&[
             "--unexclude",
-            "secrets",
+            "highlights",
             "--unexclude=opponent_tracker.related_cards",
         ]))
         .unwrap() else {
@@ -386,7 +395,12 @@ mod tests {
         };
         assert_eq!(
             cfg.scope.unexcluded_panels(),
-            vec!["secrets", "counters", "opponent_tracker.related_cards"]
+            vec![
+                "secrets",
+                "counters",
+                "highlights",
+                "opponent_tracker.related_cards"
+            ]
         );
         assert!(!cfg.scope.is_full_phase2());
 
@@ -425,6 +439,7 @@ mod tests {
             assert_eq!(
                 cfg.scope.unexcluded_panels(),
                 vec![
+                    "secrets",
                     "counters",
                     "related_cards",
                     "opponent_tracker.related_cards"

@@ -6,6 +6,7 @@
 //!
 //! - T3-01：盘点清单 `rules/inventory.toml`（`tests/inventory.rs` 校验）与 [`RulesState`]；
 //! - T3-03：66 种构筑计数器 [`counters`]，双方各一份状态放在 [`RulesState::counters`]；
+//! - T3-04：对手奥秘推导 [`secrets`]，状态放在 [`RulesState::secrets`]；
 //! - T3-02：L1 静态卡池。`rules/static_pools.toml` 由 `xtask sync-cards` 烘焙进 `CardDefs.bin`，
 //!   [`related`] 按旧版三个调用点查表产出关联卡；纯查表、不读对局历史，不占 [`RulesState`]。
 //!   [`rules_toml`] 是规则文件的受限 TOML 解析与第一级护栏 ①②（xtask 经 `#[path]` 共用）。
@@ -16,6 +17,7 @@ pub mod counters;
 pub mod pool_stats;
 pub mod related;
 pub mod rules_toml;
+pub mod secrets;
 
 /// 一局对局的规则状态（计数器、奥秘候选、生效中的效果、关联卡缓存……）。
 ///
@@ -24,12 +26,14 @@ pub mod rules_toml;
 pub struct RulesState {
     /// 计数器。清零时机同旧版 `CounterManager.reset()`：开局与局末，`Game.reset()` 不清。
     pub counters: counters::Counters,
+    /// 对手奥秘。清零时机同旧版 `SecretsManager.reset()`：`Game.reset()` 与局末，开局不清。
+    pub secrets: secrets::Secrets,
 }
 
 impl RulesState {
     /// 估算堆内存（字节），供检查点环内存摸底（结构体自身的大小算在 `GameState` 里）。
     pub fn heap_bytes(&self) -> usize {
-        self.counters.heap_bytes()
+        self.counters.heap_bytes() + self.secrets.heap_bytes()
     }
 }
 
@@ -42,7 +46,7 @@ mod tests {
         let s = RulesState::default();
         let c = s.clone();
         assert_eq!(s, c);
-        assert_eq!(c.heap_bytes(), 0, "开局的计数器不占堆");
+        assert_eq!(c.heap_bytes(), 0, "开局的规则状态不占堆");
         // 每个 PLAY 检查点都要整份克隆，超过 4 KiB 说明放了不该放的东西
         assert!(
             size_of::<RulesState>() <= 4096,

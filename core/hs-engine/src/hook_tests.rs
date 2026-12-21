@@ -1429,3 +1429,613 @@ fn azalina_is_remembered_by_controller() {
     let copied = &g.engine.state.hooks.controllers_with_deck_copied_from_enemy;
     assert!(copied.iter().eq([&2]));
 }
+
+// ---- 奥秘推导（T3-04）的接线 ----
+//
+// 排除条件在 `hs-rules/tests/secrets/logic.rs`；这里验证旧版每个调用点都接上了、时刻没错。
+
+use hs_model::TagClass;
+use hs_rules::secrets::{SecretId, SecretSet};
+
+const MY_HERO: u32 = 4;
+const OPP_HERO: u32 = 5;
+const SECRET: u32 = 60;
+
+impl Game {
+    /// 我方回合，双方英雄在场，对手已经从手里挂上一个没亮明的 `class` 奥秘。
+    fn facing(class: TagClass) -> Self {
+        let mut g = Self::new();
+        for (id, owner) in [(MY_HERO, 1), (OPP_HERO, 2)] {
+            g.put(id, db::HERO_08, owner, Zone::Play);
+            g.set(id, GameTag::Health, 30);
+        }
+        g.set(2, GameTag::CurrentPlayer, 1);
+        g.hang(SECRET, class);
+        g
+    }
+
+    fn hang(&mut self, id: u32, class: TagClass) {
+        self.hidden(id, 2, Zone::Hand);
+        self.set(id, GameTag::Secret, 1);
+        self.set(id, GameTag::Class, i64::from(class.to_u32()));
+        self.zone(id, Zone::Secret);
+    }
+
+    fn zone(&mut self, id: u32, zone: Zone) {
+        self.tag(id, GameTag::Zone, i64::from(zone.to_u32()));
+    }
+
+    /// 场上的随从。
+    fn minion(&mut self, id: u32, owner: i64) {
+        self.put(id, YETI, owner, Zone::Play);
+        self.set(id, GameTag::Health, 5);
+    }
+
+    /// 我方从手里打出一张牌。
+    fn play_card(&mut self, id: u32, card: CardIdx) {
+        self.put(id, card, 1, Zone::Hand);
+        self.start("PLAY", id, 0);
+        self.zone(id, Zone::Play);
+        self.end();
+    }
+
+    fn candidates(&self, id: u32) -> Option<SecretSet> {
+        let active = self.engine.state.rules.secrets.active();
+        active
+            .iter()
+            .find(|s| s.entity == id)
+            .map(|s| s.candidates())
+    }
+
+    /// 那个奥秘还有没有可能是 `s`。
+    fn maybe(&self, s: SecretId) -> bool {
+        self.candidates(SECRET).expect("奥秘还在").contains(s)
+    }
+
+    /// 最外层区块结束：驱动方接着送一次 `DrainDeferred`。
+    fn close(&mut self) {
+        self.end();
+        assert!(!self.engine.state.in_block());
+        self.drain();
+    }
+
+    fn drain(&mut self) {
+        self.engine.step(InputEvent::DrainDeferred);
+    }
+
+    /// 轮到某一方：英雄的 `NUM_TURNS_IN_PLAY` 先变，回合队列在块结束时排空。
+    fn next_turn(&mut self, turn: i64, mine: bool) {
+        self.set(1, GameTag::Turn, turn);
+        self.set(2, GameTag::CurrentPlayer, i64::from(mine));
+        self.set(3, GameTag::CurrentPlayer, i64::from(!mine));
+        let hero = if mine { MY_HERO } else { OPP_HERO };
+        self.start("TRIGGER", hero, 0);
+        self.tag(hero, GameTag::NumTurnsInPlay, turn);
+        self.close();
+    }
+}
+
+#[test]
+fn secrets_come_and_go_with_their_zone() {
+    let mut g = Game::facing(TagClass::Mage);
+    let all = SecretSet::of_class(TagClass::Mage);
+    assert_eq!(g.candidates(SECRET), Some(all));
+    // 造出来的（直接建在奥秘区）、从牌库挂上的（Game.swift:4162）
+    g.hidden(61, 2, Zone::Deck);
+    g.set(61, GameTag::Secret, 1);
+    g.set(61, GameTag::Class, i64::from(TagClass::Rogue.to_u32()));
+    g.zone(61, Zone::Secret);
+    assert_eq!(g.candidates(61), Some(SecretSet::of_class(TagClass::Rogue)));
+    // 亮明后进坟场（TagChangeActions.swift:1260）
+    g.hang(62, TagClass::Mage);
+    g.show(SECRET, db::EX1_295);
+    g.zone(SECRET, Zone::Graveyard);
+    assert_eq!(g.candidates(SECRET), None);
+    assert!(!g.candidates(62).unwrap().contains(SecretId::IceBlock));
+    // 移到搁置区（:1269 → Game.swift:4277）
+    g.zone(62, Zone::Setaside);
+    assert_eq!(g.candidates(62), None);
+    // 我方的奥秘不管
+    g.put(63, db::EX1_295, 1, Zone::Hand);
+    g.set(63, GameTag::Secret, 1);
+    g.set(63, GameTag::Class, i64::from(TagClass::Mage.to_u32()));
+    g.zone(63, Zone::Secret);
+    assert_eq!(g.candidates(63), None);
+}
+
+/// Game.swift:4149-4163：`CLASS` 认不得时退回对手的职业；都没有就不加。
+#[test]
+fn a_secret_without_a_known_class_needs_the_opponents() {
+    for (class, added) in [(None, false), (Some("mage"), true)] {
+        let mut g = Game::new();
+        g.st().opponent.original_class = class.map(Into::into);
+        g.hidden(SECRET, 2, Zone::Hand);
+        g.set(SECRET, GameTag::Secret, 1);
+        // 12（中立）在 `TagClass` 里有，999 没有
+        g.set(SECRET, GameTag::Class, 999);
+        g.zone(SECRET, Zone::Secret);
+        assert_eq!(g.candidates(SECRET), None, "职业不认得，Secret 建不起来");
+        let mage = i64::from(TagClass::Mage.to_u32());
+        g.set(SECRET, GameTag::Class, mage);
+        g.put(61, EntityCardRef::None, 1, Zone::Secret);
+        g.set(61, GameTag::Secret, 1);
+        g.set(61, GameTag::Class, mage);
+        // 偷走我方的奥秘（Game.swift:4010-4019）只看对手的职业
+        g.tag(61, GameTag::Controller, 2);
+        assert_eq!(g.candidates(61).is_some(), added);
+        // 我方偷走对手的（:4313）
+        g.tag(61, GameTag::Controller, 1);
+        assert_eq!(g.candidates(61), None);
+    }
+}
+
+/// 触发块一开始就移除，并记作「刚触发过」（Game.swift:4281-4286、Player.swift:1233）。
+#[test]
+fn a_secret_trigger_block_removes_it() {
+    let mut g = Game::facing(TagClass::Mage);
+    g.hang(61, TagClass::Mage);
+    g.show(SECRET, db::MAW_006);
+    g.start_with("TRIGGER", SECRET, 0, "SECRET");
+    assert_eq!(g.candidates(SECRET), None);
+    assert!(!g.candidates(61).unwrap().contains(SecretId::Objection));
+    g.end();
+    // 之后进坟场再移除一次，什么也不多做
+    let before = g.engine.state.rules.secrets.clone();
+    g.zone(SECRET, Zone::Graveyard);
+    assert_eq!(g.engine.state.rules.secrets, before);
+}
+
+/// 打出的随从死于刚触发的奥秘：其余同类恢复（Game.swift:4390、:4394）。
+#[test]
+fn a_minion_killed_by_a_secret_restores_the_others() {
+    let run = |secret: CardIdx| {
+        let mut g = Game::facing(TagClass::Mage);
+        g.hang(61, TagClass::Mage);
+        g.play_card(50, YETI);
+        assert!(!g.maybe(SecretId::MirrorEntity) && !g.maybe(SecretId::Objection));
+        g.show(61, secret);
+        g.start_with("TRIGGER", 61, 0, "SECRET");
+        g.zone(50, Zone::Graveyard);
+        g.end();
+        (
+            g.maybe(SecretId::MirrorEntity),
+            g.maybe(SecretId::FrozenClone),
+        )
+    };
+    // 爆炸符文触发：镜像实体恢复；寒冰克隆没存过，不恢复（照抄）
+    assert_eq!(run(db::LOOT_101), (true, false));
+    // 触发的不是「打出随从」类
+    assert_eq!(run(db::EX1_289), (false, false));
+}
+
+#[test]
+fn our_plays_reach_the_secrets() {
+    // 法术（:3381）
+    let mut g = Game::facing(TagClass::Mage);
+    g.play_card(50, db::CS2_029);
+    assert!(!g.maybe(SecretId::Counterspell) && g.maybe(SecretId::MirrorEntity));
+    // 从手里挂奥秘 / 任务也算打牌（:3420）
+    let mut g = Game::facing(TagClass::Mage);
+    g.put(50, db::EX1_295, 1, Zone::Hand);
+    g.set(50, GameTag::Secret, 1);
+    g.zone(50, Zone::Secret);
+    assert!(!g.maybe(SecretId::Counterspell));
+    // 不是打出来的（召唤）不算
+    let mut g = Game::facing(TagClass::Mage);
+    g.put(50, YETI, 1, Zone::Deck);
+    g.start("POWER", MY_HERO, 0);
+    g.zone(50, Zone::Play);
+    g.end();
+    assert!(g.maybe(SecretId::MirrorEntity));
+    // 对手打牌不算
+    g.put(51, db::CS2_029, 2, Zone::Hand);
+    g.start("PLAY", 51, 0);
+    g.zone(51, Zone::Play);
+    g.end();
+    assert!(g.maybe(SecretId::Counterspell));
+}
+
+/// 欢乐作弊施放法术时当前区块是它（Game.swift:3379 的 `parentCardId`）。
+#[test]
+fn spells_cast_inside_sparkjoy_cheat_are_ignored() {
+    for (source, ignored) in [(db::YOP_016, true), (YETI, false)] {
+        let mut g = Game::facing(TagClass::Mage);
+        g.put(40, source, 1, Zone::Play);
+        g.put(50, db::CS2_029, 1, Zone::Hand);
+        g.start("PLAY", 40, 0);
+        g.zone(50, Zone::Play);
+        g.end();
+        assert_eq!(g.maybe(SecretId::Counterspell), ignored);
+    }
+}
+
+/// TagChangeActions.swift:1345-1357：磁力随从贴到右边的机械上，不算打出随从。
+#[test]
+fn magnetic_attachments_are_not_minions_played() {
+    for (neighbour, position, counted) in [
+        (db::GVG_082, 2, false),
+        (YETI, 2, true),
+        (db::GVG_082, 3, true),
+    ] {
+        let mut g = Game::facing(TagClass::Mage);
+        g.put(40, neighbour, 1, Zone::Play);
+        g.set(40, GameTag::ZonePosition, position);
+        g.put(50, db::BOT_312, 1, Zone::Hand);
+        g.set(50, GameTag::Modular, 1);
+        g.set(50, GameTag::ZonePosition, 1);
+        g.start("PLAY", 50, 0);
+        g.zone(50, Zone::Play);
+        g.end();
+        assert_eq!(
+            !g.maybe(SecretId::Objection),
+            counted,
+            "{neighbour:?} {position}"
+        );
+    }
+}
+
+/// `ATTACKING` 与 `DEFENDING` 到齐才算一次攻击，先后不论；只看我方攻、对手守（Game.swift:4355-4374）。
+#[test]
+fn attacks_need_both_tags() {
+    for attacker_first in [true, false] {
+        let mut g = Game::facing(TagClass::Mage);
+        g.minion(40, 1);
+        g.start("ATTACK", 40, OPP_HERO);
+        let mut steps = [(40, GameTag::Attacking), (OPP_HERO, GameTag::Defending)];
+        if !attacker_first {
+            steps.reverse();
+        }
+        g.tag(steps[0].0, steps[0].1, 1);
+        assert!(g.maybe(SecretId::IceBarrier));
+        g.tag(steps[1].0, steps[1].1, 1);
+        assert!(!g.maybe(SecretId::IceBarrier));
+    }
+    // 攻击者的标签已经撤掉
+    let mut g = Game::facing(TagClass::Mage);
+    g.minion(40, 1);
+    g.tag(40, GameTag::Attacking, 1);
+    g.tag(40, GameTag::Attacking, 0);
+    g.tag(OPP_HERO, GameTag::Defending, 1);
+    assert!(g.maybe(SecretId::IceBarrier));
+    // 对手攻我方
+    let mut g = Game::facing(TagClass::Mage);
+    g.minion(40, 2);
+    g.tag(40, GameTag::Attacking, 1);
+    g.tag(MY_HERO, GameTag::Defending, 1);
+    assert!(g.maybe(SecretId::IceBarrier) && g.maybe(SecretId::MysticMisdirection));
+}
+
+/// 照抄：`PROPOSED_*` 记进了没人读的字段，快速战斗在真实日志流里从不生效（Game.swift:1450、
+/// TagChangeActions.swift:604）。哪天修好，这条会红。
+#[test]
+fn fast_combat_never_runs_from_the_log() {
+    let mut g = Game::facing(TagClass::Hunter);
+    g.hang(61, TagClass::Mage);
+    g.minion(40, 1);
+    g.tag(1, GameTag::ProposedAttacker, 40);
+    g.tag(1, GameTag::ProposedDefender, i64::from(OPP_HERO));
+    g.show(SECRET, db::EX1_611);
+    g.start_with("TRIGGER", SECRET, 0, "SECRET");
+    g.end();
+    assert_eq!(g.candidates(SECRET), None);
+    assert_eq!(g.candidates(61), Some(SecretSet::of_class(TagClass::Mage)));
+}
+
+#[test]
+fn hero_power_draws_and_mana_reach_the_secrets() {
+    let mut g = Game::facing(TagClass::Hunter);
+    g.put(40, db::HERO_08bp, 1, Zone::Play);
+    g.start("POWER", 40, 0);
+    g.end();
+    assert!(!g.maybe(SecretId::DartTrap));
+
+    // 抽第二张（:3930）：标签先变，再换区
+    let mut g = Game::facing(TagClass::Rogue);
+    for (id, drawn, still) in [(50, 0, true), (51, 1, false)] {
+        g.set(2, GameTag::NumCardsDrawnThisTurn, drawn);
+        g.put(id, YETI, 1, Zone::Deck);
+        g.zone(id, Zone::Hand);
+        assert_eq!(g.maybe(SecretId::Shenanigans), still);
+    }
+    // 对手抽牌不算
+    let mut g = Game::facing(TagClass::Rogue);
+    g.set(2, GameTag::NumCardsDrawnThisTurn, 1);
+    g.hidden(50, 2, Zone::Deck);
+    g.zone(50, Zone::Hand);
+    assert!(g.maybe(SecretId::Shenanigans));
+
+    // 剩余法力（TagChangeActions.swift:227-235）：含临时法力，只看我方
+    let mut g = Game::facing(TagClass::Rogue);
+    g.set(2, GameTag::Resources, 3);
+    g.set(2, GameTag::TempResources, 1);
+    g.set(3, GameTag::Resources, 3);
+    g.tag(3, GameTag::ResourcesUsed, 3);
+    g.tag(2, GameTag::ResourcesUsed, 3);
+    assert!(g.maybe(SecretId::DoubleCross), "还剩 1");
+    g.tag(2, GameTag::ResourcesUsed, 4);
+    assert!(!g.maybe(SecretId::DoubleCross));
+}
+
+/// 我方回合收尾时没有剩余法力（TagChangeActions.swift:575-585）。
+#[test]
+fn unspent_mana_at_cleanup() {
+    for (used, mine, kept) in [(3, true, false), (2, true, true), (3, false, true)] {
+        let mut g = Game::facing(TagClass::Hunter);
+        g.set(2, GameTag::CurrentPlayer, i64::from(mine));
+        g.set(2, GameTag::Resources, 3);
+        g.set(2, GameTag::ResourcesUsed, used);
+        g.lines(&["TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_END "]);
+        assert!(g.maybe(SecretId::HiddenMeaning));
+        g.lines(&["TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_CLEANUP "]);
+        assert_eq!(g.maybe(SecretId::HiddenMeaning), kept, "{used} {mine}");
+    }
+}
+
+/// 伤害立刻算，清算推到最外层区块结束；伤害是标签的增量（TagChangeActions.swift:917-930）。
+#[test]
+fn damage_is_tallied_now_and_reckoning_waits() {
+    let hit = |g: &mut Game, target: u32, total: i64| {
+        g.set(target, GameTag::LastAffectedBy, 40);
+        g.tag(target, GameTag::Damage, total);
+    };
+    let mut g = Game::facing(TagClass::Paladin);
+    g.minion(40, 1);
+    g.minion(41, 2);
+    g.set(41, GameTag::Damage, 2);
+    g.start("ATTACK", 40, 41);
+    hit(&mut g, OPP_HERO, 1);
+    assert!(!g.maybe(SecretId::EyeForAnEye), "立刻");
+    hit(&mut g, 41, 5);
+    assert!(g.maybe(SecretId::Reckoning));
+    g.close();
+    assert!(!g.maybe(SecretId::Reckoning));
+
+    // 增量不到 3；总量到了也不算
+    let mut g = Game::facing(TagClass::Paladin);
+    g.minion(40, 1);
+    g.minion(41, 2);
+    g.set(41, GameTag::Damage, 2);
+    g.start("ATTACK", 40, 41);
+    hit(&mut g, 41, 4);
+    // 新区块从头累计（PowerGameStateParser.swift:77）
+    g.start("TRIGGER", 40, 0);
+    hit(&mut g, 41, 6);
+    g.end();
+    g.close();
+    assert!(g.maybe(SecretId::Reckoning));
+    // 同一区块里加起来到 3
+    g.start("ATTACK", 40, 41);
+    hit(&mut g, 41, 7);
+    hit(&mut g, 41, 9);
+    g.close();
+    assert!(!g.maybe(SecretId::Reckoning));
+
+    // 对手回合里的伤害不管
+    let mut g = Game::facing(TagClass::Paladin);
+    g.set(2, GameTag::CurrentPlayer, 0);
+    g.minion(40, 1);
+    hit(&mut g, OPP_HERO, 1);
+    assert!(g.maybe(SecretId::EyeForAnEye));
+}
+
+/// 复仇推到最外层区块结束：死亡时还有随从、结束时没有了，就不排除。
+#[test]
+fn avenge_waits_for_the_outermost_block() {
+    let run = |both: bool| {
+        let mut g = Game::facing(TagClass::Paladin);
+        g.minion(40, 2);
+        g.minion(41, 2);
+        g.start("PLAY", MY_HERO, 0);
+        g.start("DEATHS", 40, 0);
+        g.zone(40, Zone::Graveyard);
+        g.end();
+        assert!(g.maybe(SecretId::Avenge), "内层结束不算");
+        assert!(!g.maybe(SecretId::Redemption), "其余立刻排除");
+        if both {
+            g.zone(41, Zone::Graveyard);
+        }
+        g.close();
+        g.maybe(SecretId::Avenge)
+    };
+    assert!(!run(false));
+    assert!(run(true));
+}
+
+/// 对手随从死在对手回合不算；我方随从死亡只走恢复那一支（Game.swift:3967、:4204）。
+#[test]
+fn deaths_only_matter_on_our_turn() {
+    let mut g = Game::facing(TagClass::Paladin);
+    g.set(2, GameTag::CurrentPlayer, 0);
+    g.minion(40, 2);
+    g.zone(40, Zone::Graveyard);
+    assert!(g.maybe(SecretId::Redemption));
+    g.set(2, GameTag::CurrentPlayer, 1);
+    g.minion(41, 1);
+    g.zone(41, Zone::Graveyard);
+    assert!(g.maybe(SecretId::Redemption));
+    g.minion(42, 2);
+    g.zone(42, Zone::Graveyard);
+    assert!(!g.maybe(SecretId::Redemption));
+}
+
+/// 掉护甲记进受伤回合（TagChangeActions.swift:645），回合开始的检查随非英雄实体的
+/// `NUM_TURNS_IN_PLAY` 走（Game.swift:2941）。
+#[test]
+fn start_of_the_opponents_turn() {
+    for (armor, kept) in [(Some(2), true), (Some(7), false), (None, false)] {
+        let mut g = Game::facing(TagClass::Mage);
+        g.set(2, GameTag::FirstPlayer, 1);
+        g.minion(40, 2);
+        if let Some(left) = armor {
+            g.set(OPP_HERO, GameTag::Armor, 5);
+            g.tag(OPP_HERO, GameTag::Armor, left);
+        }
+        g.next_turn(5, false);
+        assert!(g.maybe(SecretId::SummoningWard), "英雄的标签不触发");
+        g.tag(40, GameTag::NumTurnsInPlay, 1);
+        assert!(!g.maybe(SecretId::SummoningWard));
+        assert_eq!(g.maybe(SecretId::RiggedFaireGame), kept, "{armor:?}");
+    }
+}
+
+/// 照抄：对手回合开始时我方「本回合打过的牌」已经清空，抄袭从不被排除（Game.swift:2999-3000）。
+/// 我方回合开始清掉存下的排除（:2996）。
+#[test]
+fn turn_starts_reach_the_secrets_in_the_old_order() {
+    let mut g = Game::facing(TagClass::Rogue);
+    g.play_card(50, YETI);
+    assert_eq!(g.engine.state.player.cards_played_this_turn.len(), 1);
+    g.next_turn(6, false);
+    assert!(g.engine.state.player.cards_played_this_turn.is_empty());
+    assert!(g.maybe(SecretId::Plagiarize));
+
+    let run = |pass: bool| {
+        let mut g = Game::facing(TagClass::Mage);
+        g.hang(61, TagClass::Mage);
+        g.play_card(50, YETI);
+        if pass {
+            g.next_turn(7, true);
+        }
+        g.show(61, db::LOOT_101);
+        g.start_with("TRIGGER", 61, 0, "SECRET");
+        g.zone(50, Zone::Graveyard);
+        g.end();
+        g.maybe(SecretId::MirrorEntity)
+    };
+    assert!(run(false) && !run(true));
+}
+
+/// 变形过的奥秘实体在对手回合离场：晚到最外层区块结束才移除（Game.swift:4211-4224）。
+#[test]
+fn transformed_secrets_leave_late() {
+    for (transformed, mine) in [(true, false), (false, false), (true, true)] {
+        let mut g = Game::facing(TagClass::Mage);
+        g.set(2, GameTag::CurrentPlayer, i64::from(mine));
+        // 摆成已经变成场上随从的样子，奥秘记录还在
+        g.zone(SECRET, Zone::Play);
+        g.set(
+            SECRET,
+            GameTag::Cardtype,
+            i64::from(CardType::Minion.to_u32()),
+        );
+        if transformed {
+            g.st().entities.get_mut(SECRET).unwrap().info.original_card = YETI.into();
+        }
+        assert!(g.candidates(SECRET).is_some());
+        g.start("DEATHS", SECRET, 0);
+        g.zone(SECRET, Zone::Graveyard);
+        assert!(g.candidates(SECRET).is_some(), "推迟");
+        g.close();
+        assert_eq!(g.candidates(SECRET).is_none(), transformed && !mine);
+    }
+}
+
+/// 打出随从时在对手手里的牌，后来揭示为随从（TagChangeActions.swift:1583）。
+#[test]
+fn a_hand_card_revealed_as_a_minion() {
+    for (kind, kept) in [(CardType::Minion, false), (CardType::Spell, true)] {
+        let mut g = Game::facing(TagClass::Hunter);
+        g.hidden(70, 2, Zone::Hand);
+        g.play_card(50, YETI);
+        assert!(g.maybe(SecretId::HiddenCache));
+        g.tag(70, GameTag::Cardtype, i64::from(kind.to_u32()));
+        assert_eq!(g.maybe(SecretId::HiddenCache), kept);
+    }
+}
+
+/// S8：奥秘在 `Game.reset()` 与每次局末都清（计数器只在开局、局末清）；合成重连照旧先 `Reset`。
+#[test]
+fn secrets_are_cleared_on_reset_and_at_the_end() {
+    let gone = |g: &Game| g.engine.state.rules.secrets.active().is_empty();
+    let mut g = Game::facing(TagClass::Mage);
+    g.engine.step(InputEvent::Reset);
+    assert!(gone(&g));
+
+    let mut g = Game::facing(TagClass::Mage);
+    g.lines(&["TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE "]);
+    assert!(gone(&g));
+    // 局末只结算一次，但每次都清（Game.swift:2421 在去重之前）
+    g.hang(61, TagClass::Mage);
+    assert!(!gone(&g));
+    crate::lifecycle::game_end(g.st());
+    assert!(gone(&g));
+
+    // 同一局断线重连的第二段：先 Reset 再 SyntheticReconnect，从空的开始
+    let mut g = Game::facing(TagClass::Mage);
+    g.engine.step(InputEvent::Reset);
+    g.engine.step(InputEvent::SyntheticReconnect {
+        time: LogTime::default(),
+    });
+    assert!(gone(&g));
+}
+
+/// S8：检查点带着活跃奥秘与没排空的延迟检查；回溯后两样都一字不差地回来，块结束时照常执行。
+#[test]
+fn a_rewind_restores_secrets_and_pending_checks() {
+    let mut g = Game::facing(TagClass::Paladin);
+    g.minion(40, 2);
+    g.minion(41, 2);
+    g.minion(45, 1);
+    // 外层块里死了一个：复仇在排队；再打 3 点伤害：清算在排队
+    g.start("TRIGGER", MY_HERO, 0);
+    g.zone(40, Zone::Graveyard);
+    g.set(41, GameTag::LastAffectedBy, 45);
+    g.tag(41, GameTag::Damage, 3);
+    let pending = g.engine.state.deferred_checks.clone();
+    assert_eq!(pending.len(), 2);
+    let saved = g.engine.state.rules.clone();
+    assert!(saved.heap_bytes() > 0);
+
+    g.put(70, YETI, 1, Zone::Hand);
+    g.start("PLAY", 70, 0); // 这里存检查点
+    g.zone(70, Zone::Play);
+    g.show(SECRET, db::EX1_379);
+    g.start_with("TRIGGER", SECRET, 0, "SECRET");
+    g.zone(SECRET, Zone::Graveyard);
+    g.zone(41, Zone::Graveyard);
+    assert!(g.engine.state.rules.secrets.active().is_empty());
+    assert_ne!(g.engine.state.rules, saved);
+
+    g.put(90, cards::REWIND_TIMELINE_TOKEN, 1, Zone::Play);
+    g.start("POWER", 90, 0);
+    assert!(g.engine.skipping_rewound_tail(), "触发了回溯");
+    assert_eq!(g.engine.state.rules, saved);
+    assert_eq!(g.engine.state.deferred_checks, pending);
+    // 回到外层块里：结束时复仇、清算都执行
+    assert!(g.maybe(SecretId::Avenge) && g.maybe(SecretId::Reckoning));
+    g.drain();
+    assert!(!g.maybe(SecretId::Avenge) && !g.maybe(SecretId::Reckoning));
+}
+
+/// 面板视图：只取对手的，按卡条的次序（费用、名字）排，张数 0 的行也在。
+#[test]
+fn the_secret_list_view_is_sorted_like_the_tracker() {
+    let mut g = Game::facing(TagClass::Paladin);
+    let rows = views::secret_list(g.st(), None, None);
+    assert_eq!(
+        rows.len(),
+        SecretSet::of_class(TagClass::Paladin)
+            .iter()
+            .filter(|s| {
+                let db = hs_carddb::db();
+                // 标准赛制：有一版不在狂野系列里
+                s.ids().iter().any(|&c| {
+                    db.card(c)
+                        .set()
+                        .is_none_or(|x| !x.is_wild_set() && !x.is_classic_set())
+                })
+            })
+            .count()
+    );
+    assert!(rows.iter().all(|r| r.count == 1));
+    assert!(rows.is_sorted_by_key(|r| r.cost));
+    for id in [61, 62] {
+        g.put(id, db::CORE_FP1_020, 2, Zone::Graveyard);
+        g.set(id, GameTag::Secret, 1);
+    }
+    let rows = views::secret_list(g.st(), None, None);
+    let avenge = rows
+        .iter()
+        .find(|r| r.card.known() == Some(db::CORE_FP1_020));
+    assert_eq!(avenge.map(|r| r.count), Some(0));
+}

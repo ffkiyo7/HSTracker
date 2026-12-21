@@ -12,7 +12,7 @@ use crate::player_events::{predict_unique, remove_predictions_costing, secret_tr
 use crate::state::{
     DeckLocation, Entity, GameState, GuessedCardState, KnownCard, Side, StoredCard,
 };
-use crate::{godfrey, turn_hooks};
+use crate::{godfrey, secrets, turn_hooks};
 
 // ---- knownCardIds ----
 
@@ -915,6 +915,7 @@ fn hero_power(st: &mut GameState, card: CardIdx) {
     }
     if ours {
         st.player.hero_power_count += 1;
+        secrets::hero_power(st);
         st.hooks.player_used_hero_power = true;
     } else {
         st.opponent.hero_power_count += 1;
